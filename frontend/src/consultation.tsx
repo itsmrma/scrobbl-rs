@@ -1920,7 +1920,7 @@ export function DiscoveryRatioWidget({
                 />
                 <span className="legend-label">New discoveries:</span>
                 <span className="legend-count tabular-nums">
-                  {result.data.discoveries.toLocaleString()}
+                  {number.format(result.data.discoveries)}
                 </span>
                 <span className="legend-percent tabular-nums">
                   ({result.data.discovery_percent.toFixed(1)}%)
@@ -1930,7 +1930,7 @@ export function DiscoveryRatioWidget({
                 <span className="legend-indicator repeats" aria-hidden="true" />
                 <span className="legend-label">Repeats:</span>
                 <span className="legend-count tabular-nums">
-                  {result.data.repeats.toLocaleString()}
+                  {number.format(result.data.repeats)}
                 </span>
                 <span className="legend-percent tabular-nums">
                   ({(100 - result.data.discovery_percent).toFixed(1)}%)
@@ -3338,7 +3338,7 @@ function historyPeriodSummary(params: URLSearchParams): string {
     const monthNum = Number(month);
     const monthLabel =
       month && Number.isInteger(monthNum) && monthNum >= 1 && monthNum <= 12
-        ? new Intl.DateTimeFormat("en", {
+        ? new Intl.DateTimeFormat("en-GB", {
             month: "long",
             timeZone: "UTC",
           }).format(new Date(Date.UTC(2000, monthNum - 1, 1)))
