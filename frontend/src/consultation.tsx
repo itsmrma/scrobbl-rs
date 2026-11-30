@@ -1881,7 +1881,6 @@ export function DiscoveryRatioWidget({
   periodOverride?: string | null;
 }) {
   const entityScope = entityScopeKey(params);
-  const isGlobal = isGlobalScope(params);
   const result = useLoad(
     () => api.discoveryRatio(params),
     `discovery-ratio:${params}:${version}`,

@@ -4,6 +4,7 @@ use axum::{
     body::Body,
     http::{Request, StatusCode},
 };
+use chrono::Datelike;
 use http_body_util::BodyExt;
 use scrobbl_rs::{
     AppState, auth, browse,
@@ -2785,9 +2786,9 @@ async fn listening_calendar_scoping_zeros_dst_and_years() {
         .await
         .unwrap();
 
-    // 1. Missing entity scope rejected (400 Bad Request)
+    // 1. Global scope allowed for Overview (200 OK)
     let (status, _) = get(&state, &token, "/api/v1/consultation/calendar").await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(status, StatusCode::OK);
 
     // 2. Query June 10 - June 14, 2024 for Artist A
     let (status, cal) = get(
@@ -2956,9 +2957,9 @@ async fn listening_milestones_thresholds_streaks_and_all_time() {
         .await
         .unwrap();
 
-    // 1. Missing scope rejected (400)
+    // 1. Global scope allowed for Overview (200 OK)
     let (status, _) = get(&state, &token, "/api/v1/consultation/milestones").await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(status, StatusCode::OK);
 
     // 2. Query milestones
     let (status, ms) = get(
@@ -3290,8 +3291,8 @@ async fn on_this_day_requires_auth_and_returns_prior_years_in_assigned_calendar(
     let res = browse::on_this_day_at(&mut view.transaction, tz_now)
         .await
         .unwrap();
-    assert_eq!(res.today, "2026-06-15");
-    assert_eq!(res.month_day, "06-15");
+    assert_eq!(res.today, "2026-06-16");
+    assert_eq!(res.month_day, "06-16");
 }
 
 #[tokio::test]
@@ -3338,18 +3339,24 @@ async fn top_rated_requires_auth_and_returns_sorted_entities_with_corrections() 
     )
     .await;
 
-    let art_a: String = sqlx::query_scalar("SELECT id FROM artists WHERE name='Alpha Artist'")
-        .fetch_one(&state.read_db)
-        .await
-        .unwrap();
-    let art_b: String = sqlx::query_scalar("SELECT id FROM artists WHERE name='Beta Artist'")
-        .fetch_one(&state.read_db)
-        .await
-        .unwrap();
-    let alb_a: String = sqlx::query_scalar("SELECT id FROM albums WHERE name='Album 010'")
-        .fetch_one(&state.read_db)
-        .await
-        .unwrap();
+    let art_a: String = sqlx::query_scalar(
+        "SELECT group_id FROM name_group_members WHERE kind='artists' AND entity_id=(SELECT id FROM artists WHERE name='Alpha Artist')",
+    )
+    .fetch_one(&state.read_db)
+    .await
+    .unwrap();
+    let art_b: String = sqlx::query_scalar(
+        "SELECT group_id FROM name_group_members WHERE kind='artists' AND entity_id=(SELECT id FROM artists WHERE name='Beta Artist')",
+    )
+    .fetch_one(&state.read_db)
+    .await
+    .unwrap();
+    let alb_a: String = sqlx::query_scalar(
+        "SELECT group_id FROM name_group_members WHERE kind='albums' AND entity_id=(SELECT id FROM albums WHERE name='Album 010')",
+    )
+    .fetch_one(&state.read_db)
+    .await
+    .unwrap();
     let trk_a: String = sqlx::query_scalar("SELECT id FROM tracks WHERE title='Track 010'")
         .fetch_one(&state.read_db)
         .await
@@ -3362,11 +3369,13 @@ async fn top_rated_requires_auth_and_returns_sorted_entities_with_corrections() 
         .execute(&mut *tx)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO local_corrections VALUES ('artist', ?, 'name', '\"Alpha Corrected\"')")
-        .bind(&art_a)
-        .execute(&mut *tx)
-        .await
-        .unwrap();
+    sqlx::query(
+        "INSERT INTO local_corrections VALUES ('artist', ?, 'name', '\"Alpha Corrected\"')",
+    )
+    .bind(&art_a)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
     sqlx::query("INSERT INTO local_corrections VALUES ('artist', ?, 'rating', '4.5')")
         .bind(&art_b)
         .execute(&mut *tx)
@@ -3463,7 +3472,7 @@ async fn home_layout_allows_on_this_day_and_top_rated_and_rejects_on_this_day_pe
                 .header("content-type", "application/json")
                 .body(Body::from(
                     json!({
-                        "version": 1,
+                        "version": 0,
                         "widgets": [
                             { "id": "otd", "type": "on_this_day", "colSpan": 3 },
                             { "id": "tr", "type": "top_rated", "colSpan": 3 }
@@ -3487,6 +3496,7 @@ async fn period_comparison_requires_auth_handles_all_time_and_computes_deltas() 
         .oneshot(
             Request::builder()
                 .uri("/api/v1/period-comparison?period=30d")
+                .header("host", "127.0.0.1:3210")
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -3721,10 +3731,11 @@ async fn period_comparison_layout_validation() {
     // Allowed on Home with periodOverride
     let (status, saved) = post(
         &state,
-        &token,
+        Some(&token),
+        Some("test-csrf"),
         "/api/v1/dashboard/layout?template=home",
         json!({
-            "version": 1,
+            "version": 0,
             "widgets": [
                 { "id": "pc-1", "type": "period_comparison", "colSpan": 4, "periodOverride": "30d" }
             ]
@@ -3739,7 +3750,8 @@ async fn period_comparison_layout_validation() {
     for template in ["artist", "album", "track"] {
         let (status, _) = post(
             &state,
-            &token,
+            Some(&token),
+            Some("test-csrf"),
             &format!("/api/v1/dashboard/layout?template={template}"),
             json!({
                 "version": 1,
@@ -3753,7 +3765,7 @@ async fn period_comparison_layout_validation() {
     }
 
     // Default home layout remains untouched
-    let default_home = crate::dashboard_layout::DashboardLayout::default_home();
+    let default_home = scrobbl_rs::dashboard_layout::DashboardLayout::default_home();
     assert!(
         !default_home
             .widgets
@@ -3785,10 +3797,12 @@ async fn track_rankings_and_dashboard_expose_canonical_album_id() {
         ],
     )
     .await;
-    let album_id: String = sqlx::query_scalar("SELECT id FROM albums WHERE name='Album 001'")
-        .fetch_one(&state.read_db)
-        .await
-        .unwrap();
+    let album_id: String = sqlx::query_scalar(
+        "SELECT group_id FROM name_group_members WHERE kind='albums' AND entity_id=(SELECT id FROM albums WHERE name='Album 001')",
+    )
+    .fetch_one(&state.read_db)
+    .await
+    .unwrap();
 
     // 1. Standalone track rankings endpoint
     let (status, tracks_page) = get(
@@ -3841,9 +3855,27 @@ async fn overview_global_listening_calendar_and_milestones() {
 
     let mut events = Vec::new();
     for (idx, (day, art_id, art_name, trk_id, trk_name)) in [
-        ("2024-07-01T10:00:00Z", "ov-art-1", "Overview Artist 1", "spotify:track:0000000000000000000031", "Overview Track 1"),
-        ("2024-07-02T10:00:00Z", "ov-art-2", "Overview Artist 2", "spotify:track:0000000000000000000032", "Overview Track 2"),
-        ("2024-07-03T10:00:00Z", "ov-art-1", "Overview Artist 1", "spotify:track:0000000000000000000031", "Overview Track 1"),
+        (
+            "2024-07-01T10:00:00Z",
+            "ov-art-1",
+            "Overview Artist 1",
+            "spotify:track:0000000000000000000031",
+            "Overview Track 1",
+        ),
+        (
+            "2024-07-02T10:00:00Z",
+            "ov-art-2",
+            "Overview Artist 2",
+            "spotify:track:0000000000000000000032",
+            "Overview Track 2",
+        ),
+        (
+            "2024-07-03T10:00:00Z",
+            "ov-art-1",
+            "Overview Artist 1",
+            "spotify:track:0000000000000000000031",
+            "Overview Track 1",
+        ),
     ]
     .iter()
     .enumerate()
@@ -3868,12 +3900,12 @@ async fn overview_global_listening_calendar_and_milestones() {
             raw: json!({}),
         });
     }
-    seed(&state, events).await;
+    save(&state.storage, &events).await;
 
     let (status, cal) = get(
         &state,
         &token,
-        "/api/v1/consultation/calendar?from=2024-07-01&to=2024-07-03",
+        "/api/v1/consultation/calendar?period=custom&from=2024-07-01&to=2024-07-03",
     )
     .await;
     assert_eq!(status, StatusCode::OK);

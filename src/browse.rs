@@ -333,11 +333,6 @@ pub async fn calendar(
 ) -> Result<Json<ListeningCalendar>> {
     auth::session(&state, &headers).await?;
     filters.normalize_scope()?;
-    if filters.artist.is_none() && filters.album.is_none() && filters.track.is_none() {
-        return Err(AppError::BadRequest(
-            "Entity scope (artist, album, or track) is required.".into(),
-        ));
-    }
     let mut view = state.storage.read_view().await?;
     Ok(Json(
         listening_calendar(&mut view.transaction, &filters, auth::now_ms()).await?,
@@ -351,11 +346,6 @@ pub async fn milestones(
 ) -> Result<Json<ListeningMilestones>> {
     auth::session(&state, &headers).await?;
     filters.normalize_scope()?;
-    if filters.artist.is_none() && filters.album.is_none() && filters.track.is_none() {
-        return Err(AppError::BadRequest(
-            "Entity scope (artist, album, or track) is required.".into(),
-        ));
-    }
     let mut view = state.storage.read_view().await?;
     Ok(Json(
         listening_milestones(&mut view.transaction, &filters, auth::now_ms()).await?,
@@ -1253,7 +1243,7 @@ pub async fn period_comparison_calc(
     filters: &Filters,
     now: i64,
 ) -> Result<PeriodComparison> {
-    let period = consultation::selection::parse_period(filters)?;
+    let period = consultation::parse_period(filters)?;
     let Some((current_from, current_to, previous_from, previous_to)) =
         crate::calendar::comparison_bounds(conn, &period, now).await?
     else {

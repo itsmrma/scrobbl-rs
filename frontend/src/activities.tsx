@@ -579,9 +579,9 @@ function UnavailableArtworkModal({
               },
             ]}
           />
-          <ErrorText error={error} />
+          <ErrorText>{error}</ErrorText>
           {loading && !data ? (
-            <SkeletonCardList count={3} />
+            <SkeletonCardList count={3} label="Loading unavailable artwork" />
           ) : !data || data.items.length === 0 ? (
             <p className="subtle">No unavailable artwork remaining.</p>
           ) : (
@@ -1022,7 +1022,7 @@ export function Activities({
     void api
       .acknowledgeActivity(job.id)
       .then(async () => {
-        await Promise.all([refresh(), detail.refresh()]);
+        await refresh();
       })
       .catch(() => {
         acknowledgedIds.current.delete(job.id);

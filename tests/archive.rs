@@ -1534,8 +1534,16 @@ async fn recovery_upload_ignores_client_paths_and_cleans_up_rejected_multipart()
 async fn activity_acknowledge_persists_and_resets_on_retry_failure() {
     let (_dir, state) = state().await;
     let app = web::router(state.clone());
-    let (cookie, csrf) = setup(&app).await;
-    let (_, prefs, _) = request(&app, "GET", "/api/v1/preferences", json!({}), Some(&cookie), None).await;
+    let (cookie, csrf) = sign_in(&app).await;
+    let (_, prefs, _) = request(
+        &app,
+        "GET",
+        "/api/v1/preferences",
+        json!({}),
+        Some(&cookie),
+        None,
+    )
+    .await;
     let mut p = prefs.clone();
     p["timezone"] = json!("Asia/Tokyo");
     let (_, queued, _) = request(
@@ -1555,7 +1563,15 @@ async fn activity_acknowledge_persists_and_resets_on_retry_failure() {
         .await
         .unwrap();
 
-    let (status, list, _) = request(&app, "GET", "/api/v1/activities", json!({}), Some(&cookie), None).await;
+    let (status, list, _) = request(
+        &app,
+        "GET",
+        "/api/v1/activities",
+        json!({}),
+        Some(&cookie),
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(list[0]["id"], id);
     assert_eq!(list[0]["state"], "failed");
@@ -1574,7 +1590,15 @@ async fn activity_acknowledge_persists_and_resets_on_retry_failure() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(ack["ok"], true);
 
-    let (_, list, _) = request(&app, "GET", "/api/v1/activities", json!({}), Some(&cookie), None).await;
+    let (_, list, _) = request(
+        &app,
+        "GET",
+        "/api/v1/activities",
+        json!({}),
+        Some(&cookie),
+        None,
+    )
+    .await;
     assert!(list[0]["acknowledged_at_ms"].as_i64().is_some());
 
     // Retrying resets acknowledged_at_ms, and failing again keeps it unread
@@ -1620,7 +1644,15 @@ async fn activity_acknowledge_persists_and_resets_on_retry_failure() {
     assert_eq!(all["ok"], true);
     assert_eq!(all["acknowledged"], 1);
 
-    let (_, list, _) = request(&app, "GET", "/api/v1/activities", json!({}), Some(&cookie), None).await;
+    let (_, list, _) = request(
+        &app,
+        "GET",
+        "/api/v1/activities",
+        json!({}),
+        Some(&cookie),
+        None,
+    )
+    .await;
     assert!(list[0]["acknowledged_at_ms"].as_i64().is_some());
     state.storage.close().await;
 }
@@ -1629,7 +1661,7 @@ async fn activity_acknowledge_persists_and_resets_on_retry_failure() {
 async fn calendar_and_recovery_report_determinate_progress() {
     let (_dir, state) = state().await;
     let app = web::router(state.clone());
-    let (cookie, csrf) = setup(&app).await;
+    let (cookie, csrf) = sign_in(&app).await;
     let (events, _) = parse_extended(
         json!([exported("2025-01-03T00:30:00Z", 180000)])
             .to_string()
@@ -1638,9 +1670,17 @@ async fn calendar_and_recovery_report_determinate_progress() {
     .unwrap();
     save(&state, &events).await;
 
-    let (_, prefs, _) = request(&app, "GET", "/api/v1/preferences", json!({}), Some(&cookie), None).await;
+    let (_, prefs, _) = request(
+        &app,
+        "GET",
+        "/api/v1/preferences",
+        json!({}),
+        Some(&cookie),
+        None,
+    )
+    .await;
     let mut p = prefs.clone();
-    p["timezone"] = json!("Europe/Rome");
+    p["timezone"] = json!("Asia/Tokyo");
     let (_, queued, _) = request(
         &app,
         "POST",
@@ -1701,32 +1741,38 @@ async fn calendar_and_recovery_report_determinate_progress() {
     assert_eq!(export_activity["expected_rows"], 3);
     assert_eq!(export_activity["processed"], 3);
     let assets = scrobbl_rs::recovery::assets(&state.storage).await.unwrap();
-    assert!(assets.iter().any(|a| a.id == asset_id && a.state == "ready"));
+    assert!(
+        assets
+            .iter()
+            .any(|a| a.id == asset_id && a.state == "ready")
+    );
     state.storage.close().await;
 }
 
 #[tokio::test]
 async fn login_errors_distinguish_invalid_credentials_from_expired_sessions_and_preserve_rate_limit()
-{
-    let (_dir, state) = state().await;
-    let app = web::router(state.clone());
+ {
+    {
+        let (_dir, app_state) = state().await;
+        let app = web::router(app_state.clone());
 
-    // Pre-setup login attempt must not return "Please sign in again.".
-    let (status, body, _) = request(
-        &app,
-        "POST",
-        "/api/login",
-        json!({"password": "wrong password"}),
-        None,
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert_eq!(
-        body["error"],
-        "Invalid password. Check your password and try again."
-    );
-    state.storage.close().await;
+        // Pre-setup login attempt must not return "Please sign in again.".
+        let (status, body, _) = request(
+            &app,
+            "POST",
+            "/api/login",
+            json!({"password": "wrong password"}),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            body["error"],
+            "Invalid password. Check your password and try again."
+        );
+        app_state.storage.close().await;
+    }
 
     // Fresh state with an owner username configured.
     let (_dir, state) = state().await;

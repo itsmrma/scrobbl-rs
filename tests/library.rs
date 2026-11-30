@@ -1822,7 +1822,12 @@ async fn unavailable_artwork_requires_auth_and_filters_by_kind_job_and_paging() 
     assert_eq!(artists_only["items"][0]["name"], "Source artist");
     assert_eq!(artists_only["items"][0]["subtitle"], "1 album · 1 track");
 
-    let by_job = get(&state, &token, "/api/v1/artwork/unavailable?job_id=art-job-1").await;
+    let by_job = get(
+        &state,
+        &token,
+        "/api/v1/artwork/unavailable?job_id=art-job-1",
+    )
+    .await;
     assert_eq!(by_job["total"], 1);
     assert_eq!(by_job["counts"]["artists"], 0);
     assert_eq!(by_job["counts"]["albums"], 1);
@@ -1831,7 +1836,12 @@ async fn unavailable_artwork_requires_auth_and_filters_by_kind_job_and_paging() 
     assert_eq!(by_job["items"][0]["name"], "Source album");
     assert_eq!(by_job["items"][0]["subtitle"], "Source artist");
 
-    let page1 = get(&state, &token, "/api/v1/artwork/unavailable?page=1&page_size=1").await;
+    let page1 = get(
+        &state,
+        &token,
+        "/api/v1/artwork/unavailable?page=1&page_size=1",
+    )
+    .await;
     assert_eq!(page1["total"], 2);
     assert_eq!(page1["page"], 1);
     assert_eq!(page1["page_size"], 1);

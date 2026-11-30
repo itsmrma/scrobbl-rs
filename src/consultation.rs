@@ -239,5 +239,5 @@ async fn snapshot_metadata(path: &Path) -> anyhow::Result<Snapshot> {
 }
 
 mod selection;
-pub(crate) use selection::selection_at;
 pub use selection::{Filters, selection};
+pub(crate) use selection::{parse_period, selection_at, selection_with_period_at};

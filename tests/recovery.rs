@@ -954,8 +954,8 @@ async fn backup_check_and_trial_restore_compact_on_data_dir_without_leaving_vacu
     // Seed a Spotify artwork row and a recovery job so both snapshot sanitization
     // and check_package/trial_restore exercise deleted > 0 compaction via VACUUM INTO.
     sqlx::query(
-        "INSERT INTO artwork(entity_kind,entity_id,source,mime,bytes,updated_at_ms)
-         VALUES('artist','test-artist','spotify','image/png',X'89504E47',1)",
+        "INSERT INTO artwork(kind,entity_id,source,mime,bytes,checked_at_ms)
+         VALUES('artists','test-artist','spotify','image/png',X'89504E47',1)",
     )
     .execute(&store.writer)
     .await
@@ -986,7 +986,9 @@ async fn backup_check_and_trial_restore_compact_on_data_dir_without_leaving_vacu
 
     storage::cleanup_temp_dir(&store.directory);
     assert_eq!(
-        std::fs::read_dir(store.directory.join("tmp")).unwrap().count(),
+        std::fs::read_dir(store.directory.join("tmp"))
+            .unwrap()
+            .count(),
         0
     );
     store.close().await;

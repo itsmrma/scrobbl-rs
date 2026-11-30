@@ -1,4 +1,11 @@
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  createElement,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import type { ReactNode } from "react";
 // Short-lived, bounded memory for revisiting consultation pages in this session.
 // Every mount still refreshes; writes and session changes discard saved reads.
@@ -129,10 +136,10 @@ export function WidgetRefreshingProvider({
   onChange: (busy: boolean) => void;
   children: ReactNode;
 }) {
-  return (
-    <WidgetRefreshingContext.Provider value={onChange}>
-      {children}
-    </WidgetRefreshingContext.Provider>
+  return createElement(
+    WidgetRefreshingContext.Provider,
+    { value: onChange },
+    children,
   );
 }
 

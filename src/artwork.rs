@@ -188,14 +188,14 @@ const UNAVAILABLE_CTE: &str = r#", unavailable AS (
           (g.kind = 'albums' AND EXISTS (
               SELECT 1
               FROM name_group_members gm
-              JOIN tracks t ON t.album_id = gm.entity_id
+              JOIN main.tracks t ON t.album_id = gm.entity_id
               JOIN listens l ON l.track_id = t.id
               WHERE gm.kind = 'albums' AND gm.group_id = g.id AND l.trashed_at_ms IS NULL
           ))
           OR (g.kind = 'artists' AND EXISTS (
               SELECT 1
               FROM name_group_members gm
-              JOIN track_artists ta ON ta.artist_id = gm.entity_id
+              JOIN main.track_artists ta ON ta.artist_id = gm.entity_id
               JOIN listens l ON l.track_id = ta.track_id
               WHERE gm.kind = 'artists' AND gm.group_id = g.id AND l.trashed_at_ms IS NULL
           ))

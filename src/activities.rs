@@ -360,7 +360,9 @@ pub async fn acknowledge_all(
     .bind(auth::now_ms())
     .execute(&state.storage.writer)
     .await?;
-    Ok(Json(serde_json::json!({"ok": true, "acknowledged": updated.rows_affected()})))
+    Ok(Json(
+        serde_json::json!({"ok": true, "acknowledged": updated.rows_affected()}),
+    ))
 }
 
 #[cfg(test)]

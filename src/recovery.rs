@@ -368,6 +368,12 @@ async fn sanitized_manifest(snapshot: &Path) -> anyhow::Result<(Manifest, Vec<(S
         .execute(&mut conn)
         .await?
         .rows_affected();
+    deleted += sqlx::query(
+        "DELETE FROM job_members WHERE job_id IN (SELECT id FROM jobs WHERE kind LIKE 'recovery_%')",
+    )
+    .execute(&mut conn)
+    .await?
+    .rows_affected();
     deleted += sqlx::query("DELETE FROM jobs WHERE kind LIKE 'recovery_%'")
         .execute(&mut conn)
         .await?
@@ -1414,8 +1420,8 @@ mod cancellation_tests {
             assert_eq!(public_error(&ehostdown), generic);
 
             // ENOSPC (28) and EDQUOT must report disk full.
-            let enospc = anyhow::Error::new(std::io::Error::from_raw_os_error(28))
-                .context("write backup");
+            let enospc =
+                anyhow::Error::new(std::io::Error::from_raw_os_error(28)).context("write backup");
             assert_eq!(public_error(&enospc), disk_full);
 
             #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -1452,6 +1458,6 @@ mod cancellation_tests {
         assert!(!summary.contains('\r'));
         assert!(!summary.contains('\t'));
         assert!(summary.contains("os=Some(28)"));
-        assert!(summary.len() < 400);
+        assert!(summary.chars().count() < 400);
     }
 }

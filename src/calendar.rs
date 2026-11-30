@@ -367,11 +367,13 @@ impl Storage {
             .bind(&lease.id)
             .execute(&mut *tx)
             .await?;
-        sqlx::query("UPDATE job_members SET processed=processed+? WHERE job_id=? AND member='listens'")
-            .bind(rows.len() as i64)
-            .bind(&lease.id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "UPDATE job_members SET processed=processed+? WHERE job_id=? AND member='listens'",
+        )
+        .bind(rows.len() as i64)
+        .bind(&lease.id)
+        .execute(&mut *tx)
+        .await?;
         if rows.len() == 1000 {
             tx.commit().await?;
             return Ok(false);
@@ -411,11 +413,13 @@ impl Storage {
         db::prune_revision_log(&mut tx, revision).await?;
         db::set_setting(&mut tx, "calendar_id", id).await?;
         sqlx::query("INSERT INTO settings(key,value) VALUES('preferences_version','1') ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1").execute(&mut *tx).await?;
-        sqlx::query("UPDATE jobs SET state='completed',phase='finished',updated_at_ms=? WHERE id=?")
-            .bind(auth::now_ms())
-            .bind(&lease.id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "UPDATE jobs SET state='completed',phase='finished',updated_at_ms=? WHERE id=?",
+        )
+        .bind(auth::now_ms())
+        .bind(&lease.id)
+        .execute(&mut *tx)
+        .await?;
         sqlx::query("UPDATE job_members SET state='completed' WHERE job_id=? AND member='listens'")
             .bind(&lease.id)
             .execute(&mut *tx)
