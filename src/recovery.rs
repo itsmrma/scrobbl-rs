@@ -1409,6 +1409,12 @@ mod cancellation_tests {
         ));
         assert_eq!(public_error(&storage_full), disk_full);
 
+        let not_found = anyhow::Error::new(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "missing file",
+        ));
+        assert_eq!(public_error(&not_found), generic);
+
         #[cfg(unix)]
         {
             // Linux ENOTEMPTY (39) and EHOSTDOWN (112) must never report disk full.
