@@ -1573,6 +1573,14 @@ export function RecentListensWidget({
   );
 }
 
+function isGlobalScope(params: URLSearchParams): boolean {
+  return (
+    !params.get("artist_id") &&
+    !params.get("album_id") &&
+    !params.get("track_id")
+  );
+}
+
 export function ListeningCalendarWidget({
   params,
   version,
@@ -1593,10 +1601,7 @@ export function ListeningCalendarWidget({
   }, [params, selectedYear]);
 
   const entityScope = entityScopeKey(queryParams);
-  const isGlobal =
-    !queryParams.get("artist_id") &&
-    !queryParams.get("album_id") &&
-    !queryParams.get("track_id");
+  const isGlobal = isGlobalScope(queryParams);
   const result = useLoad(
     () => api.calendar(queryParams),
     `calendar:${queryParams.toString()}:${version}`,
@@ -1630,7 +1635,6 @@ export function ListeningCalendarWidget({
     <article
       className="panel padded widget-listening-calendar"
       aria-label="Listening calendar"
-      data-refreshing={result.loading && !!result.data ? "true" : undefined}
       aria-busy={result.loading && !!result.data ? true : undefined}
     >
       <div className="panel-title">
@@ -1733,10 +1737,7 @@ export function ListeningMilestonesWidget({
   version: number;
 }) {
   const entityScope = entityScopeKey(params);
-  const isGlobal =
-    !params.get("artist_id") &&
-    !params.get("album_id") &&
-    !params.get("track_id");
+  const isGlobal = isGlobalScope(params);
   const result = useLoad(
     () => api.milestones(params),
     `milestones:${params.toString()}:${version}`,
@@ -1751,7 +1752,6 @@ export function ListeningMilestonesWidget({
     <article
       className="panel padded widget-listening-milestones"
       aria-label="Listening milestones"
-      data-refreshing={result.loading && !!result.data ? "true" : undefined}
       aria-busy={result.loading && !!result.data ? true : undefined}
     >
       <div className="panel-title">
@@ -1881,10 +1881,7 @@ export function DiscoveryRatioWidget({
   periodOverride?: string | null;
 }) {
   const entityScope = entityScopeKey(params);
-  const isGlobal =
-    !params.get("artist_id") &&
-    !params.get("album_id") &&
-    !params.get("track_id");
+  const isGlobal = isGlobalScope(params);
   const result = useLoad(
     () => api.discoveryRatio(params),
     `discovery-ratio:${params}:${version}`,
@@ -2324,13 +2321,12 @@ export function PeriodComparisonWidget({
     true,
     `period-comparison:${entityScope}`,
   );
-  const refreshing = result.loading && !!result.data;
+  useReportRefreshing(result.loading && result.data !== null);
 
   return (
     <article
       className="panel padded widget-period-comparison"
       aria-label="Period comparison"
-      data-refreshing={refreshing ? "true" : undefined}
       aria-busy={result.loading || undefined}
     >
       <div className="panel-title">

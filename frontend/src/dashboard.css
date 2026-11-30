@@ -1622,11 +1622,6 @@
   }
 }
 
-.dashboard-widget .panel[data-refreshing="true"] {
-  opacity: 0.55;
-  transition: opacity var(--motion-fast) var(--ease-out);
-}
-
 /* Very narrow phones (320px): the widest realistic values (hundreds of hours,
    six-figure listen counts) still fit in one row without touching. */
 @container (max-width: 300px) {
@@ -1657,6 +1652,17 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
+}
+
+.dashboard-widget:not(.span-6) > :is(.widget-on-this-day, .widget-top-rated) {
+  max-height: 720px;
+}
+
+:is(.widget-on-this-day, .widget-top-rated) > .widget-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 
 .on-this-day-years,
@@ -1877,17 +1883,6 @@
   flex-direction: column;
   gap: 14px;
   min-width: 0;
-  transition: opacity 150ms var(--ease-out, ease-out);
-}
-
-.widget-period-comparison[data-refreshing="true"] {
-  opacity: 0.55;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .widget-period-comparison {
-    transition: none;
-  }
 }
 
 .period-comparison-ranges {
