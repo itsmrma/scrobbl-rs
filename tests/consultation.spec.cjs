@@ -2680,4 +2680,88 @@ test.describe("consultation", () => {
     await page.reload();
     await expect(page.getByLabel("Period", { exact: true })).toContainText(/month/i);
   });
+
+  test("Overview supports adding On this day and Top rated widgets, segmented switching, and mobile baseline", async ({
+    archive: { page },
+  }) => {
+    // Rate an artist on its music page so Top rated has data
+    await page
+      .getByRole("link", { name: "Consultation artist", exact: true })
+      .first()
+      .click();
+    await expect(
+      page.getByRole("heading", { name: "Consultation artist." }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "4.5 stars" }).click();
+
+    await page.goto("/");
+    await expect(page.locator("#total-listens")).toBeVisible();
+
+    await page.getByRole("button", { name: "Customize" }).click();
+    const editToolbar = page.getByRole("toolbar", {
+      name: "Customize dashboard",
+    });
+    await expect(editToolbar).toBeVisible();
+
+    const catalogDialog = page.getByRole("dialog", { name: "Add widget" });
+    await editToolbar.getByRole("button", { name: "Add widget" }).click();
+    await expect(catalogDialog).toBeVisible();
+
+    const onThisDayCard = catalogDialog
+      .locator(".catalog-item-card")
+      .filter({ hasText: "On this day" });
+    await expect(onThisDayCard).toBeVisible();
+    await onThisDayCard.getByRole("button", { name: "Add" }).click();
+
+    await editToolbar.getByRole("button", { name: "Add widget" }).click();
+    await expect(catalogDialog).toBeVisible();
+    const topRatedCard = catalogDialog
+      .locator(".catalog-item-card")
+      .filter({ hasText: "Top rated" });
+    await expect(topRatedCard).toBeVisible();
+    await topRatedCard.getByRole("button", { name: "Add" }).click();
+
+    const onThisDayWidget = page.locator(
+      ".dashboard-widget[data-widget-type='on_this_day']",
+    );
+    const topRatedWidget = page.locator(
+      ".dashboard-widget[data-widget-type='top_rated']",
+    );
+    await expect(onThisDayWidget).toBeVisible();
+    await expect(topRatedWidget).toBeVisible();
+    await expect(
+      onThisDayWidget.locator(".widget-period-override-control"),
+    ).toHaveCount(0);
+
+    await editToolbar.getByRole("button", { name: "Save layout" }).click();
+    await expect(editToolbar).toBeHidden();
+
+    await page.reload();
+    await expect(onThisDayWidget).toBeVisible();
+    await expect(onThisDayWidget.locator("h2")).toHaveText("On this day");
+    await expect(onThisDayWidget).toContainText(/No listens recorded/i);
+
+    await expect(topRatedWidget).toBeVisible();
+    await expect(topRatedWidget.locator("h2")).toHaveText("Top rated");
+    await expect(topRatedWidget).toContainText("Consultation artist");
+    await expect(topRatedWidget).toContainText("4.5");
+
+    await topRatedWidget.getByRole("button", { name: "Albums" }).click();
+    await expect(topRatedWidget).toContainText("No rated albums yet.");
+    await topRatedWidget.getByRole("button", { name: "Tracks" }).click();
+    await expect(topRatedWidget).toContainText("No rated tracks yet.");
+    await topRatedWidget.getByRole("button", { name: "Artists" }).click();
+    await expect(topRatedWidget).toContainText("Consultation artist");
+
+    // Verify mobile baseline (<= 600px) with zero horizontal overflow
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(onThisDayWidget).toBeVisible();
+    await expect(topRatedWidget).toBeVisible();
+    const hasOverflow = await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth >
+        document.documentElement.clientWidth,
+    );
+    expect(hasOverflow).toBe(false);
+  });
 });

@@ -27,6 +27,8 @@ pub const VALID_WIDGET_TYPES: &[&str] = &[
     "history",
     "listening_calendar",
     "listening_milestones",
+    "on_this_day",
+    "top_rated",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +91,8 @@ impl LayoutTemplate {
                     | "discovery_ratio"
                     | "listening_calendar"
                     | "listening_milestones"
+                    | "on_this_day"
+                    | "top_rated"
             ),
             Self::Artist => matches!(
                 widget_type,
@@ -434,6 +438,11 @@ impl DashboardLayout {
             if w.widget_type == "listening_milestones" && w.period_override.is_some() {
                 return Err(AppError::BadRequest(
                     "Listening milestones does not support period override.".into(),
+                ));
+            }
+            if w.widget_type == "on_this_day" && w.period_override.is_some() {
+                return Err(AppError::BadRequest(
+                    "On this day does not support period override.".into(),
                 ));
             }
             if let Some(ref period) = w.period_override
