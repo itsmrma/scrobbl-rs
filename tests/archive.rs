@@ -1529,3 +1529,178 @@ async fn recovery_upload_ignores_client_paths_and_cleans_up_rejected_multipart()
     );
     state.storage.close().await;
 }
+
+#[tokio::test]
+async fn activity_acknowledge_persists_and_resets_on_retry_failure() {
+    let (_dir, state) = state().await;
+    let app = web::router(state.clone());
+    let (cookie, csrf) = setup(&app).await;
+    let (_, prefs, _) = request(&app, "GET", "/api/v1/preferences", json!({}), Some(&cookie), None).await;
+    let mut p = prefs.clone();
+    p["timezone"] = json!("Asia/Tokyo");
+    let (_, queued, _) = request(
+        &app,
+        "POST",
+        "/api/v1/preferences",
+        json!({"preferences": p, "calendar_scope": "all"}),
+        Some(&cookie),
+        Some(&csrf),
+    )
+    .await;
+    let id = queued["job_id"].as_str().unwrap().to_owned();
+    let lease = state.storage.claim("calendar").await.unwrap().unwrap();
+    state
+        .storage
+        .pause(&lease, None, "calendar_recalculation_failed")
+        .await
+        .unwrap();
+
+    let (status, list, _) = request(&app, "GET", "/api/v1/activities", json!({}), Some(&cookie), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list[0]["id"], id);
+    assert_eq!(list[0]["state"], "failed");
+    assert!(list[0]["acknowledged_at_ms"].is_null());
+
+    // Acknowledge single activity
+    let (status, ack, _) = request(
+        &app,
+        "POST",
+        &format!("/api/v1/activities/{id}/acknowledge"),
+        json!({}),
+        Some(&cookie),
+        Some(&csrf),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(ack["ok"], true);
+
+    let (_, list, _) = request(&app, "GET", "/api/v1/activities", json!({}), Some(&cookie), None).await;
+    assert!(list[0]["acknowledged_at_ms"].as_i64().is_some());
+
+    // Retrying resets acknowledged_at_ms, and failing again keeps it unread
+    let (status, _, _) = request(
+        &app,
+        "POST",
+        &format!("/api/v1/activities/{id}"),
+        json!({"action": "retry"}),
+        Some(&cookie),
+        Some(&csrf),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let lease = state.storage.claim("calendar").await.unwrap().unwrap();
+    state
+        .storage
+        .pause(&lease, None, "calendar_recalculation_failed")
+        .await
+        .unwrap();
+
+    let (_, detail, _) = request(
+        &app,
+        "GET",
+        &format!("/api/v1/activities/{id}"),
+        json!({}),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert!(detail["activity"]["acknowledged_at_ms"].is_null());
+
+    // Acknowledge all clears all unread failed/partial items
+    let (status, all, _) = request(
+        &app,
+        "POST",
+        "/api/v1/activities/acknowledge-all",
+        json!({}),
+        Some(&cookie),
+        Some(&csrf),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(all["ok"], true);
+    assert_eq!(all["acknowledged"], 1);
+
+    let (_, list, _) = request(&app, "GET", "/api/v1/activities", json!({}), Some(&cookie), None).await;
+    assert!(list[0]["acknowledged_at_ms"].as_i64().is_some());
+    state.storage.close().await;
+}
+
+#[tokio::test]
+async fn calendar_and_recovery_report_determinate_progress() {
+    let (_dir, state) = state().await;
+    let app = web::router(state.clone());
+    let (cookie, csrf) = setup(&app).await;
+    let (events, _) = parse_extended(
+        json!([exported("2025-01-03T00:30:00Z", 180000)])
+            .to_string()
+            .as_bytes(),
+    )
+    .unwrap();
+    save(&state, &events).await;
+
+    let (_, prefs, _) = request(&app, "GET", "/api/v1/preferences", json!({}), Some(&cookie), None).await;
+    let mut p = prefs.clone();
+    p["timezone"] = json!("Europe/Rome");
+    let (_, queued, _) = request(
+        &app,
+        "POST",
+        "/api/v1/preferences",
+        json!({"preferences": p, "calendar_scope": "all"}),
+        Some(&cookie),
+        Some(&csrf),
+    )
+    .await;
+    let cal_id = queued["job_id"].as_str().unwrap().to_owned();
+    let lease = state.storage.claim("calendar").await.unwrap().unwrap();
+    assert!(state.storage.calendar_step(&lease).await.unwrap());
+
+    let (_, detail, _) = request(
+        &app,
+        "GET",
+        &format!("/api/v1/activities/{cal_id}"),
+        json!({}),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(detail["activity"]["state"], "completed");
+    assert_eq!(detail["activity"]["expected_rows"], 1);
+    assert_eq!(detail["activity"]["processed"], 1);
+
+    // Enqueue and run recovery_export via recovery worker step
+    let asset_id = scrobbl_rs::recovery::enqueue_asset(
+        &state.storage,
+        "export",
+        "json",
+        json!({"from": null, "to": null, "q": null, "status": "all"}),
+    )
+    .await
+    .unwrap();
+    let worker = tokio::spawn(scrobbl_rs::recovery::worker(state.storage.clone()));
+    let mut export_activity = None;
+    for _ in 0..100 {
+        let (_, list, _) = request(
+            &app,
+            "GET",
+            "/api/v1/activities?kind=recovery_export",
+            json!({}),
+            Some(&cookie),
+            None,
+        )
+        .await;
+        if let Some(first) = list.as_array().and_then(|a| a.first())
+            && first["state"] == "completed"
+        {
+            export_activity = Some(first.clone());
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    worker.abort();
+    let export_activity = export_activity.expect("recovery_export should complete");
+    assert_eq!(export_activity["expected_rows"], 3);
+    assert_eq!(export_activity["processed"], 3);
+    let assets = scrobbl_rs::recovery::assets(&state.storage).await.unwrap();
+    assert!(assets.iter().any(|a| a.id == asset_id && a.state == "ready"));
+    state.storage.close().await;
+}

@@ -38,6 +38,7 @@ pub struct Job {
     pub outcome: Option<String>,
     pub inventory_complete: bool,
     pub below_threshold: i64,
+    pub acknowledged_at_ms: Option<i64>,
 }
 
 impl Storage {
@@ -186,8 +187,8 @@ impl Storage {
     }
     /// Persist a provider wait or a terminal failure without losing the last checkpoint.
     pub async fn pause(&self, lease: &Job, retry_at_ms: Option<i64>, code: &str) -> Result<()> {
-        let changed=sqlx::query("UPDATE jobs SET state=?,retry_at_ms=?,error_code=?,updated_at_ms=? WHERE id=? AND attempt=? AND state='running' AND cancel_requested=0")
-            .bind(if retry_at_ms.is_some(){"waiting"}else{"failed"}).bind(retry_at_ms).bind(code).bind(auth::now_ms()).bind(&lease.id).bind(lease.attempt).execute(&self.writer).await?;
+        let changed=sqlx::query("UPDATE jobs SET state=?,retry_at_ms=?,error_code=?,acknowledged_at_ms=CASE WHEN ? IS NULL THEN NULL ELSE acknowledged_at_ms END,updated_at_ms=? WHERE id=? AND attempt=? AND state='running' AND cancel_requested=0")
+            .bind(if retry_at_ms.is_some(){"waiting"}else{"failed"}).bind(retry_at_ms).bind(code).bind(retry_at_ms).bind(auth::now_ms()).bind(&lease.id).bind(lease.attempt).execute(&self.writer).await?;
         if changed.rows_affected() != 1 {
             return Err(stale());
         }
@@ -210,7 +211,7 @@ impl Storage {
                 "Another calendar recalculation is already pending.".into(),
             ));
         }
-        sqlx::query("UPDATE jobs SET state='queued',cancel_requested=0,retry_at_ms=NULL,error_code=NULL,outcome=NULL WHERE id=? AND (state IN ('failed','cancelled') OR outcome='partial') AND phase!='receiving'")
+        sqlx::query("UPDATE jobs SET state='queued',cancel_requested=0,retry_at_ms=NULL,error_code=NULL,outcome=NULL,acknowledged_at_ms=NULL WHERE id=? AND (state IN ('failed','cancelled') OR outcome='partial') AND phase!='receiving'")
             .bind(id).execute(&mut *tx).await?;
         tx.commit().await?;
         self.wake_workers();
@@ -254,7 +255,7 @@ impl Storage {
             .commit_member_batch_in(&mut tx, lease, member, first_row, rows, complete)
             .await?;
         if let Some(parameters) = parameters {
-            sqlx::query("UPDATE jobs SET parameters_json=?,error_code=?,phase=?,outcome=?,inventory_complete=? WHERE id=?").bind(parameters.to_string()).bind(parameters["_terminal_code"].as_str()).bind(if complete {"finished"}else{"fetching"}).bind(if complete {Some(if parameters["_terminal_code"].is_string(){"partial"}else{"complete"})}else{None}).bind(complete).bind(&lease.id).execute(&mut *tx).await?;
+            sqlx::query("UPDATE jobs SET parameters_json=?,error_code=?,phase=?,outcome=?,inventory_complete=?,acknowledged_at_ms=CASE WHEN ? AND ? IS NOT NULL THEN NULL ELSE acknowledged_at_ms END WHERE id=?").bind(parameters.to_string()).bind(parameters["_terminal_code"].as_str()).bind(if complete {"finished"}else{"fetching"}).bind(if complete {Some(if parameters["_terminal_code"].is_string(){"partial"}else{"complete"})}else{None}).bind(complete).bind(complete).bind(parameters["_terminal_code"].as_str()).bind(&lease.id).execute(&mut *tx).await?;
         }
         if complete && lease.kind.starts_with("listenbrainz_") {
             crate::artwork::enqueue_missing(&mut tx).await?;

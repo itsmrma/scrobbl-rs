@@ -3,60 +3,76 @@ import type { ArtworkActivity } from "./artwork-activity";
 import { triggerArtworkBackfill } from "./artwork-activity";
 import { api } from "./api";
 import type { Activity, ActivityDetail, Preferences } from "./generated";
-import { date, ErrorText, Heading, Icon, number, useToast } from "./ui";
+import {
+  date,
+  ErrorText,
+  Heading,
+  Icon,
+  lookupRecord,
+  number,
+  useToast,
+} from "./ui";
 import { Link } from "./navigation";
 import { WEEKDAYS } from "./preferences";
 import { useLoad } from "./load";
 import { useEffect, useRef, useState } from "react";
 import { ListenBrainzOriginals } from "./listenbrainz";
 import { SkeletonCardList } from "./skeleton";
-const jobMessage = (code: string) => {
-  const messages: Record<string, string> = {
-    artwork_provider_wait:
-      "Some images are waiting for a provider that asked for a pause. Other images continue, and the waiting ones retry by themselves.",
-    artwork_paused:
-      "Downloads are paused. Saved images and progress are kept, including after an application restart.",
-    artwork_pacing:
-      "Waiting briefly between background images. Each source also has its own request limits.",
-    artwork_capacity_wait: "Waiting for another artwork download to finish.",
-    coverage_uncertain_use_official_zip:
-      "Coverage is uncertain. Saved listens are retained. Upload the official ListenBrainz ZIP to complete this interval safely.",
-    partial_import_review_report:
-      "Import finished with rejected rows or unreadable parts. Valid rows are saved; review the report and originals below.",
-    listenbrainz_username_not_found:
-      "This public ListenBrainz username was not found. Check the name and start another fetch.",
-    listenbrainz_rate_wait:
-      "Waiting for ListenBrainz rate limits. This activity will resume automatically.",
-    listenbrainz_network_wait:
-      "ListenBrainz could not be reached. Saved progress is safe; retrying automatically.",
-    listenbrainz_service_wait:
-      "ListenBrainz is temporarily unavailable or limiting requests. Waiting before retrying.",
-    invalid_archive_or_configured_limit_review_original:
-      "The archive is unreadable, has an account conflict or exceeds a configured limit. Saved rows and the original file are retained. Review the files and retry.",
-    listenbrainz_processing_failed_saved_rows_retained:
-      "Processing stopped. Confirm server storage is available and retry. Confirmed rows remain saved.",
-    malformed_page:
-      "ListenBrainz returned a malformed page. Saved rows remain; retry or upload the official ZIP.",
-    nonadvancing_or_unsorted_page:
-      "ListenBrainz pagination did not advance safely. Saved rows remain; use the official ZIP for complete coverage.",
-    model_disk_full:
-      "Not enough free disk space for this model. Free space on the server and retry the download.",
-    model_checksum_mismatch:
-      "The downloaded file failed SHA-256 verification and was removed. Retry the download.",
-    model_source_rejected:
-      "The model source refused the download. Check server connectivity and retry.",
-    model_download_failed:
-      "The model download failed. Check server storage and connectivity, then retry.",
-    model_download_retry:
-      "The model download was interrupted. It resumes with the bytes already saved.",
-    model_cancelled: "The model download was cancelled.",
-    model_unavailable: "This model is no longer in the curated catalog.",
-  };
-  return (
-    messages[code] ||
-    `Activity reported: ${code}. Saved rows are retained; retry or use the official ZIP.`
-  );
+const JOB_MESSAGES: Record<string, string> = {
+  artwork_provider_wait:
+    "Some images are waiting for a provider that asked for a pause. Other images continue, and the waiting ones retry by themselves.",
+  artwork_paused:
+    "Downloads are paused. Saved images and progress are kept, including after an application restart.",
+  artwork_pacing:
+    "Waiting briefly between background images. Each source also has its own request limits.",
+  artwork_capacity_wait: "Waiting for another artwork download to finish.",
+  coverage_uncertain_use_official_zip:
+    "Coverage is uncertain. Saved listens are retained. Upload the official ListenBrainz ZIP to complete this interval safely.",
+  partial_import_review_report:
+    "Import finished with rejected rows or unreadable parts. Valid rows are saved; review the report and originals below.",
+  listenbrainz_username_not_found:
+    "This public ListenBrainz username was not found. Check the name and start another fetch.",
+  listenbrainz_rate_wait:
+    "Waiting for ListenBrainz rate limits. This activity will resume automatically.",
+  listenbrainz_network_wait:
+    "ListenBrainz could not be reached. Saved progress is safe; retrying automatically.",
+  listenbrainz_service_wait:
+    "ListenBrainz is temporarily unavailable or limiting requests. Waiting before retrying.",
+  invalid_archive_or_configured_limit_review_original:
+    "The archive is unreadable, has an account conflict or exceeds a configured limit. Saved rows and the original file are retained. Review the files and retry.",
+  listenbrainz_processing_failed_saved_rows_retained:
+    "Processing stopped. Confirm server storage is available and retry. Confirmed rows remain saved.",
+  malformed_page:
+    "ListenBrainz returned a malformed page. Saved rows remain; retry or upload the official ZIP.",
+  nonadvancing_or_unsorted_page:
+    "ListenBrainz pagination did not advance safely. Saved rows remain; use the official ZIP for complete coverage.",
+  model_disk_full:
+    "Not enough free disk space for this model. Free space on the server and retry the download.",
+  model_checksum_mismatch:
+    "The downloaded file failed SHA-256 verification and was removed. Retry the download.",
+  model_source_rejected:
+    "The model source refused the download. Check server connectivity and retry.",
+  model_download_failed:
+    "The model download failed. Check server storage and connectivity, then retry.",
+  model_download_retry:
+    "The model download was interrupted. It resumes with the bytes already saved.",
+  model_cancelled: "The model download was cancelled.",
+  model_unavailable: "This model is no longer in the curated catalog.",
+  calendar_recalculation_failed:
+    "Calendar recalculation failed. The previous calendar is still active. Check server storage and retry.",
 };
+
+const trimTrailingPeriods = (value: string) => value.replace(/\.+$/, "");
+
+const sentenceCase = (value: string) => {
+  const spaced = value.replaceAll("_", " ").trim();
+  if (!spaced) return "Server activity";
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+};
+
+const jobMessage = (code: string) =>
+  lookupRecord(JOB_MESSAGES, code) ??
+  `Activity reported: ${trimTrailingPeriods(code)}. Saved rows are retained; retry or use the official ZIP.`;
 function SourceInterval({ params }: { params: unknown }) {
   if (params && typeof params === "object" && "account" in params) {
     return (
@@ -88,21 +104,39 @@ function SourceInterval({ params }: { params: unknown }) {
     </p>
   );
 }
+const PROVIDER_NAMES: Record<string, string> = {
+  deezer: "Deezer",
+  itunes: "Apple iTunes",
+  cover_art_archive: "MusicBrainz → Cover Art Archive",
+  wikimedia: "MusicBrainz → Wikimedia Commons",
+};
 function ArtworkProviderStatus({ params }: { params: unknown }) {
   if (!params || typeof params !== "object" || !("current_provider" in params))
     return null;
   const provider = params.current_provider;
   if (typeof provider !== "string") return null;
-  const names: Record<string, string> = {
-    deezer: "Deezer",
-    itunes: "Apple iTunes",
-    cover_art_archive: "MusicBrainz → Cover Art Archive",
-    wikimedia: "MusicBrainz → Wikimedia Commons",
-  };
-  return <p>Currently using: {names[provider] || provider}</p>;
+  return (
+    <p>Currently using: {lookupRecord(PROVIDER_NAMES, provider) ?? provider}</p>
+  );
 }
+export type ActivityFamily =
+  | "import"
+  | "artwork"
+  | "recovery"
+  | "calendar"
+  | "model_download";
+export const activityFamily = (kind: string): ActivityFamily => {
+  if (kind === "artwork") return "artwork";
+  if (kind === "calendar") return "calendar";
+  if (kind === "model_download") return "model_download";
+  if (kind.startsWith("recovery_")) return "recovery";
+  return "import";
+};
 export const isActive = (job: Activity) =>
   ["queued", "running", "waiting"].includes(job.state);
+export const needsAttention = (job: Activity) =>
+  (job.state === "failed" || job.outcome === "partial") &&
+  job.acknowledged_at_ms == null;
 const bytes = (value: number) => {
   if (!Number.isFinite(value) || value <= 0) return "0 B";
   if (value >= 1024 * 1024 * 1024)
@@ -111,47 +145,82 @@ const bytes = (value: number) => {
   if (value >= 1024) return `${(value / 1024).toFixed(0)} KB`;
   return `${number.format(value)} B`;
 };
-const activityName = (job: Activity) =>
-  job.kind === "calendar"
-    ? "Recalculate assigned calendar"
-    : job.filename || `${job.kind.replaceAll("_", " ")} activity`;
-const stateLabel = (job: Activity) =>
-  job.error_code === "artwork_paused"
-    ? "Paused"
-    : {
-        queued: "Queued",
-        running: "In progress",
-        waiting: "Waiting to retry",
-        completed:
-          job.outcome === "partial"
-            ? "Partially complete — review report"
-            : job.outcome === "no_music"
-              ? "No music found"
-              : "Complete",
-        failed: "Needs attention",
-        cancelled: "Cancelled",
-      }[job.state] || job.state;
-export const phaseLabel = (job: Activity) =>
-  job.kind === "artwork" && job.state === "waiting" && job.error_code
-    ? {
-        artwork_provider_wait: "Waiting for an image provider",
-        artwork_paused: "Paused",
-        artwork_pacing: "Background download pacing",
-        artwork_capacity_wait: "Waiting for the download slot",
-      }[job.error_code] || "Waiting to resume artwork"
-    : {
-        receiving: "Receiving your files",
-        inventory: "Finding files in the archive",
-        counting: "Counting source rows across all files",
-        processing: "Adding source rows to your archive",
-        finished: "Report saved",
-        queued: "Waiting for the server to start",
-        artwork: "Saving missing album and artist images",
-        downloading: "Downloading the model file",
-        verifying: "Verifying the model checksum",
-      }[job.phase] ||
-      job.phase?.replaceAll("_", " ") ||
-      "Server activity";
+const ACTIVITY_TITLES: Record<string, string> = {
+  spotify_import: "Spotify import",
+  spotify_collection: "Spotify background collection",
+  listenbrainz_file: "ListenBrainz file import",
+  listenbrainz_fetch: "ListenBrainz public fetch",
+  calendar: "Recalculate assigned calendar",
+  artwork: "Artwork downloads",
+  model_download: "AI model download",
+  recovery_backup: "Archive backup",
+  recovery_export: "Archive export",
+  recovery_verify: "Backup verification",
+  recovery_inspect: "Backup inspection",
+  recovery_restore: "Prepare archive restore",
+};
+const activityName = (job: Activity) => {
+  if (job.kind === "calendar") return "Recalculate assigned calendar";
+  if (job.filename) return job.filename;
+  return lookupRecord(ACTIVITY_TITLES, job.kind) ?? sentenceCase(job.kind);
+};
+const STATE_LABELS: Record<string, string> = {
+  queued: "Queued",
+  running: "In progress",
+  waiting: "Waiting to retry",
+  completed: "Complete",
+  failed: "Needs attention",
+  cancelled: "Cancelled",
+};
+const stateLabel = (job: Activity) => {
+  if (job.error_code === "artwork_paused") return "Paused";
+  if (job.state === "completed") {
+    if (job.outcome === "partial") return "Partially complete — review report";
+    if (job.outcome === "no_music") return "No music found";
+    return "Complete";
+  }
+  return lookupRecord(STATE_LABELS, job.state) ?? sentenceCase(job.state);
+};
+const ARTWORK_WAIT_PHASES: Record<string, string> = {
+  artwork_provider_wait: "Waiting for an image provider",
+  artwork_paused: "Paused",
+  artwork_pacing: "Background download pacing",
+  artwork_capacity_wait: "Waiting for the download slot",
+};
+const PHASE_LABELS: Record<string, string> = {
+  receiving: "Receiving your files",
+  inventory: "Finding files in the archive",
+  counting: "Counting source rows across all files",
+  processing: "Adding source rows to your archive",
+  fetching: "Fetching listens from ListenBrainz",
+  finished: "Report saved",
+  queued: "Waiting for the server to start",
+  preparing: "Preparing",
+  artwork: "Saving missing album and artist images",
+  downloading: "Downloading the model file",
+  verifying: "Verifying the model checksum",
+  creating_backup: "Creating backup",
+  checking_backup: "Checking backup integrity",
+  freezing_archive: "Freezing archive snapshot",
+  writing_export: "Writing export file",
+  isolated_restore: "Running isolated restore trial",
+  inspecting_backup: "Inspecting backup package",
+  validating_backup: "Validating backup package",
+  preparing_access: "Preparing access credentials",
+  publishing: "Publishing output",
+};
+export const phaseLabel = (job: Activity) => {
+  if (job.kind === "artwork" && job.state === "waiting" && job.error_code) {
+    return (
+      lookupRecord(ARTWORK_WAIT_PHASES, job.error_code) ??
+      "Waiting to resume artwork"
+    );
+  }
+  return (
+    lookupRecord(PHASE_LABELS, job.phase) ??
+    (job.phase ? sentenceCase(job.phase) : "Server activity")
+  );
+};
 export function StateBadge({ job }: { job: Activity }) {
   return (
     <span className={`state-badge ${job.state}`}>
@@ -199,38 +268,58 @@ export function Progress({ job }: { job: Activity }) {
         : ` · about ${Math.floor(minutes / 60)}h ${minutes % 60}m remaining`,
     );
   }, [job.kind, job.expected_rows, job.processed, job.state]);
+  const family = activityFamily(job.kind);
   const preparingSpotify =
     job.kind === "spotify_import" &&
     ["receiving", "inventory", "counting"].includes(job.phase);
+  const hasKnownTotal = job.expected_rows !== null && !preparingSpotify;
   const text = preparingSpotify
     ? "Total available after all files are counted"
-    : job.expected_rows === null
-      ? job.kind === "spotify_import"
-        ? `${number.format(job.processed)} source rows processed · total unavailable: some files could not be counted`
-        : isActive(job)
-          ? `${job.processed} processed · total not yet known`
-          : `${job.processed} source rows processed`
-      : `${number.format(job.processed)} of ${number.format(job.expected_rows)} processed`;
+    : family === "artwork"
+      ? `${number.format(job.processed)} of ${number.format(job.expected_rows || 0)} images checked${eta}`
+      : family === "model_download"
+        ? job.expected_rows !== null
+          ? `${bytes(job.processed)} of ${bytes(job.expected_rows)} downloaded${eta}`
+          : isActive(job)
+            ? `${bytes(job.processed)} downloaded · ${phaseLabel(job)}…`
+            : `${bytes(job.processed)} downloaded`
+        : family === "recovery"
+          ? job.expected_rows !== null
+            ? `${number.format(job.processed)} of ${number.format(job.expected_rows)} steps completed`
+            : isActive(job)
+              ? `${phaseLabel(job)}…`
+              : phaseLabel(job)
+          : family === "calendar"
+            ? job.expected_rows !== null
+              ? `${number.format(job.processed)} of ${number.format(job.expected_rows)} listens recalculated`
+              : isActive(job)
+                ? `${phaseLabel(job)}…`
+                : `${number.format(job.processed)} listens recalculated`
+            : job.expected_rows === null
+              ? job.kind === "spotify_import"
+                ? `${number.format(job.processed)} source rows processed · total unavailable: some files could not be counted`
+                : isActive(job)
+                  ? `${phaseLabel(job)}… (${number.format(job.processed)} processed)`
+                  : `${number.format(job.processed)} source rows processed`
+              : `${number.format(job.processed)} of ${number.format(job.expected_rows)} processed`;
   return (
     <div className="activity-progress">
-      {isActive(job) && (
-        <progress
-          aria-label={`${activityName(job)} progress`}
-          max={job.expected_rows || undefined}
-          value={
-            job.expected_rows
-              ? Math.min(job.processed, job.expected_rows)
-              : undefined
-          }
-        />
-      )}
-      <small>
-        {job.kind === "artwork"
-          ? `${number.format(job.processed)} of ${number.format(job.expected_rows || 0)} images checked${eta}`
-          : job.kind === "model_download"
-            ? `${bytes(job.processed)} of ${bytes(job.expected_rows || 0)} downloaded${eta}`
-            : text}
-      </small>
+      {isActive(job) &&
+        (hasKnownTotal ? (
+          <progress
+            aria-label={`${activityName(job)} progress`}
+            max={Math.max(1, job.expected_rows || 0)}
+            value={Math.min(job.processed, Math.max(1, job.expected_rows || 0))}
+          />
+        ) : (
+          <div
+            className="progress-indeterminate"
+            role="progressbar"
+            aria-label={`${activityName(job)} progress`}
+            aria-valuetext={phaseLabel(job)}
+          />
+        ))}
+      <small>{text}</small>
     </div>
   );
 }
@@ -263,7 +352,7 @@ export function ActivityMenu({
   const [open, setOpen] = useState(false);
   const active = jobs.filter(isActive);
   const count = active.length + (work.pending > 0 ? 1 : 0);
-  const failures = jobs.some((job) => job.state === "failed");
+  const failures = jobs.some(needsAttention);
 
   function updatePosition() {
     if (!trigger.current || !panel.current) return;
@@ -576,11 +665,51 @@ export function Activities({
       setBusy(false);
     }
   };
+  const acknowledgedIds = useRef<Set<string>>(new Set());
   useEffect(() => {
     setActionError("");
     setIssuesPage(0);
   }, [id]);
   const job = detail.data?.activity;
+  useEffect(() => {
+    if (!job || !needsAttention(job) || acknowledgedIds.current.has(job.id)) {
+      return;
+    }
+    acknowledgedIds.current.add(job.id);
+    void api
+      .acknowledgeActivity(job.id)
+      .then(async () => {
+        await Promise.all([refresh(), detail.refresh()]);
+      })
+      .catch(() => {
+        acknowledgedIds.current.delete(job.id);
+      });
+  }, [job, refresh, detail]);
+  const family = job ? activityFamily(job.kind) : "import";
+  const DIAGNOSTIC_LABELS: Record<string, string> = {
+    originals: "New original observations",
+    variants: "New original variants",
+    below_threshold: "Below-threshold music rows",
+    added: "New listens",
+    reconciled: "Reconciliations",
+    duplicates: "Known source rows",
+    invalid: "Invalid source rows",
+    skipped: "Non-musical source rows",
+    ambiguous: "Ambiguous matches",
+  };
+  const activityIcon = (kind: string) => {
+    if (kind === "artwork") return "photo_library";
+    if (kind === "calendar") return "calendar_month";
+    if (kind === "spotify_collection") return "sync";
+    if (kind === "model_download") return "download";
+    if (kind === "recovery_backup") return "backup";
+    if (kind === "recovery_export") return "file_download";
+    if (kind === "recovery_verify" || kind === "recovery_inspect")
+      return "verified";
+    if (kind === "recovery_restore") return "restore";
+    return "file_upload";
+  };
+  const unreadAttentionCount = jobs.filter(needsAttention).length;
   return (
     <>
       {!id && (
@@ -626,48 +755,118 @@ export function Activities({
                 />
               )}
               <Progress job={job} />
-              <div className="activity-results">
-                <div>
-                  <strong>{number.format(job.added)}</strong>
-                  <span>
-                    {job.kind === "artwork" ? "Images saved" : "New listens"}
-                  </span>
+              {family === "artwork" ? (
+                <div className="activity-results">
+                  <div>
+                    <strong>{number.format(job.added)}</strong>
+                    <span>Images saved</span>
+                  </div>
+                  <div>
+                    <strong>{number.format(job.duplicates)}</strong>
+                    <span>Already cached</span>
+                  </div>
+                  <div>
+                    <strong>{number.format(job.skipped)}</strong>
+                    <span>No image available</span>
+                  </div>
+                  <div>
+                    <strong>
+                      {number.format(
+                        Math.max(0, (job.expected_rows || 0) - job.processed),
+                      )}
+                    </strong>
+                    <span>Remaining</span>
+                  </div>
                 </div>
-                <div>
-                  <strong>{number.format(job.duplicates)}</strong>
-                  <span>
-                    {job.kind === "artwork"
-                      ? "Already cached"
-                      : "Already present"}
-                  </span>
+              ) : family === "calendar" ? (
+                <div className="activity-results">
+                  <div>
+                    <strong>{number.format(job.processed)}</strong>
+                    <span>Listens recalculated</span>
+                  </div>
+                  <div>
+                    <strong>
+                      {number.format(job.expected_rows ?? job.processed)}
+                    </strong>
+                    <span>Total listens</span>
+                  </div>
+                  <div>
+                    <strong>{job.target_timezone || "Current"}</strong>
+                    <span>Target timezone</span>
+                  </div>
+                  <div>
+                    <strong>
+                      {WEEKDAYS.at(job.target_week_start || 0) ?? "Monday"}
+                    </strong>
+                    <span>Week starts</span>
+                  </div>
                 </div>
-                <div>
-                  <strong>
-                    {number.format(
-                      job.kind === "artwork" ? job.skipped : job.reconciled,
-                    )}
-                  </strong>
-                  <span>
-                    {job.kind === "artwork"
-                      ? "No image available"
-                      : "Reconciled"}
-                  </span>
+              ) : family === "recovery" ? (
+                <div className="activity-results">
+                  <div>
+                    <strong>{activityName(job)}</strong>
+                    <span>Activity</span>
+                  </div>
+                  <div>
+                    <strong>{stateLabel(job)}</strong>
+                    <span>Status</span>
+                  </div>
+                  <div>
+                    <strong>
+                      {job.expected_rows !== null
+                        ? `${number.format(job.processed)} of ${number.format(job.expected_rows)}`
+                        : number.format(job.processed)}
+                    </strong>
+                    <span>Steps completed</span>
+                  </div>
+                  <div>
+                    <strong>{number.format(job.attempt)}</strong>
+                    <span>Attempt</span>
+                  </div>
                 </div>
-                <div>
-                  <strong>
-                    {number.format(
-                      job.kind === "artwork"
-                        ? Math.max(0, (job.expected_rows || 0) - job.processed)
-                        : job.invalid,
-                    )}
-                  </strong>
-                  <span>
-                    {job.kind === "artwork"
-                      ? "Remaining"
-                      : "Invalid source rows"}
-                  </span>
+              ) : family === "model_download" ? (
+                <div className="activity-results">
+                  <div>
+                    <strong>{bytes(job.processed)}</strong>
+                    <span>Downloaded</span>
+                  </div>
+                  <div>
+                    <strong>
+                      {job.expected_rows !== null
+                        ? bytes(job.expected_rows)
+                        : "Unknown"}
+                    </strong>
+                    <span>Model size</span>
+                  </div>
+                  <div>
+                    <strong>{stateLabel(job)}</strong>
+                    <span>Status</span>
+                  </div>
+                  <div>
+                    <strong>{number.format(job.attempt)}</strong>
+                    <span>Attempt</span>
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className="activity-results">
+                  <div>
+                    <strong>{number.format(job.added)}</strong>
+                    <span>New listens</span>
+                  </div>
+                  <div>
+                    <strong>{number.format(job.duplicates)}</strong>
+                    <span>Already present</span>
+                  </div>
+                  <div>
+                    <strong>{number.format(job.reconciled)}</strong>
+                    <span>Reconciled</span>
+                  </div>
+                  <div>
+                    <strong>{number.format(job.invalid)}</strong>
+                    <span>Invalid source rows</span>
+                  </div>
+                </div>
+              )}
               {job.kind === "artwork" && (
                 <>
                   <p>
@@ -720,13 +919,14 @@ export function Activities({
                         job.kind === "artwork" ? "subtle" : "form-error"
                       }
                     >
-                      {job.error_code === "calendar_recalculation_failed"
-                        ? "Calendar recalculation failed. The previous calendar is still active. Check server storage and retry."
-                        : job.kind.startsWith("listenbrainz_") ||
-                            job.kind === "artwork" ||
-                            job.kind === "model_download"
-                          ? jobMessage(job.error_code)
-                          : `Activity reported: ${job.error_code}`}
+                      {job.error_code === "calendar_recalculation_failed" ||
+                      job.kind.startsWith("listenbrainz_") ||
+                      job.kind === "artwork" ||
+                      job.kind === "model_download"
+                        ? jobMessage(job.error_code)
+                        : family === "recovery"
+                          ? `${trimTrailingPeriods(job.error_code)}.`
+                          : `Activity reported: ${trimTrailingPeriods(job.error_code)}.`}
                     </p>
                   )}
                   {job.retry_at_ms && (
@@ -734,7 +934,7 @@ export function Activities({
                   )}
                 </section>
               )}
-              {job.kind !== "artwork" && (
+              {family === "import" && (
                 <details className="activity-diagnostics">
                   <summary>Detailed counts</summary>
                   <dl className="diagnostics">
@@ -753,19 +953,7 @@ export function Activities({
                     ).map((key) => (
                       <div key={key}>
                         <dt>
-                          {
-                            {
-                              originals: "New original observations",
-                              variants: "New original variants",
-                              below_threshold: "Below-threshold music rows",
-                              added: "New listens",
-                              reconciled: "Reconciliations",
-                              duplicates: "Known source rows",
-                              invalid: "Invalid source rows",
-                              skipped: "Non-musical source rows",
-                              ambiguous: "Ambiguous matches",
-                            }[key]
-                          }
+                          {lookupRecord(DIAGNOSTIC_LABELS, key) ?? key}
                         </dt>
                         <dd>{job[key]}</dd>
                       </div>
@@ -890,7 +1078,7 @@ export function Activities({
                   ))}
                 </div>
               )}
-              {job.kind !== "artwork" &&
+              {family === "import" &&
                 detail.data &&
                 detail.data.members.length > 0 && (
                   <section className="activity-files">
@@ -932,7 +1120,7 @@ export function Activities({
                     </p>
                   </section>
                 )}
-              {job.kind !== "artwork" &&
+              {family === "import" &&
                 detail.data?.members.map((member, index) => (
                   <div className="job" key={`${index}:${member.member}`}>
                     <strong>{member.member}</strong>
@@ -974,13 +1162,7 @@ export function Activities({
             </div>
             <div>
               <Icon>error_outline</Icon>
-              <strong>
-                {
-                  jobs.filter(
-                    (j) => j.state === "failed" || j.outcome === "partial",
-                  ).length
-                }
-              </strong>
+              <strong>{unreadAttentionCount}</strong>
               <span>To review</span>
             </div>
             <p>
@@ -992,6 +1174,30 @@ export function Activities({
           <div className="activities-toolbar">
             <h2>Activity history</h2>
             <div className="activities-toolbar-actions">
+              {unreadAttentionCount > 0 && (
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    setActionError("");
+                    try {
+                      await api.acknowledgeAllActivities();
+                      await refresh();
+                      toast("All failed activities marked as read.");
+                    } catch (e) {
+                      const msg = e instanceof Error ? e.message : String(e);
+                      setActionError(msg);
+                      toast(msg, true);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  Mark all as read
+                </button>
+              )}
               <label>
                 <span className="visually-hidden">Activity type</span>
                 <Select
@@ -1013,6 +1219,11 @@ export function Activities({
                   </option>
                   <option value="calendar">Calendar</option>
                   <option value="artwork">Artwork downloads</option>
+                  <option value="recovery_backup">Archive backups</option>
+                  <option value="recovery_export">Archive exports</option>
+                  <option value="recovery_verify">Backup verifications</option>
+                  <option value="recovery_restore">Archive restores</option>
+                  <option value="model_download">AI model downloads</option>
                 </Select>
               </label>
             </div>
@@ -1022,95 +1233,96 @@ export function Activities({
             <SkeletonCardList count={3} label="Loading activities…" />
           ) : visibleJobs.length ? (
             <div className="activities-list">
-              {separateJobs.map((job) => (
-                <article
-                  className={
-                    "activity-row panel " + (isActive(job) ? "is-active" : "")
-                  }
-                  key={job.id}
-                >
-                  <div className="activity-symbol">
-                    <Icon>
-                      {job.kind === "artwork"
-                        ? "photo_library"
-                        : job.kind === "calendar"
-                          ? "calendar_month"
-                          : job.kind === "spotify_collection"
-                            ? "sync"
-                            : "file_upload"}
-                    </Icon>
-                  </div>
-                  <div className="activity-content">
-                    <div className="activity-row-heading">
-                      <Link to={`/activities/${job.id}`}>
-                        <strong>{activityName(job)}</strong>
-                      </Link>
-                      <StateBadge job={job} />
+              {separateJobs.map((job) => {
+                const rowFamily = activityFamily(job.kind);
+                return (
+                  <article
+                    className={
+                      "activity-row panel " + (isActive(job) ? "is-active" : "")
+                    }
+                    key={job.id}
+                  >
+                    <div className="activity-symbol">
+                      <Icon>{activityIcon(job.kind)}</Icon>
                     </div>
-                    <p>{phaseLabel(job)}</p>
-                    <Progress job={job} />
-                    {!isActive(job) && job.kind === "artwork" && (
-                      <small>
-                        {number.format(job.added)} images saved ·{" "}
-                        {number.format(job.duplicates)} already cached ·{" "}
-                        {number.format(job.skipped)} unavailable
-                      </small>
-                    )}
-                    {!isActive(job) && job.kind !== "artwork" && (
-                      <small>
-                        {number.format(job.added)} new listens ·{" "}
-                        {number.format(job.duplicates)} already present ·{" "}
-                        {number.format(job.invalid)} invalid rows
-                      </small>
-                    )}
-                    {job.error_code && (
-                      <p className="form-error">
-                        {job.kind === "artwork"
-                          ? jobMessage(job.error_code)
-                          : `${job.error_code}. Open the report for details and available actions.`}
-                      </p>
-                    )}
-                    {job.retry_at_ms && (
-                      <p>Next attempt: {date(job.retry_at_ms, preferences)}</p>
-                    )}
-                  </div>
-                  <div className="activity-row-actions">
-                    {isActive(job) && (
-                      <button
-                        className="secondary icon-button activity-cancel"
-                        aria-label={`Cancel ${activityName(job)}`}
-                        title="Cancel activity"
-                        disabled={busy}
-                        onClick={async () => {
-                          setBusy(true);
-                          setActionError("");
-                          try {
-                            await api.activityAction(job.id, "cancel");
-                            await refresh();
-                            toast(
-                              "Cancellation requested. Saved progress is kept; the current step stops at a safe boundary.",
-                            );
-                          } catch (error) {
-                            toast(
-                              error instanceof Error
-                                ? error.message
-                                : String(error),
-                              true,
-                            );
-                          } finally {
-                            setBusy(false);
-                          }
-                        }}
-                      >
-                        <Icon>close</Icon>
-                      </button>
-                    )}
-                    <span className="activity-open" aria-hidden="true">
-                      <Icon>arrow_forward</Icon>
-                    </span>
-                  </div>
-                </article>
-              ))}
+                    <div className="activity-content">
+                      <div className="activity-row-heading">
+                        <Link
+                          to={`/activities/${job.id}`}
+                          className="activity-row-link"
+                        >
+                          <strong>{activityName(job)}</strong>
+                        </Link>
+                        <StateBadge job={job} />
+                      </div>
+                      <p>{phaseLabel(job)}</p>
+                      <Progress job={job} />
+                      {!isActive(job) && rowFamily === "artwork" && (
+                        <small>
+                          {number.format(job.added)} images saved ·{" "}
+                          {number.format(job.duplicates)} already cached ·{" "}
+                          {number.format(job.skipped)} unavailable
+                        </small>
+                      )}
+                      {!isActive(job) && rowFamily === "import" && (
+                        <small>
+                          {number.format(job.added)} new listens ·{" "}
+                          {number.format(job.duplicates)} already present ·{" "}
+                          {number.format(job.invalid)} invalid rows
+                        </small>
+                      )}
+                      {job.error_code && (
+                        <p className="form-error">
+                          {job.kind === "artwork" ||
+                          job.kind.startsWith("listenbrainz_") ||
+                          job.kind === "model_download" ||
+                          job.error_code === "calendar_recalculation_failed"
+                            ? jobMessage(job.error_code)
+                            : `${trimTrailingPeriods(job.error_code)}. Open the report for details and available actions.`}
+                        </p>
+                      )}
+                      {job.retry_at_ms && (
+                        <p>Next attempt: {date(job.retry_at_ms, preferences)}</p>
+                      )}
+                    </div>
+                    <div className="activity-row-actions">
+                      {isActive(job) && (
+                        <button
+                          className="secondary icon-button activity-cancel"
+                          aria-label={`Cancel ${activityName(job)}`}
+                          title="Cancel activity"
+                          disabled={busy}
+                          onClick={async () => {
+                            setBusy(true);
+                            setActionError("");
+                            try {
+                              await api.activityAction(job.id, "cancel");
+                              await refresh();
+                              toast(
+                                "Cancellation requested. Saved progress is kept; the current step stops at a safe boundary.",
+                              );
+                            } catch (error) {
+                              toast(
+                                error instanceof Error
+                                  ? error.message
+                                  : String(error),
+                                true,
+                              );
+                            } finally {
+                              setBusy(false);
+                            }
+                          }}
+                        >
+                          <Icon>close</Icon>
+                        </button>
+                      )}
+                      <span className="activity-open" aria-hidden="true">
+                        <Icon>arrow_forward</Icon>
+                      </span>
+                    </div>
+                  </article>
+                );
+              })}
             </div>
           ) : (
             !listError && (

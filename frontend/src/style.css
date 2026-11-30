@@ -1400,6 +1400,43 @@ progress::-moz-progress-bar {
   transition: width var(--motion-bar) var(--ease-out);
 }
 
+.progress-indeterminate {
+  position: relative;
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--surface-raised);
+}
+
+.progress-indeterminate::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  border-radius: 999px;
+  background: var(--accent);
+  animation: progress-indeterminate-slide 1.4s var(--ease-out) infinite;
+}
+
+@keyframes progress-indeterminate-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(350%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-indeterminate::after {
+    animation: none;
+    width: 50%;
+    transform: translateX(50%);
+    opacity: 0.7;
+  }
+}
+
 /* Skeletons */
 .skeleton-block {
   position: relative;
@@ -2200,6 +2237,12 @@ footer {
   overflow-y: auto;
 }
 
+.activity-menu:popover-open {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 .account-menu,
 .library-tools-menu {
   position: fixed;
@@ -2215,6 +2258,16 @@ footer {
   justify-content: space-between;
   gap: 10px;
   margin-bottom: 10px;
+}
+
+.activity-menu-heading {
+  margin-bottom: 0;
+}
+
+.activity-menu-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
 }
 
 .account-menu-heading {
@@ -2243,7 +2296,7 @@ footer {
 .activity-menu-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .sidebar-job {
@@ -4577,11 +4630,34 @@ dialog.artwork-lightbox {
 }
 
 .activity-row {
+  position: relative;
   display: grid;
   grid-template-columns: 40px minmax(0, 1fr) auto;
   gap: 14px;
   align-items: start;
   padding: 14px 16px;
+}
+
+.activity-row-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.activity-row-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+}
+
+.activity-row-heading > .state-badge {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.activity-open {
+  pointer-events: none;
 }
 
 .activity-row.artwork-work {
@@ -4617,6 +4693,8 @@ dialog.artwork-lightbox {
 
 .activity-row-actions,
 .activity-actions {
+  position: relative;
+  z-index: 2;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -4632,6 +4710,17 @@ dialog.artwork-lightbox {
 .activity-detail {
   display: grid;
   gap: 16px;
+}
+
+.activity-context,
+.activity-files {
+  display: grid;
+  gap: 10px;
+}
+
+.activity-context h3,
+.activity-files h3 {
+  margin: 0;
 }
 
 .activity-report-title {
@@ -4671,6 +4760,14 @@ dialog.artwork-lightbox {
   gap: 12px;
   padding: 14px 16px;
   cursor: pointer;
+}
+
+.collection-runs > summary > span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  min-width: 0;
 }
 
 .collection-runs > summary::-webkit-details-marker {

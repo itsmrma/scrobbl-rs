@@ -231,6 +231,14 @@ pub fn router(state: AppState) -> Router {
             get(crate::activities::detail).post(crate::activities::action),
         )
         .route(
+            "/api/v1/activities/acknowledge-all",
+            post(crate::activities::acknowledge_all),
+        )
+        .route(
+            "/api/v1/activities/{id}/acknowledge",
+            post(crate::activities::acknowledge),
+        )
+        .route(
             "/api/v1/activities/{id}/cancel",
             post(crate::activities::cancel),
         )
