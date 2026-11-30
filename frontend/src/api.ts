@@ -34,6 +34,8 @@ import type {
   DiscoveryRatio,
   ListeningCalendar,
   ListeningMilestones,
+  OnThisDay,
+  TopRated,
   AskPrevious,
   AskResponse,
   AskSqlRequest,
@@ -282,6 +284,8 @@ export const api = {
   changePassword: (current_password: string, password: string) =>
     post("/api/v1/account/password", { current_password, password }),
   application: () => request<ApplicationInfo>("/api/v1/application"),
+  onThisDay: () => request<OnThisDay>("/api/v1/on-this-day"),
+  topRated: () => request<TopRated>("/api/v1/top-rated"),
   updateStatus: () => request<UpdateStatus>("/api/v1/application/update"),
   checkUpdate: () => post<UpdateStatus>("/api/v1/application/update/check"),
   controlApplication: (action: "restart" | "stop") =>

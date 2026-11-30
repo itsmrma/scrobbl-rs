@@ -14,9 +14,12 @@ import type {
   DashboardLayout,
   HeaderSize,
   History,
+  OnThisDay,
   Preferences,
   Ranking,
   SpotifyStatus,
+  TopRated,
+  TopRatedItem,
   Totals,
   WidgetConfig,
   MusicPage as MusicPageData,
@@ -1228,6 +1231,18 @@ const CATALOG_ITEMS = [
     description: "First and last listen, thresholds reached and streaks.",
     defaultSpan: 6 as const,
   },
+  {
+    type: "on_this_day",
+    name: "On this day",
+    description: "Listens from today's calendar date in previous years.",
+    defaultSpan: 3 as const,
+  },
+  {
+    type: "top_rated",
+    name: "Top rated",
+    description: "Your highest-rated artists, albums, and tracks.",
+    defaultSpan: 3 as const,
+  },
 ];
 
 export function TotalsWidget({
@@ -1944,6 +1959,252 @@ export function DiscoveryRatioWidget({
   );
 }
 
+const MONTH_DAY_FORMATTER = new Intl.DateTimeFormat("en-GB", {
+  month: "long",
+  day: "numeric",
+  timeZone: "UTC",
+});
+
+function formatMonthDay(monthDay: string): string {
+  const parts = monthDay.split("-");
+  if (parts.length !== 2) return monthDay;
+  const month = Number(parts[0]);
+  const day = Number(parts[1]);
+  if (!Number.isFinite(month) || !Number.isFinite(day)) return monthDay;
+  return MONTH_DAY_FORMATTER.format(new Date(Date.UTC(2000, month - 1, day)));
+}
+
+export function OnThisDayWidget({ version }: { version: number }) {
+  const result = useLoad<OnThisDay>(
+    () => api.onThisDay(),
+    `on-this-day:${version}`,
+    true,
+    120_000,
+    false,
+    "on-this-day",
+  );
+  const loading = result.loading && !result.data;
+  const label = result.data ? formatMonthDay(result.data.month_day) : null;
+
+  return (
+    <article className="panel padded widget-on-this-day" aria-busy={loading}>
+      <div className="panel-title">
+        <h2>On this day</h2>
+        {label && <span className="subtle">{label}</span>}
+      </div>
+      <div className="widget-body">
+        {result.error && !result.data && <ErrorText>{result.error}</ErrorText>}
+        {loading && (
+          <div className="on-this-day-loading" role="status">
+            <span className="subtle">Loading memories…</span>
+          </div>
+        )}
+        {result.data && result.data.years.length === 0 && (
+          <div className="empty-state">
+            <p>
+              No listens recorded on {label || "today's date"} in previous
+              years yet.
+            </p>
+          </div>
+        )}
+        {result.data && result.data.years.length > 0 && (
+          <ul className="on-this-day-years">
+            {result.data.years.map((entry) => {
+              const totalMs = entry.actual_ms + entry.estimated_ms;
+              const historyUrl = `/history?period=custom&from=${encodeURIComponent(entry.date)}&to=${encodeURIComponent(entry.date)}`;
+              return (
+                <li key={entry.year} className="on-this-day-year">
+                  <div className="on-this-day-year-head">
+                    <Link to={historyUrl} className="on-this-day-year-link">
+                      <span className="on-this-day-year-num tabular-nums">
+                        {entry.year}
+                      </span>
+                      <span className="on-this-day-year-stats subtle tabular-nums">
+                        {number.format(entry.listens)}{" "}
+                        {entry.listens === 1 ? "listen" : "listens"}
+                        {totalMs > 0 ? ` · ${duration(totalMs, true)}` : ""}
+                      </span>
+                      <Icon>arrow_forward</Icon>
+                    </Link>
+                  </div>
+                  {(entry.top_artists.length > 0 ||
+                    entry.top_tracks.length > 0) && (
+                    <div className="on-this-day-highlights">
+                      {entry.top_artists.length > 0 && (
+                        <div className="on-this-day-group">
+                          <span className="on-this-day-group-label subtle">
+                            Top artists
+                          </span>
+                          <div className="on-this-day-chips">
+                            {entry.top_artists.map((artist) => (
+                              <Link
+                                key={artist.id}
+                                to={`/music/artists/${artist.id}`}
+                                className="on-this-day-chip"
+                              >
+                                <span className="on-this-day-chip-name">
+                                  {artist.name}
+                                </span>
+                                <span className="on-this-day-chip-plays subtle tabular-nums">
+                                  {number.format(artist.plays)}
+                                </span>
+                              </Link>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      {entry.top_tracks.length > 0 && (
+                        <div className="on-this-day-group">
+                          <span className="on-this-day-group-label subtle">
+                            Top tracks
+                          </span>
+                          <div className="on-this-day-chips">
+                            {entry.top_tracks.map((track) => (
+                              <Link
+                                key={track.id}
+                                to={`/music/tracks/${track.id}`}
+                                className="on-this-day-chip"
+                              >
+                                <span className="on-this-day-chip-name">
+                                  {track.title}
+                                </span>
+                                <span className="on-this-day-chip-plays subtle tabular-nums">
+                                  {number.format(track.plays)}
+                                </span>
+                              </Link>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    </article>
+  );
+}
+
+function formatRatingValue(rating: number): string {
+  return Number.isInteger(rating) ? rating.toFixed(0) : rating.toFixed(1);
+}
+
+function RatingBadge({ rating }: { rating: number }) {
+  const full = Math.floor(rating);
+  const half = rating - full >= 0.5;
+  return (
+    <span
+      className="top-rated-stars"
+      aria-label={`${formatRatingValue(rating)} out of 5 stars`}
+    >
+      <span className="top-rated-star-icons" aria-hidden="true">
+        {[1, 2, 3, 4, 5].map((n) => (
+          <Icon key={n}>
+            {n <= full ? "star" : n === full + 1 && half ? "star_half" : "star_border"}
+          </Icon>
+        ))}
+      </span>
+      <span className="top-rated-rating-num tabular-nums">
+        {formatRatingValue(rating)}
+      </span>
+    </span>
+  );
+}
+
+export function TopRatedWidget({ version }: { version: number }) {
+  const [kind, setKind] = useState<Kind>("artists");
+  const result = useLoad<TopRated>(
+    () => api.topRated(),
+    `top-rated:${version}`,
+    true,
+    120_000,
+    false,
+    "top-rated",
+  );
+  const loading = result.loading && !result.data;
+  const items: TopRatedItem[] = !result.data
+    ? []
+    : kind === "artists"
+      ? result.data.artists
+      : kind === "albums"
+        ? result.data.albums
+        : result.data.tracks;
+  const anyRated = Boolean(
+    result.data &&
+      (result.data.artists.length > 0 ||
+        result.data.albums.length > 0 ||
+        result.data.tracks.length > 0),
+  );
+
+  return (
+    <article className="panel padded widget-top-rated" aria-busy={loading}>
+      <div className="panel-title top-rated-header">
+        <h2>Top rated</h2>
+        <SegmentedControl
+          ariaLabel="Top rated category"
+          value={kind}
+          onChange={setKind}
+          options={[
+            { value: "artists", label: "Artists" },
+            { value: "albums", label: "Albums" },
+            { value: "tracks", label: "Tracks" },
+          ]}
+        />
+      </div>
+      <div className="widget-body">
+        {result.error && !result.data && <ErrorText>{result.error}</ErrorText>}
+        {loading && (
+          <div className="top-rated-loading" role="status">
+            <span className="subtle">Loading ratings…</span>
+          </div>
+        )}
+        {result.data && !anyRated && (
+          <div className="empty-state">
+            <p>
+              No personal ratings yet. Rate artists, albums, or tracks on their
+              music pages to see them here.
+            </p>
+          </div>
+        )}
+        {result.data && anyRated && items.length === 0 && (
+          <div className="empty-state">
+            <p>No rated {kind} yet.</p>
+          </div>
+        )}
+        {result.data && items.length > 0 && (
+          <ul className="top-rated-list">
+            {items.map((item) => (
+              <li key={item.id} className="top-rated-item">
+                <Link to={`/music/${kind}/${item.id}`} className="top-rated-row">
+                  <Cover url={item.cover_url || undefined} />
+                  <span className="top-rated-meta">
+                    <span className="top-rated-name">{item.name}</span>
+                    {item.subtitle && (
+                      <span className="top-rated-subtitle subtle">
+                        {item.subtitle}
+                      </span>
+                    )}
+                  </span>
+                  <span className="top-rated-scores">
+                    <RatingBadge rating={item.rating} />
+                    <span className="top-rated-plays subtle tabular-nums">
+                      {number.format(item.plays)}{" "}
+                      {item.plays === 1 ? "play" : "plays"}
+                    </span>
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </article>
+  );
+}
+
 function TotalsSkeleton() {
   return <TotalsWidget loading ids={false} />;
 }
@@ -2053,7 +2314,12 @@ const OVERRIDE_PERIOD_OPTIONS: [string, string][] = [
 ];
 
 function isTimeSensitiveWidget(type: string): boolean {
-  return type !== "now_playing" && type !== "listening_milestones";
+  return (
+    type !== "now_playing" &&
+    type !== "listening_milestones" &&
+    type !== "on_this_day" &&
+    type !== "top_rated"
+  );
 }
 
 function getWidgetParams(
@@ -2157,6 +2423,8 @@ export function isWidgetAllowedForTemplate(
         "listening_patterns",
         "now_playing",
         "discovery_ratio",
+        "on_this_day",
+        "top_rated",
       ].includes(type);
     case "artist":
       return [
@@ -2861,6 +3129,10 @@ export function Overview({
           );
         case "now_playing":
           return <NowPlayingWidget status={status} />;
+        case "on_this_day":
+          return <OnThisDayWidget version={preferences.version} />;
+        case "top_rated":
+          return <TopRatedWidget version={preferences.version} />;
         default:
           return (
             <OverriddenDashboardWidget
@@ -2961,6 +3233,10 @@ export function Overview({
         return (
           <DiscoveryRatioWidget params={params} version={preferences.version} />
         );
+      case "on_this_day":
+        return <OnThisDayWidget version={preferences.version} />;
+      case "top_rated":
+        return <TopRatedWidget version={preferences.version} />;
       default:
         return null;
     }
