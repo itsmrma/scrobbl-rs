@@ -1626,3 +1626,158 @@
   line-height: 1.5;
   padding-block: 2px;
 }
+
+/* --------------------------------------------------------------------------
+   Period Comparison Widget (#292)
+   -------------------------------------------------------------------------- */
+.widget-period-comparison {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  transition: opacity 150ms var(--ease-out, ease-out);
+}
+
+.widget-period-comparison[data-refreshing="true"] {
+  opacity: 0.55;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .widget-period-comparison {
+    transition: none;
+  }
+}
+
+.period-comparison-ranges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.period-comparison-ranges strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.period-comparison-vs {
+  opacity: 0.7;
+}
+
+.period-comparison-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+}
+
+.period-comparison-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--row-bg);
+  border: 1px solid var(--row-border);
+  min-width: 0;
+}
+
+.period-comparison-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.period-comparison-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.period-comparison-value {
+  font-size: 24px;
+  line-height: 1.15;
+  font-weight: 700;
+  color: var(--text);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.period-comparison-prev {
+  font-size: 12px;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.period-delta-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  flex-shrink: 0;
+  border: 1px solid transparent;
+}
+
+.period-delta-badge.is-up {
+  color: var(--ok, #1a7f37);
+  background: color-mix(in oklab, var(--ok, #1a7f37) 14%, var(--surface-raised));
+  border-color: color-mix(in oklab, var(--ok, #1a7f37) 35%, var(--border));
+}
+
+.period-delta-badge.is-down {
+  color: var(--danger);
+  background: var(--danger-surface);
+  border-color: color-mix(in oklab, var(--danger) 35%, var(--border));
+}
+
+.period-delta-badge.is-neutral {
+  color: var(--muted);
+  background: var(--surface-raised);
+  border-color: var(--border);
+}
+
+.period-comparison-unbounded {
+  padding: 18px 14px;
+  text-align: center;
+}
+
+@container (min-width: 420px) {
+  .period-comparison-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (min-width: 780px) {
+  .period-comparison-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .period-comparison-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .period-comparison-card {
+    padding: 10px 12px;
+  }
+
+  .period-comparison-value {
+    font-size: 20px;
+  }
+}

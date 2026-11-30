@@ -111,6 +111,10 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/consultation/milestones",
             get(crate::browse::milestones),
         )
+        .route(
+            "/api/v1/period-comparison",
+            get(crate::browse::period_comparison),
+        )
         .route("/music/{kind}/{id}/edit", get(index))
         .route(
             "/api/v1/library/{kind}/{id}",

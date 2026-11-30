@@ -2589,4 +2589,58 @@ test.describe("consultation", () => {
     await page.reload();
     await expect(page.getByLabel("Period", { exact: true })).toContainText(/month/i);
   });
+
+  test("period comparison widget can be added to Overview, compares bounded periods, handles All time, and fits mobile", async ({
+    page,
+    baseURL,
+  }) => {
+    await login(page, baseURL);
+
+    // 1. Add Period comparison widget via Customize -> Add widget
+    await page.getByRole("button", { name: "Customize" }).click();
+    await page.getByRole("button", { name: "Add widget" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await dialog
+      .locator(".catalog-item-card", { hasText: "Period comparison" })
+      .getByRole("button", { name: "Add" })
+      .click();
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(
+      page.locator('[data-widget-type="period_comparison"]'),
+    ).toBeVisible();
+
+    // Reload to verify persistence
+    await page.reload();
+    const widget = page.locator('[data-widget-type="period_comparison"]');
+    await expect(widget).toBeVisible();
+
+    // 2. When "All time" is active, shows informative unbounded state
+    await page.getByLabel("Period", { exact: true }).click();
+    await page.getByRole("option", { name: "All time" }).click();
+    await expect(
+      widget.locator(".period-comparison-unbounded"),
+    ).toBeVisible();
+
+    // 3. Switch to bounded period (Last 30 days) -> shows metrics, previous labels, and delta badges
+    await page.getByLabel("Period", { exact: true }).click();
+    await page.getByRole("option", { name: "Last 30 days" }).click();
+    await expect(widget.locator(".period-comparison-ranges")).toBeVisible();
+    await expect(widget.locator(".period-comparison-card")).toHaveCount(4);
+    await expect(widget.locator(".period-delta-badge")).toHaveCount(4);
+    await expect(widget).toContainText("Listens");
+    await expect(widget).toContainText("Listening time");
+    await expect(widget).toContainText("Artists");
+    await expect(widget).toContainText("Tracks");
+
+    // 4. Mobile baseline (<= 600px): zero horizontal overflow
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(widget).toBeVisible();
+    const overflow = await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth >
+        document.documentElement.clientWidth,
+    );
+    expect(overflow).toBe(false);
+  });
 });
