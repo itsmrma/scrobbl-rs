@@ -113,6 +113,10 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/v1/on-this-day", get(crate::browse::on_this_day))
         .route("/api/v1/top-rated", get(crate::browse::top_rated))
+        .route(
+            "/api/v1/period-comparison",
+            get(crate::browse::period_comparison),
+        )
         .route("/music/{kind}/{id}/edit", get(index))
         .route(
             "/api/v1/library/{kind}/{id}",

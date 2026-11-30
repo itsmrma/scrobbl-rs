@@ -36,6 +36,7 @@ import type {
   ListeningMilestones,
   OnThisDay,
   TopRated,
+  PeriodComparison,
   AskPrevious,
   AskResponse,
   AskSqlRequest,
@@ -453,6 +454,8 @@ export const api = {
     request<ListeningCalendar>(`/api/v1/consultation/calendar?${params}`),
   milestones: (params: URLSearchParams) =>
     request<ListeningMilestones>(`/api/v1/consultation/milestones?${params}`),
+  periodComparison: (params: URLSearchParams) =>
+    request<PeriodComparison>(`/api/v1/period-comparison?${params}`),
   bootStatus: async (signal?: AbortSignal): Promise<BootStatus | null> => {
     try {
       const res = await fetch("/api/boot-status", {

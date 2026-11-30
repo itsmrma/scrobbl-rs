@@ -29,6 +29,7 @@ pub const VALID_WIDGET_TYPES: &[&str] = &[
     "listening_milestones",
     "on_this_day",
     "top_rated",
+    "period_comparison",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,6 +94,7 @@ impl LayoutTemplate {
                     | "listening_milestones"
                     | "on_this_day"
                     | "top_rated"
+                    | "period_comparison"
             ),
             Self::Artist => matches!(
                 widget_type,

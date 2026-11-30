@@ -267,6 +267,40 @@ pub struct TopRated {
     pub albums: Vec<TopRatedItem>,
     pub tracks: Vec<TopRatedItem>,
 }
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct PeriodComparisonSnapshot {
+    pub listens: i64,
+    pub listened_ms: i64,
+    pub actual_ms: i64,
+    pub estimated_ms: i64,
+    pub unknown_durations: i64,
+    pub artists: i64,
+    pub tracks: i64,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct PeriodComparisonDelta {
+    pub delta: i64,
+    pub percent: Option<f64>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct PeriodComparisonDeltas {
+    pub listens: PeriodComparisonDelta,
+    pub listened_ms: PeriodComparisonDelta,
+    pub artists: PeriodComparisonDelta,
+    pub tracks: PeriodComparisonDelta,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct PeriodComparison {
+    pub comparable: bool,
+    pub reason: Option<String>,
+    pub current_from: Option<String>,
+    pub current_to: Option<String>,
+    pub previous_from: Option<String>,
+    pub previous_to: Option<String>,
+    pub current: Option<PeriodComparisonSnapshot>,
+    pub previous: Option<PeriodComparisonSnapshot>,
+    pub deltas: Option<PeriodComparisonDeltas>,
+}
 #[derive(Serialize, Deserialize, TS)]
 pub struct NowPlaying {
     pub track_id: Option<String>,
@@ -439,6 +473,10 @@ mod tests {
             OnThisDay::decl(&config),
             TopRatedItem::decl(&config),
             TopRated::decl(&config),
+            PeriodComparisonSnapshot::decl(&config),
+            PeriodComparisonDelta::decl(&config),
+            PeriodComparisonDeltas::decl(&config),
+            PeriodComparison::decl(&config),
             NowPlaying::decl(&config),
             NowPlayingTiming::decl(&config),
             SpotifyIntervals::decl(&config),

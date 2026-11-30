@@ -1188,3 +1188,110 @@ pub async fn top_rated_in(conn: &mut SqliteConnection) -> Result<TopRated> {
         tracks,
     })
 }
+
+pub async fn period_comparison(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(mut filters): Query<Filters>,
+) -> Result<Json<PeriodComparison>> {
+    auth::session(&state, &headers).await?;
+    filters.normalize_scope()?;
+    let mut view = state.storage.read_view().await?;
+    Ok(Json(
+        period_comparison_calc(&mut view.transaction, &filters, auth::now_ms()).await?,
+    ))
+}
+
+fn comparison_delta(current: i64, previous: i64) -> PeriodComparisonDelta {
+    let delta = current - previous;
+    let percent = if previous <= 0 {
+        None
+    } else {
+        Some(((delta as f64 / previous as f64) * 1000.0).round() / 10.0)
+    };
+    PeriodComparisonDelta { delta, percent }
+}
+
+async fn period_snapshot(
+    conn: &mut SqliteConnection,
+    filters: &Filters,
+    period: &crate::calendar::Period,
+    now: i64,
+) -> Result<PeriodComparisonSnapshot> {
+    let mut query =
+        consultation::selection_with_period_at(conn, filters, false, period, now).await?;
+    query.push(
+        r#", counted_listens AS MATERIALIZED (
+            SELECT track_id, listened_ms, duration_kind
+            FROM selected
+            WHERE counted = 1
+        )
+        SELECT
+            (SELECT COUNT(*) FROM counted_listens) AS listens,
+            COALESCE((SELECT SUM(CASE WHEN duration_kind = 'actual' THEN listened_ms ELSE 0 END) FROM counted_listens), 0) AS actual_ms,
+            COALESCE((SELECT SUM(CASE WHEN duration_kind = 'estimated' THEN listened_ms ELSE 0 END) FROM counted_listens), 0) AS estimated_ms,
+            (SELECT COUNT(*) FROM counted_listens WHERE duration_kind = 'unknown') AS unknown_durations,
+            (SELECT COUNT(DISTINCT ta.artist_id) FROM counted_listens cl JOIN track_artists ta ON ta.track_id = cl.track_id) AS artists,
+            (SELECT COUNT(DISTINCT track_id) FROM counted_listens) AS tracks"#,
+    );
+    let row = query.build().fetch_one(&mut *conn).await?;
+    let actual_ms: i64 = row.get("actual_ms");
+    let estimated_ms: i64 = row.get("estimated_ms");
+    Ok(PeriodComparisonSnapshot {
+        listens: row.get("listens"),
+        listened_ms: actual_ms + estimated_ms,
+        actual_ms,
+        estimated_ms,
+        unknown_durations: row.get("unknown_durations"),
+        artists: row.get("artists"),
+        tracks: row.get("tracks"),
+    })
+}
+
+pub async fn period_comparison_calc(
+    conn: &mut SqliteConnection,
+    filters: &Filters,
+    now: i64,
+) -> Result<PeriodComparison> {
+    let period = consultation::selection::parse_period(filters)?;
+    let Some((current_from, current_to, previous_from, previous_to)) =
+        crate::calendar::comparison_bounds(conn, &period, now).await?
+    else {
+        let reason = if matches!(period, crate::calendar::Period::All) {
+            "Period comparison is available for bounded periods and custom date ranges."
+        } else {
+            "Select both start and end dates to compare against the previous period."
+        };
+        return Ok(PeriodComparison {
+            comparable: false,
+            reason: Some(reason.into()),
+            current_from: None,
+            current_to: None,
+            previous_from: None,
+            previous_to: None,
+            current: None,
+            previous: None,
+            deltas: None,
+        });
+    };
+    let current = period_snapshot(conn, filters, &period, now).await?;
+    let prev_period = crate::calendar::Period::Preceding(Box::new(period));
+    let previous = period_snapshot(conn, filters, &prev_period, now).await?;
+    let deltas = PeriodComparisonDeltas {
+        listens: comparison_delta(current.listens, previous.listens),
+        listened_ms: comparison_delta(current.listened_ms, previous.listened_ms),
+        artists: comparison_delta(current.artists, previous.artists),
+        tracks: comparison_delta(current.tracks, previous.tracks),
+    };
+    Ok(PeriodComparison {
+        comparable: true,
+        reason: None,
+        current_from: Some(current_from),
+        current_to: Some(current_to),
+        previous_from: Some(previous_from),
+        previous_to: Some(previous_to),
+        current: Some(current),
+        previous: Some(previous),
+        deltas: Some(deltas),
+    })
+}

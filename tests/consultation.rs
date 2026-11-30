@@ -3479,6 +3479,290 @@ async fn home_layout_allows_on_this_day_and_top_rated_and_rejects_on_this_day_pe
 }
 
 #[tokio::test]
+async fn period_comparison_requires_auth_handles_all_time_and_computes_deltas() {
+    let (_dir, state, token) = setup().await;
+
+    // 1. Requires authentication
+    let unauth = crate::web::router(state.clone())
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/period-comparison?period=30d")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+    // 2. "all" period returns comparable: false
+    let (status, all_res) = get(&state, &token, "/api/v1/period-comparison?period=all").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(all_res["comparable"], false);
+    assert!(all_res["reason"].as_str().is_some());
+    assert!(all_res["current"].is_null());
+    assert!(all_res["previous"].is_null());
+    assert!(all_res["deltas"].is_null());
+
+    // 3. Open-ended custom range returns comparable: false
+    let (status, open_res) = get(
+        &state,
+        &token,
+        "/api/v1/period-comparison?period=custom&from=2025-05-01",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(open_res["comparable"], false);
+
+    // 4. Invalid custom range (from > to) returns 400
+    let (status, _) = get(
+        &state,
+        &token,
+        "/api/v1/period-comparison?period=custom&from=2025-05-10&to=2025-05-01",
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // 5. Seed listens across two adjacent 3-day windows:
+    // Previous: 2025-05-04 ..= 2025-05-06
+    // Current:  2025-05-07 ..= 2025-05-09
+    save(
+        &state.storage,
+        &[
+            // Previous window: 2 counted listens (1 actual 180s, 1 estimated 120s), 1 short uncounted
+            Event {
+                source: "spotify_api",
+                source_key: "pc:p1".into(),
+                source_timestamp_ms: at("2025-05-04T10:00:00Z"),
+                played_at_ms: at("2025-05-04T10:00:00Z"),
+                listened_ms: Some(180_000),
+                duration_kind: DurationKind::Actual,
+                counted: true,
+                track: parse_track(&json!({
+                    "uri": "spotify:track:0000000000000000000101",
+                    "type": "track",
+                    "name": "Prev Track 1",
+                    "duration_ms": 180_000,
+                    "album": { "id": "pc-alb-1", "name": "PC Album 1", "images": [] },
+                    "artists": [{ "id": "pc-art-1", "name": "PC Artist 1" }]
+                }))
+                .unwrap(),
+                raw: json!({}),
+            },
+            Event {
+                source: "spotify_api",
+                source_key: "pc:p2".into(),
+                source_timestamp_ms: at("2025-05-06T12:00:00Z"),
+                played_at_ms: at("2025-05-06T12:00:00Z"),
+                listened_ms: Some(120_000),
+                duration_kind: DurationKind::Estimated,
+                counted: true,
+                track: parse_track(&json!({
+                    "uri": "spotify:track:0000000000000000000102",
+                    "type": "track",
+                    "name": "Prev Track 2",
+                    "duration_ms": 120_000,
+                    "album": { "id": "pc-alb-2", "name": "PC Album 2", "images": [] },
+                    "artists": [{ "id": "pc-art-2", "name": "PC Artist 2" }]
+                }))
+                .unwrap(),
+                raw: json!({}),
+            },
+            Event {
+                source: "spotify_api",
+                source_key: "pc:p3-short".into(),
+                source_timestamp_ms: at("2025-05-05T12:00:00Z"),
+                played_at_ms: at("2025-05-05T12:00:00Z"),
+                listened_ms: Some(10_000),
+                duration_kind: DurationKind::Actual,
+                counted: false,
+                track: parse_track(&json!({
+                    "uri": "spotify:track:0000000000000000000103",
+                    "type": "track",
+                    "name": "Short Ignored",
+                    "duration_ms": 180_000,
+                    "album": { "id": "pc-alb-3", "name": "PC Album 3", "images": [] },
+                    "artists": [{ "id": "pc-art-3", "name": "PC Artist 3" }]
+                }))
+                .unwrap(),
+                raw: json!({}),
+            },
+            // Current window: 3 counted listens (180s actual, 200s actual, unknown duration)
+            // 2 unique tracks, 1 unique artist (PC Artist 1)
+            Event {
+                source: "spotify_api",
+                source_key: "pc:c1".into(),
+                source_timestamp_ms: at("2025-05-07T09:00:00Z"),
+                played_at_ms: at("2025-05-07T09:00:00Z"),
+                listened_ms: Some(180_000),
+                duration_kind: DurationKind::Actual,
+                counted: true,
+                track: parse_track(&json!({
+                    "uri": "spotify:track:0000000000000000000101",
+                    "type": "track",
+                    "name": "Prev Track 1",
+                    "duration_ms": 180_000,
+                    "album": { "id": "pc-alb-1", "name": "PC Album 1", "images": [] },
+                    "artists": [{ "id": "pc-art-1", "name": "PC Artist 1" }]
+                }))
+                .unwrap(),
+                raw: json!({}),
+            },
+            Event {
+                source: "spotify_api",
+                source_key: "pc:c2".into(),
+                source_timestamp_ms: at("2025-05-08T09:00:00Z"),
+                played_at_ms: at("2025-05-08T09:00:00Z"),
+                listened_ms: Some(200_000),
+                duration_kind: DurationKind::Actual,
+                counted: true,
+                track: parse_track(&json!({
+                    "uri": "spotify:track:0000000000000000000104",
+                    "type": "track",
+                    "name": "Curr Track 2",
+                    "duration_ms": 200_000,
+                    "album": { "id": "pc-alb-1", "name": "PC Album 1", "images": [] },
+                    "artists": [{ "id": "pc-art-1", "name": "PC Artist 1" }]
+                }))
+                .unwrap(),
+                raw: json!({}),
+            },
+            Event {
+                source: "spotify_api",
+                source_key: "pc:c3".into(),
+                source_timestamp_ms: at("2025-05-09T09:00:00Z"),
+                played_at_ms: at("2025-05-09T09:00:00Z"),
+                listened_ms: None,
+                duration_kind: DurationKind::Unknown,
+                counted: true,
+                track: parse_track(&json!({
+                    "uri": "spotify:track:0000000000000000000104",
+                    "type": "track",
+                    "name": "Curr Track 2",
+                    "duration_ms": 200_000,
+                    "album": { "id": "pc-alb-1", "name": "PC Album 1", "images": [] },
+                    "artists": [{ "id": "pc-art-1", "name": "PC Artist 1" }]
+                }))
+                .unwrap(),
+                raw: json!({}),
+            },
+        ],
+    )
+    .await;
+
+    let (status, cmp) = get(
+        &state,
+        &token,
+        "/api/v1/period-comparison?period=custom&from=2025-05-07&to=2025-05-09",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(cmp["comparable"], true);
+    assert_eq!(cmp["current_from"], "2025-05-07");
+    assert_eq!(cmp["current_to"], "2025-05-09");
+    assert_eq!(cmp["previous_from"], "2025-05-04");
+    assert_eq!(cmp["previous_to"], "2025-05-06");
+
+    assert_eq!(cmp["current"]["listens"], 3);
+    assert_eq!(cmp["current"]["actual_ms"], 380_000);
+    assert_eq!(cmp["current"]["estimated_ms"], 0);
+    assert_eq!(cmp["current"]["listened_ms"], 380_000);
+    assert_eq!(cmp["current"]["unknown_durations"], 1);
+    assert_eq!(cmp["current"]["artists"], 1);
+    assert_eq!(cmp["current"]["tracks"], 2);
+
+    assert_eq!(cmp["previous"]["listens"], 2);
+    assert_eq!(cmp["previous"]["actual_ms"], 180_000);
+    assert_eq!(cmp["previous"]["estimated_ms"], 120_000);
+    assert_eq!(cmp["previous"]["listened_ms"], 300_000);
+    assert_eq!(cmp["previous"]["unknown_durations"], 0);
+    assert_eq!(cmp["previous"]["artists"], 2);
+    assert_eq!(cmp["previous"]["tracks"], 2);
+
+    assert_eq!(cmp["deltas"]["listens"]["delta"], 1);
+    assert_eq!(cmp["deltas"]["listens"]["percent"], 50.0);
+    assert_eq!(cmp["deltas"]["artists"]["delta"], -1);
+    assert_eq!(cmp["deltas"]["artists"]["percent"], -50.0);
+    assert_eq!(cmp["deltas"]["tracks"]["delta"], 0);
+    assert_eq!(cmp["deltas"]["tracks"]["percent"], 0.0);
+
+    // 6. Zero previous baseline: percent must be null (no NaN / division error)
+    let (status, zero_base) = get(
+        &state,
+        &token,
+        "/api/v1/period-comparison?period=custom&from=2025-05-04&to=2025-05-06",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(zero_base["comparable"], true);
+    assert_eq!(zero_base["previous"]["listens"], 0);
+    assert_eq!(zero_base["current"]["listens"], 2);
+    assert_eq!(zero_base["deltas"]["listens"]["delta"], 2);
+    assert!(zero_base["deltas"]["listens"]["percent"].is_null());
+
+    // 7. Bounded relative periods (7d, 30d, month, year, today)
+    for period in ["today", "yesterday", "week", "month", "year", "7d", "30d"] {
+        let (status, res) = get(
+            &state,
+            &token,
+            &format!("/api/v1/period-comparison?period={period}"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "period={period}");
+        assert_eq!(res["comparable"], true, "period={period}");
+        assert!(res["current_from"].as_str().is_some());
+        assert!(res["previous_from"].as_str().is_some());
+    }
+}
+
+#[tokio::test]
+async fn period_comparison_layout_validation() {
+    let (_dir, state, token) = setup().await;
+
+    // Allowed on Home with periodOverride
+    let (status, saved) = post(
+        &state,
+        &token,
+        "/api/v1/dashboard/layout?template=home",
+        json!({
+            "version": 1,
+            "widgets": [
+                { "id": "pc-1", "type": "period_comparison", "colSpan": 4, "periodOverride": "30d" }
+            ]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(saved["widgets"][0]["type"], "period_comparison");
+    assert_eq!(saved["widgets"][0]["periodOverride"], "30d");
+
+    // Rejected on music templates
+    for template in ["artist", "album", "track"] {
+        let (status, _) = post(
+            &state,
+            &token,
+            &format!("/api/v1/dashboard/layout?template={template}"),
+            json!({
+                "version": 1,
+                "widgets": [
+                    { "id": "pc-1", "type": "period_comparison", "colSpan": 4 }
+                ]
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "template={template}");
+    }
+
+    // Default home layout remains untouched
+    let default_home = crate::dashboard_layout::DashboardLayout::default_home();
+    assert!(
+        !default_home
+            .widgets
+            .iter()
+            .any(|w| w.widget_type == "period_comparison")
+    );
+}
+
+#[tokio::test]
 async fn overview_global_listening_calendar_and_milestones() {
     let (_dir, state, token) = setup().await;
 

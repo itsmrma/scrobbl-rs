@@ -23,6 +23,8 @@ import type {
   Totals,
   WidgetConfig,
   MusicPage as MusicPageData,
+  PeriodComparison,
+  PeriodComparisonDelta,
 } from "./generated";
 import { api } from "./api";
 import { useLoad } from "./load";
@@ -1243,6 +1245,12 @@ const CATALOG_ITEMS = [
     description: "Your highest-rated artists, albums, and tracks.",
     defaultSpan: 3 as const,
   },
+  {
+    type: "period_comparison",
+    name: "Period comparison",
+    description: "Compare the selected period against the preceding equivalent window.",
+    defaultSpan: 4 as const,
+  },
 ];
 
 export function TotalsWidget({
@@ -2136,6 +2144,53 @@ function RatingBadge({ rating }: { rating: number }) {
   );
 }
 
+const comparisonDateFormatter = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
+function formatComparisonRange(from: string | null, to: string | null): string {
+  if (!from || !to) return "";
+  const f = comparisonDateFormatter.format(new Date(`${from}T00:00:00Z`));
+  if (from === to) return f;
+  const t = comparisonDateFormatter.format(new Date(`${to}T00:00:00Z`));
+  return `${f} – ${t}`;
+}
+
+function ComparisonDeltaBadge({
+  delta,
+  formatDelta,
+}: {
+  delta: PeriodComparisonDelta;
+  formatDelta: (value: number) => string;
+}) {
+  const direction =
+    delta.delta > 0 ? "up" : delta.delta < 0 ? "down" : "neutral";
+  const sign = delta.delta > 0 ? "+" : delta.delta < 0 ? "−" : "";
+  const arrow = delta.delta > 0 ? "↑" : delta.delta < 0 ? "↓" : "→";
+  const absFormatted = formatDelta(Math.abs(delta.delta));
+  const pctText =
+    delta.percent === null
+      ? delta.delta > 0
+        ? "New"
+        : "0%"
+      : `${delta.percent > 0 ? "+" : delta.percent < 0 ? "−" : ""}${Math.abs(delta.percent).toFixed(1)}%`;
+
+  return (
+    <span
+      className={`period-delta-badge is-${direction} tabular-nums`}
+      aria-label={`${sign}${absFormatted} (${pctText})`}
+    >
+      <span className="period-delta-arrow" aria-hidden="true">
+        {arrow}
+      </span>
+      <span>{pctText}</span>
+    </span>
+  );
+}
+
 export function TopRatedWidget({ version }: { version: number }) {
   const [kind, setKind] = useState<Kind>("artists");
   const result = useLoad<TopRated>(
@@ -2223,6 +2278,180 @@ export function TopRatedWidget({ version }: { version: number }) {
           </ul>
         )}
       </div>
+    </article>
+  );
+}
+
+export function PeriodComparisonWidget({
+  params,
+  version,
+  periodOverride,
+}: {
+  params: URLSearchParams;
+  version: number;
+  periodOverride?: string | null;
+}) {
+  const entityScope = entityScopeKey(params);
+  const result = useLoad<PeriodComparison>(
+    () => api.periodComparison(params),
+    `period-comparison:${params}:${version}`,
+    !hasIncompleteCustomPeriod(params),
+    undefined,
+    true,
+    `period-comparison:${entityScope}`,
+  );
+  const refreshing = result.loading && !!result.data;
+
+  return (
+    <article
+      className="panel padded widget-period-comparison"
+      aria-label="Period comparison"
+      data-refreshing={refreshing ? "true" : undefined}
+      aria-busy={result.loading || undefined}
+    >
+      <div className="panel-title">
+        <h2>
+          Period comparison
+          {periodOverride && (
+            <span
+              className="pill widget-period-badge"
+              data-period={periodOverride}
+            >
+              {periodBadgeLabel(periodOverride)}
+            </span>
+          )}
+        </h2>
+      </div>
+      {result.error && <ErrorText>{result.error}</ErrorText>}
+      {!result.data && !result.error && (
+        <div className="skeleton-container" role="status" aria-busy="true">
+          <span className="visually-hidden">Loading period comparison…</span>
+          <div className="period-comparison-grid">
+            {[0, 1, 2, 3].map((idx) => (
+              <div key={idx} className="period-comparison-card">
+                <SkeletonBlock width="45%" height={14} borderRadius={4} />
+                <SkeletonBlock width="60%" height={28} borderRadius={4} />
+                <SkeletonBlock width="70%" height={14} borderRadius={4} />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {result.data && !result.data.comparable && (
+        <div className="empty period-comparison-unbounded" role="status">
+          <p>
+            {result.data.reason ||
+              "Select a bounded period or custom date range to compare against the preceding period."}
+          </p>
+        </div>
+      )}
+      {result.data &&
+        result.data.comparable &&
+        result.data.current &&
+        result.data.previous &&
+        result.data.deltas && (
+          <>
+            <p className="subtle period-comparison-ranges">
+              <span>
+                <strong>Current:</strong>{" "}
+                {formatComparisonRange(
+                  result.data.current_from,
+                  result.data.current_to,
+                )}
+              </span>
+              <span className="period-comparison-vs">vs</span>
+              <span>
+                <strong>Previous:</strong>{" "}
+                {formatComparisonRange(
+                  result.data.previous_from,
+                  result.data.previous_to,
+                )}
+              </span>
+            </p>
+            <div className="period-comparison-grid">
+              <div className="period-comparison-card">
+                <div className="period-comparison-card-head">
+                  <span className="period-comparison-label">Listens</span>
+                  <ComparisonDeltaBadge
+                    delta={result.data.deltas.listens}
+                    formatDelta={(v) => number.format(v)}
+                  />
+                </div>
+                <strong className="period-comparison-value tabular-nums">
+                  {number.format(result.data.current.listens)}
+                </strong>
+                <span className="period-comparison-prev tabular-nums">
+                  Previous: {number.format(result.data.previous.listens)}
+                </span>
+              </div>
+
+              <div className="period-comparison-card">
+                <div className="period-comparison-card-head">
+                  <span className="period-comparison-label">
+                    Listening time{" "}
+                    <TimeHelp
+                      totals={{
+                        actual_ms: result.data.current.actual_ms,
+                        estimated_ms: result.data.current.estimated_ms,
+                        unknown_durations:
+                          result.data.current.unknown_durations,
+                      }}
+                    />
+                  </span>
+                  <ComparisonDeltaBadge
+                    delta={result.data.deltas.listened_ms}
+                    formatDelta={(v) => duration(v, true)}
+                  />
+                </div>
+                <strong className="period-comparison-value tabular-nums">
+                  {duration(result.data.current.listened_ms, true)}
+                </strong>
+                <span className="period-comparison-prev tabular-nums">
+                  Previous: {duration(result.data.previous.listened_ms, true)}
+                  {result.data.current.unknown_durations > 0 && (
+                    <>
+                      {" · "}
+                      {number.format(result.data.current.unknown_durations)}{" "}
+                      unknown
+                    </>
+                  )}
+                </span>
+              </div>
+
+              <div className="period-comparison-card">
+                <div className="period-comparison-card-head">
+                  <span className="period-comparison-label">Artists</span>
+                  <ComparisonDeltaBadge
+                    delta={result.data.deltas.artists}
+                    formatDelta={(v) => number.format(v)}
+                  />
+                </div>
+                <strong className="period-comparison-value tabular-nums">
+                  {number.format(result.data.current.artists)}
+                </strong>
+                <span className="period-comparison-prev tabular-nums">
+                  Previous: {number.format(result.data.previous.artists)}
+                </span>
+              </div>
+
+              <div className="period-comparison-card">
+                <div className="period-comparison-card-head">
+                  <span className="period-comparison-label">Tracks</span>
+                  <ComparisonDeltaBadge
+                    delta={result.data.deltas.tracks}
+                    formatDelta={(v) => number.format(v)}
+                  />
+                </div>
+                <strong className="period-comparison-value tabular-nums">
+                  {number.format(result.data.current.tracks)}
+                </strong>
+                <span className="period-comparison-prev tabular-nums">
+                  Previous: {number.format(result.data.previous.tracks)}
+                </span>
+              </div>
+            </div>
+          </>
+        )}
     </article>
   );
 }
@@ -2449,6 +2678,7 @@ export function isWidgetAllowedForTemplate(
         "listening_milestones",
         "on_this_day",
         "top_rated",
+        "period_comparison",
       ].includes(type);
     case "artist":
       return [
@@ -3159,6 +3389,14 @@ export function Overview({
               periodOverride={widget.periodOverride}
             />
           );
+        case "period_comparison":
+          return (
+            <PeriodComparisonWidget
+              params={widgetParams}
+              version={preferences.version}
+              periodOverride={widget.periodOverride}
+            />
+          );
         case "now_playing":
           return <NowPlayingWidget status={status} />;
         case "on_this_day":
@@ -3284,6 +3522,13 @@ export function Overview({
         return <OnThisDayWidget version={preferences.version} />;
       case "top_rated":
         return <TopRatedWidget version={preferences.version} />;
+      case "period_comparison":
+        return (
+          <PeriodComparisonWidget
+            params={params}
+            version={preferences.version}
+          />
+        );
       default:
         return null;
     }

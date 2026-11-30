@@ -69,24 +69,7 @@ pub async fn selection(
 ) -> Result<QueryBuilder<Sqlite>> {
     selection_at(conn, filters, true, auth::now_ms()).await
 }
-pub(crate) async fn selection_at(
-    conn: &mut sqlx::SqliteConnection,
-    filters: &Filters,
-    metadata: bool,
-    now: i64,
-) -> Result<QueryBuilder<Sqlite>> {
-    let mut b = QueryBuilder::new(format!(
-        "{}, selected AS (SELECT l.*",
-        crate::library::METADATA
-    ));
-    if metadata {
-        b.push(", t.title, t.album_id, t.spotify_url, a.name AS album, a.cover_url");
-    }
-    b.push(" FROM listens l");
-    if metadata || filters.q.as_deref().is_some_and(|q| !q.trim().is_empty()) {
-        b.push(" JOIN tracks t ON t.id=l.track_id LEFT JOIN albums a ON a.id=t.album_id");
-    }
-    b.push(" WHERE l.trashed_at_ms IS NULL");
+pub(crate) fn parse_period(filters: &Filters) -> Result<crate::calendar::Period> {
     let parse = |s: &Option<String>| -> Result<Option<NaiveDate>> {
         s.as_deref()
             .filter(|s| !s.is_empty())
@@ -106,34 +89,65 @@ pub(crate) async fn selection_at(
         ),
         None => (filters.from.clone(), filters.to.clone()),
     };
-    let period = if from_str.as_deref().is_some_and(|s| !s.is_empty())
+    if from_str.as_deref().is_some_and(|s| !s.is_empty())
         || to_str.as_deref().is_some_and(|s| !s.is_empty())
         || filters.period.as_deref() == Some("custom")
     {
-        crate::calendar::Period::Dates {
+        Ok(crate::calendar::Period::Dates {
             from: parse(&from_str)?,
             through: parse(&to_str)?,
-        }
+        })
     } else {
         match filters.period.as_deref().unwrap_or("all") {
-            "all" => crate::calendar::Period::All,
-            "today" => crate::calendar::Period::Today,
-            "yesterday" => crate::calendar::Period::Yesterday,
-            "week" => crate::calendar::Period::Week,
-            "last_week" => crate::calendar::Period::LastWeek,
-            "month" => crate::calendar::Period::Month,
-            "last_month" => crate::calendar::Period::LastMonth,
-            "year" => crate::calendar::Period::Year,
-            "last_year" => crate::calendar::Period::LastYear,
-            "7d" => crate::calendar::Period::RollingDays(7),
-            "30d" => crate::calendar::Period::RollingDays(30),
-            "90d" => crate::calendar::Period::RollingDays(90),
-            "180d" => crate::calendar::Period::RollingDays(180),
-            "365d" => crate::calendar::Period::RollingDays(365),
-            _ => return Err(AppError::BadRequest("Unknown period.".into())),
+            "all" => Ok(crate::calendar::Period::All),
+            "today" => Ok(crate::calendar::Period::Today),
+            "yesterday" => Ok(crate::calendar::Period::Yesterday),
+            "week" => Ok(crate::calendar::Period::Week),
+            "last_week" => Ok(crate::calendar::Period::LastWeek),
+            "month" => Ok(crate::calendar::Period::Month),
+            "last_month" => Ok(crate::calendar::Period::LastMonth),
+            "year" => Ok(crate::calendar::Period::Year),
+            "last_year" => Ok(crate::calendar::Period::LastYear),
+            "7d" => Ok(crate::calendar::Period::RollingDays(7)),
+            "30d" => Ok(crate::calendar::Period::RollingDays(30)),
+            "90d" => Ok(crate::calendar::Period::RollingDays(90)),
+            "180d" => Ok(crate::calendar::Period::RollingDays(180)),
+            "365d" => Ok(crate::calendar::Period::RollingDays(365)),
+            _ => Err(AppError::BadRequest("Unknown period.".into())),
         }
-    };
-    crate::calendar::filter(conn, &mut b, &period, now).await?;
+    }
+}
+
+pub(crate) async fn selection_at(
+    conn: &mut sqlx::SqliteConnection,
+    filters: &Filters,
+    metadata: bool,
+    now: i64,
+) -> Result<QueryBuilder<Sqlite>> {
+    let period = parse_period(filters)?;
+    selection_with_period_at(conn, filters, metadata, &period, now).await
+}
+
+pub(crate) async fn selection_with_period_at(
+    conn: &mut sqlx::SqliteConnection,
+    filters: &Filters,
+    metadata: bool,
+    period: &crate::calendar::Period,
+    now: i64,
+) -> Result<QueryBuilder<Sqlite>> {
+    let mut b = QueryBuilder::new(format!(
+        "{}, selected AS (SELECT l.*",
+        crate::library::METADATA
+    ));
+    if metadata {
+        b.push(", t.title, t.album_id, t.spotify_url, a.name AS album, a.cover_url");
+    }
+    b.push(" FROM listens l");
+    if metadata || filters.q.as_deref().is_some_and(|q| !q.trim().is_empty()) {
+        b.push(" JOIN tracks t ON t.id=l.track_id LEFT JOIN albums a ON a.id=t.album_id");
+    }
+    b.push(" WHERE l.trashed_at_ms IS NULL");
+    crate::calendar::filter(conn, &mut b, period, now).await?;
     if let Some(id) = filters.artist.as_deref().filter(|s| !s.is_empty()) {
         let id = crate::name_groups::canonical(conn, "artists", id).await?;
         b.push(" AND EXISTS(SELECT 1 FROM track_artists ta WHERE ta.track_id=l.track_id AND ta.artist_id=").push_bind(id.to_owned()).push(")");
