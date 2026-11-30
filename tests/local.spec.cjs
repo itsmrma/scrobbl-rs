@@ -226,6 +226,19 @@ test("owner setup, private history, imports, search, preferences and Spotify con
   await page.getByLabel("Username", { exact: true }).fill("owner");
   await page
     .getByLabel("Password", { exact: true })
+    .fill("wrong browser test password");
+  await page.getByLabel("Password", { exact: true }).press("Enter");
+  await expect(page.getByRole("alert")).toContainText(
+    "Invalid username or password.",
+  );
+  await expect(page.getByRole("alert")).not.toContainText(
+    "Please sign in again.",
+  );
+  await expect(
+    page.getByRole("heading", { name: "Welcome back" }),
+  ).toBeVisible();
+  await page
+    .getByLabel("Password", { exact: true })
     .fill("a local browser test password 7!");
   await page.getByLabel("Password", { exact: true }).press("Enter");
   await expect(page.locator("#total-listens")).toHaveText("3");
