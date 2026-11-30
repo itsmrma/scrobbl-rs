@@ -87,6 +87,8 @@ impl LayoutTemplate {
                     | "now_playing"
                     | "listening_patterns"
                     | "discovery_ratio"
+                    | "listening_calendar"
+                    | "listening_milestones"
             ),
             Self::Artist => matches!(
                 widget_type,
