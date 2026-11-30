@@ -299,6 +299,11 @@ async fn save_image(
         .bind(provenance_json)
         .execute(&mut *tx)
         .await?;
+    sqlx::query("DELETE FROM artwork_misses WHERE kind=? AND entity_id=?")
+        .bind(kind)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok(())
 }

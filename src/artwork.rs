@@ -17,11 +17,17 @@ use crate::{
     artwork_settings::{self, ArtworkSettings},
     artwork_sources::{ImageLookup, Lookup, PublicSources},
     auth, db,
+    dto::{UnavailableArtworkCounts, UnavailableArtworkItem, UnavailableArtworkPage},
     error::{AppError, Result},
     jobs::{self, Job},
 };
-use axum::{Json, extract::State, http::HeaderMap};
+use axum::{
+    Json,
+    extract::{Query, State},
+    http::HeaderMap,
+};
 use serde::{Deserialize, Serialize};
+use sqlx::Row;
 use std::time::Duration;
 
 /// Entities resolved at once by the background queue. Providers keep their
@@ -127,6 +133,193 @@ pub async fn backfill(
         queued,
         queued_albums,
         queued_artists,
+    }))
+}
+
+#[derive(Deserialize)]
+pub struct UnavailableQuery {
+    pub kind: Option<String>,
+    pub job_id: Option<String>,
+    pub page: Option<i64>,
+    pub page_size: Option<i64>,
+}
+
+const UNAVAILABLE_CTE: &str = r#", unavailable AS (
+    SELECT
+        g.kind AS kind,
+        g.id AS id,
+        CASE WHEN g.kind = 'artists' THEN ar.name ELSE al.name END AS name,
+        CASE
+            WHEN g.kind = 'artists' THEN (
+                SELECT
+                    CAST(COUNT(DISTINCT t.album_id) AS TEXT) ||
+                    CASE WHEN COUNT(DISTINCT t.album_id) = 1 THEN ' album · ' ELSE ' albums · ' END ||
+                    CAST(COUNT(DISTINCT t.id) AS TEXT) ||
+                    CASE WHEN COUNT(DISTINCT t.id) = 1 THEN ' track' ELSE ' tracks' END
+                FROM track_artists ta
+                JOIN tracks t ON t.id = ta.track_id
+                JOIN listens l ON l.track_id = t.id AND l.trashed_at_ms IS NULL
+                WHERE ta.artist_id = g.id
+            )
+            ELSE NULLIF((
+                SELECT group_concat(name, ', ')
+                FROM (
+                    SELECT a.name
+                    FROM artists a
+                    JOIN track_artists ta ON ta.artist_id = a.id
+                    JOIN tracks at ON at.id = ta.track_id
+                    WHERE at.album_id = g.id
+                    GROUP BY a.id
+                    HAVING MIN(ta.ordinal) = 0
+                    ORDER BY COUNT(*) DESC, a.name COLLATE NOCASE
+                )
+            ), '')
+        END AS subtitle,
+        COALESCE(
+            (SELECT m.expires_at_ms - ? FROM artwork_misses m WHERE m.kind = g.kind AND m.entity_id = g.id AND m.expires_at_ms > ?),
+            (SELECT MAX(j.updated_at_ms) FROM job_members jm JOIN jobs j ON j.id = jm.job_id WHERE j.kind = 'artwork' AND jm.kind = g.kind AND jm.member = g.kind || ':' || g.id AND jm.skipped = 1)
+        ) AS last_checked_at_ms
+    FROM name_groups g
+    LEFT JOIN artists ar ON g.kind = 'artists' AND ar.id = g.id
+    LEFT JOIN albums al ON g.kind = 'albums' AND al.id = g.id
+    WHERE g.kind IN ('artists', 'albums')
+      AND ((g.kind = 'artists' AND ar.id IS NOT NULL) OR (g.kind = 'albums' AND al.id IS NOT NULL))
+      AND (
+          (g.kind = 'albums' AND EXISTS (
+              SELECT 1
+              FROM name_group_members gm
+              JOIN tracks t ON t.album_id = gm.entity_id
+              JOIN listens l ON l.track_id = t.id
+              WHERE gm.kind = 'albums' AND gm.group_id = g.id AND l.trashed_at_ms IS NULL
+          ))
+          OR (g.kind = 'artists' AND EXISTS (
+              SELECT 1
+              FROM name_group_members gm
+              JOIN track_artists ta ON ta.artist_id = gm.entity_id
+              JOIN listens l ON l.track_id = ta.track_id
+              WHERE gm.kind = 'artists' AND gm.group_id = g.id AND l.trashed_at_ms IS NULL
+          ))
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM artwork a
+          WHERE a.kind = g.kind AND a.entity_id = g.id AND a.bytes IS NOT NULL
+      )
+      AND (
+          (? IS NOT NULL AND EXISTS (
+              SELECT 1 FROM job_members jm
+              JOIN jobs j ON j.id = jm.job_id
+              WHERE j.kind = 'artwork'
+                AND jm.job_id = ?
+                AND jm.kind = g.kind
+                AND jm.member = g.kind || ':' || g.id
+                AND jm.skipped = 1
+          ))
+          OR (? IS NULL AND (
+              EXISTS (
+                  SELECT 1 FROM artwork_misses m
+                  WHERE m.kind = g.kind AND m.entity_id = g.id AND m.expires_at_ms > ?
+              )
+              OR EXISTS (
+                  SELECT 1 FROM job_members jm
+                  JOIN jobs j ON j.id = jm.job_id
+                  WHERE j.kind = 'artwork'
+                    AND jm.kind = g.kind
+                    AND jm.member = g.kind || ':' || g.id
+                    AND jm.skipped = 1
+              )
+          ))
+      )
+)"#;
+
+pub async fn unavailable(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(params): Query<UnavailableQuery>,
+) -> Result<Json<UnavailableArtworkPage>> {
+    auth::session(&state, &headers).await?;
+    let kind_filter = match params
+        .kind
+        .as_deref()
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+    {
+        None | Some("all") => None,
+        Some("artists") => Some("artists"),
+        Some("albums") => Some("albums"),
+        Some(_) => {
+            return Err(AppError::BadRequest(
+                "Choose all, artists or albums.".into(),
+            ));
+        }
+    };
+    let job_id = params
+        .job_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+    let page = params.page.unwrap_or(1).clamp(1, 1_000_000);
+    let page_size = params.page_size.unwrap_or(24).clamp(1, 100);
+    let offset = (page - 1) * page_size;
+    let now = auth::now_ms();
+
+    let counts_sql = format!(
+        "{}{UNAVAILABLE_CTE} SELECT COALESCE(SUM(CASE WHEN kind='artists' THEN 1 ELSE 0 END), 0), COALESCE(SUM(CASE WHEN kind='albums' THEN 1 ELSE 0 END), 0) FROM unavailable",
+        crate::library::METADATA
+    );
+    let (artists_count, albums_count): (i64, i64) = sqlx::query_as(sqlx::AssertSqlSafe(counts_sql))
+        .bind(MISS_TTL_MS)
+        .bind(now)
+        .bind(job_id)
+        .bind(job_id)
+        .bind(job_id)
+        .bind(now)
+        .fetch_one(&state.read_db)
+        .await?;
+
+    let items_sql = format!(
+        "{}{UNAVAILABLE_CTE} SELECT kind, id, name, subtitle, last_checked_at_ms FROM unavailable WHERE (? IS NULL OR kind = ?) ORDER BY COALESCE(last_checked_at_ms, 0) DESC, name COLLATE NOCASE, kind, id LIMIT ? OFFSET ?",
+        crate::library::METADATA
+    );
+    let rows = sqlx::query(sqlx::AssertSqlSafe(items_sql))
+        .bind(MISS_TTL_MS)
+        .bind(now)
+        .bind(job_id)
+        .bind(job_id)
+        .bind(job_id)
+        .bind(now)
+        .bind(kind_filter)
+        .bind(kind_filter)
+        .bind(page_size)
+        .bind(offset)
+        .fetch_all(&state.read_db)
+        .await?;
+
+    let items = rows
+        .into_iter()
+        .map(|row| UnavailableArtworkItem {
+            kind: row.get("kind"),
+            id: row.get("id"),
+            name: row.get("name"),
+            subtitle: row.get("subtitle"),
+            last_checked_at_ms: row.get("last_checked_at_ms"),
+        })
+        .collect();
+
+    let total = match kind_filter {
+        Some("artists") => artists_count,
+        Some("albums") => albums_count,
+        _ => artists_count + albums_count,
+    };
+
+    Ok(Json(UnavailableArtworkPage {
+        total,
+        page,
+        page_size,
+        counts: UnavailableArtworkCounts {
+            artists: artists_count,
+            albums: albums_count,
+        },
+        items,
     }))
 }
 
