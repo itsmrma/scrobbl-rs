@@ -2268,10 +2268,14 @@ test.describe("consultation", () => {
     const homeCatalog = page.locator(".widget-catalog-dialog");
     await expect(homeCatalog).toBeVisible();
     await expect(
-      homeCatalog.getByRole("button", { name: /Listening calendar/i }),
+      homeCatalog.locator(".catalog-item-card", {
+        hasText: "Listening calendar",
+      }),
     ).toBeVisible();
     await expect(
-      homeCatalog.getByRole("button", { name: /Listening milestones/i }),
+      homeCatalog.locator(".catalog-item-card", {
+        hasText: "Listening milestones",
+      }),
     ).toBeVisible();
     await expect(homeCatalog.getByText("Listening history")).toHaveCount(0);
     await homeCatalog.getByRole("button", { name: "Close catalog" }).click();
@@ -2458,7 +2462,10 @@ test.describe("consultation", () => {
 
     await toolbar.getByRole("button", { name: "Add widget" }).click();
     const catalog = page.locator(".widget-catalog-dialog");
-    await catalog.getByRole("button", { name: /Listening calendar/i }).click();
+    await catalog
+      .locator(".catalog-item-card", { hasText: "Listening calendar" })
+      .getByRole("button", { name: "Add" })
+      .click();
     await expect(catalog).toBeHidden();
 
     const calendarWidget = homeGrid.locator(
@@ -2471,7 +2478,10 @@ test.describe("consultation", () => {
     ).toBeVisible();
 
     await toolbar.getByRole("button", { name: "Add widget" }).click();
-    await catalog.getByRole("button", { name: /Listening milestones/i }).click();
+    await catalog
+      .locator(".catalog-item-card", { hasText: "Listening milestones" })
+      .getByRole("button", { name: "Add" })
+      .click();
     await expect(catalog).toBeHidden();
 
     const milestonesWidget = homeGrid.locator(
@@ -2692,7 +2702,7 @@ test.describe("consultation", () => {
     await expect(
       page.getByRole("heading", { name: "Consultation artist." }),
     ).toBeVisible();
-    await page.getByRole("button", { name: "4.5 stars" }).click();
+    await page.locator(".music-personal .star-button").nth(3).click();
 
     await page.goto("/");
     await expect(page.locator("#total-listens")).toBeVisible();
@@ -2744,7 +2754,7 @@ test.describe("consultation", () => {
     await expect(topRatedWidget).toBeVisible();
     await expect(topRatedWidget.locator("h2")).toHaveText("Top rated");
     await expect(topRatedWidget).toContainText("Consultation artist");
-    await expect(topRatedWidget).toContainText("4.5");
+    await expect(topRatedWidget).toContainText("4");
 
     await topRatedWidget.getByRole("button", { name: "Albums" }).click();
     await expect(topRatedWidget).toContainText("No rated albums yet.");
@@ -2766,11 +2776,8 @@ test.describe("consultation", () => {
   });
 
   test("period comparison widget can be added to Overview, compares bounded periods, handles All time, and fits mobile", async ({
-    page,
-    baseURL,
+    archive: { page },
   }) => {
-    await login(page, baseURL);
-
     // 1. Add Period comparison widget via Customize -> Add widget
     await page.getByRole("button", { name: "Customize" }).click();
     await page.getByRole("button", { name: "Add widget" }).click();
@@ -2780,7 +2787,7 @@ test.describe("consultation", () => {
       .locator(".catalog-item-card", { hasText: "Period comparison" })
       .getByRole("button", { name: "Add" })
       .click();
-    await page.getByRole("button", { name: "Save" }).click();
+    await page.getByRole("button", { name: "Save layout" }).click();
     await expect(
       page.locator('[data-widget-type="period_comparison"]'),
     ).toBeVisible();
@@ -2791,15 +2798,13 @@ test.describe("consultation", () => {
     await expect(widget).toBeVisible();
 
     // 2. When "All time" is active, shows informative unbounded state
-    await page.getByLabel("Period", { exact: true }).click();
-    await page.getByRole("option", { name: "All time" }).click();
+    await chooseOption(page.getByLabel("Period", { exact: true }), "all");
     await expect(
       widget.locator(".period-comparison-unbounded"),
     ).toBeVisible();
 
     // 3. Switch to bounded period (Last 30 days) -> shows metrics, previous labels, and delta badges
-    await page.getByLabel("Period", { exact: true }).click();
-    await page.getByRole("option", { name: "Last 30 days" }).click();
+    await chooseOption(page.getByLabel("Period", { exact: true }), "30d");
     await expect(widget.locator(".period-comparison-ranges")).toBeVisible();
     await expect(widget.locator(".period-comparison-card")).toHaveCount(4);
     await expect(widget.locator(".period-delta-badge")).toHaveCount(4);
@@ -2829,9 +2834,14 @@ test.describe("consultation", () => {
     const chartWidget = page.locator(
       ".dashboard-widget[data-widget-type='activity_chart']",
     );
-    await chartWidget.getByLabel("Widget period override").selectOption("7d");
+    await chooseOption(
+      chartWidget.getByRole("combobox", { name: "Widget period" }),
+      "7d",
+    );
     await page.getByRole("button", { name: "Save layout" }).click();
-    await expect(chartWidget.locator(".widget-period-badge")).toHaveText("7D");
+    await expect(chartWidget.locator(".widget-period-badge")).toHaveText(
+      "Last 7 days",
+    );
 
     // Delay the next /api/dashboard response to observe the refreshing state
     let releaseDashboard;

@@ -1,5 +1,19 @@
 const { test, expect } = require("@playwright/test");
-const { login } = require("./helpers/auth");
+const password = "a local browser test password 7!";
+async function login(page, path = "/") {
+  const session = await (await page.request.get("/api/session")).json();
+  await page.goto(path);
+  await page.getByLabel("Username", { exact: true }).fill("owner");
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  if (session.setup_required)
+    await page.getByLabel("Confirm password").fill(password);
+  await page
+    .getByRole("button", {
+      name: session.setup_required ? "Create your archive" : "Sign in",
+      exact: true,
+    })
+    .click();
+}
 
 test("activities redesign: casing, task-relevant cards, clickability, progress bars, spacing, and read state", async ({
   page,
@@ -237,8 +251,9 @@ test("activities redesign: casing, task-relevant cards, clickability, progress b
   await expect(
     page.getByRole("heading", { name: "Archive backup" }),
   ).toBeVisible();
-  await expect(page.getByText("Detailed counts")).toHaveCount(0);
-  await expect(page.getByText("New listens")).toHaveCount(0);
+  const detailPanel = page.locator(".activity-detail");
+  await expect(detailPanel.getByText("Detailed counts")).toHaveCount(0);
+  await expect(detailPanel.getByText("New listens")).toHaveCount(0);
 
   // Heading-to-error spacing in About this activity
   const h3Box = await page

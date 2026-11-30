@@ -87,7 +87,7 @@ test("desktop full-width layout, heading spacing, mobile baseline, and strict En
 
   // Import a January 2024 listen so "Archive since" renders an English month name
   // even though the browser context locale is it-IT ("gennaio" must never appear).
-  await page.goto("/settings/data");
+  await page.goto("/import");
   const importPayload = JSON.stringify([
     {
       ts: "2024-01-15T12:00:00Z",
@@ -97,15 +97,14 @@ test("desktop full-width layout, heading spacing, mobile baseline, and strict En
       master_metadata_album_album_name: "Mezzanine",
     },
   ]);
+  await page.locator("#import-files").setInputFiles({
+    name: "Streaming_History_Audio_2024.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(importPayload),
+  });
   await page
-    .locator('input[type="file"]')
-    .first()
-    .setInputFiles({
-      name: "Streaming_History_Audio_2024.json",
-      mimeType: "application/json",
-      buffer: Buffer.from(importPayload),
-    });
-  await page.getByRole("button", { name: /Upload/i }).first().click();
+    .getByRole("button", { name: "Import listening history" })
+    .click();
   await expect(page.locator("#import-result")).toBeVisible();
 
   // Verify English-only date formatting in Settings -> Application ("Archive since")

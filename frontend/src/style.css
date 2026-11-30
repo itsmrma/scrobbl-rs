@@ -4825,6 +4825,15 @@ dialog.artwork-lightbox {
   gap: 8px;
 }
 
+.activity-row-actions {
+  pointer-events: none;
+}
+
+.activity-row-actions button,
+.activity-row-actions a {
+  pointer-events: auto;
+}
+
 .activity-progress {
   display: grid;
   gap: 4px;
