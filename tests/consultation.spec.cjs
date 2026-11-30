@@ -2006,7 +2006,7 @@ test.describe("consultation", () => {
 
     // 11. Navigate to a second track and verify identical template layout
     await page.goto("/rankings/tracks?period=all");
-    const tracks = page.locator(".rank-name a");
+    const tracks = page.locator(".rank-name a.music-item-link");
     if ((await tracks.count()) > 1) {
       const secondTrack = tracks.nth(1);
       const secondTrackName = await secondTrack.innerText();
@@ -2588,5 +2588,169 @@ test.describe("consultation", () => {
 
     await page.reload();
     await expect(page.getByLabel("Period", { exact: true })).toContainText(/month/i);
+  });
+
+  test("period-change dims refreshing widgets on Overview and music pages while pinned periodOverride widgets stay bright", async ({
+    archive: { page },
+  }) => {
+    await expect(page.locator("#total-listens")).toHaveText("135");
+
+    // Pin activity_chart to 7d so it stays independent of the global period
+    await page.getByRole("button", { name: "Customize" }).click();
+    const chartWidget = page.locator(
+      ".dashboard-widget[data-widget-type='activity_chart']",
+    );
+    await chartWidget.getByLabel("Widget period override").selectOption("7d");
+    await page.getByRole("button", { name: "Save layout" }).click();
+    await expect(chartWidget.locator(".widget-period-badge")).toHaveText("7D");
+
+    // Delay the next /api/dashboard response to observe the refreshing state
+    let releaseDashboard;
+    const dashboardGate = new Promise((resolve) => {
+      releaseDashboard = resolve;
+    });
+    await page.route("**/api/dashboard*", async (route) => {
+      if (route.request().url().includes("period=week")) {
+        await dashboardGate;
+      }
+      await route.continue();
+    });
+
+    const totalsWidget = page.locator(
+      ".dashboard-widget[data-widget-type='totals']",
+    );
+    await chooseOption(page.getByLabel("Period", { exact: true }), "week");
+
+    await expect(totalsWidget).toHaveAttribute("data-refreshing", "true");
+    await expect(totalsWidget).toHaveAttribute("aria-busy", "true");
+    await expect(totalsWidget.locator(".skeleton-block")).toHaveCount(0);
+    const dimmedOpacity = await totalsWidget.evaluate((el) =>
+      parseFloat(getComputedStyle(el).opacity),
+    );
+    expect(dimmedOpacity).toBeLessThan(1);
+
+    // Pinned widget must remain at full brightness and not marked busy
+    await expect(chartWidget).not.toHaveAttribute("data-refreshing", "true");
+    await expect(chartWidget).not.toHaveAttribute("aria-busy", "true");
+    const chartOpacity = await chartWidget.evaluate((el) =>
+      parseFloat(getComputedStyle(el).opacity),
+    );
+    expect(chartOpacity).toBe(1);
+
+    releaseDashboard();
+    await expect(totalsWidget).not.toHaveAttribute("data-refreshing", "true");
+    await expect(totalsWidget).not.toHaveAttribute("aria-busy", "true");
+    await page.unroute("**/api/dashboard*");
+
+    // Verify Music Page (Artist) widget dimming on period change
+    await page.goto("/rankings/artists?period=all");
+    await page.locator(".rank-name a.music-item-link").first().click();
+    const artistTotals = page.locator(
+      ".dashboard-widget[data-widget-type='totals']",
+    );
+    await expect(artistTotals).toBeVisible();
+
+    let releaseMusic;
+    const musicGate = new Promise((resolve) => {
+      releaseMusic = resolve;
+    });
+    await page.route("**/api/v1/consultation/music/artists/*", async (route) => {
+      if (route.request().url().includes("period=month")) {
+        await musicGate;
+      }
+      await route.continue();
+    });
+
+    await chooseOption(page.getByLabel("Period", { exact: true }), "month");
+    await expect(artistTotals).toHaveAttribute("data-refreshing", "true");
+    await expect(artistTotals).toHaveAttribute("aria-busy", "true");
+    await expect(artistTotals.locator(".skeleton-block")).toHaveCount(0);
+
+    releaseMusic();
+    await expect(artistTotals).not.toHaveAttribute("data-refreshing", "true");
+    await page.unroute("**/api/v1/consultation/music/artists/*");
+  });
+
+  test("desktop sidebar collapse/expand animates smoothly and respects prefers-reduced-motion", async ({
+    archive: { page },
+  }) => {
+    const layout = page.locator(".app-layout");
+    await expect(layout).toBeVisible();
+
+    const transitionDurationMs = await layout.evaluate((el) => {
+      const raw = getComputedStyle(el).transitionDuration;
+      return raw.endsWith("ms") ? parseFloat(raw) : parseFloat(raw) * 1000;
+    });
+    expect(transitionDurationMs).toBeGreaterThanOrEqual(140);
+    expect(transitionDurationMs).toBeLessThanOrEqual(200);
+
+    await page.getByRole("button", { name: "Collapse sidebar" }).click();
+    await expect(layout).toHaveClass(/collapsed/);
+
+    await page.getByRole("button", { name: "Expand sidebar" }).click();
+    await expect(layout).not.toHaveClass(/collapsed/);
+
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const reducedDurationMs = await layout.evaluate((el) => {
+      const raw = getComputedStyle(el).transitionDuration;
+      return raw.endsWith("ms") ? parseFloat(raw) : parseFloat(raw) * 1000;
+    });
+    expect(reducedDurationMs).toBe(0);
+  });
+
+  test("track ranking rows render clickable album links across Overview, Artist, and Rankings without nested links", async ({
+    archive: { page },
+  }) => {
+    // 1. Overview "Top tracks"
+    await page.goto("/dashboard?period=all&sort=time");
+    const topTracksWidget = page.locator(
+      ".dashboard-widget[data-widget-type='top_tracks']",
+    );
+    const overviewRow = topTracksWidget.locator(".ranking-row").first();
+    const overviewTrackLink = overviewRow.locator("a.music-item-link");
+    const overviewAlbumLink = overviewRow.locator("a.rank-subtitle-link");
+    await expect(overviewTrackLink).toBeVisible();
+    await expect(overviewAlbumLink).toBeVisible();
+
+    const hasNestedLinks = await overviewRow.evaluate(
+      (el) => el.querySelectorAll("a a").length > 0,
+    );
+    expect(hasNestedLinks).toBe(false);
+
+    // Keyboard focus order: track link -> album link
+    await overviewTrackLink.focus();
+    await expect(overviewTrackLink).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(overviewAlbumLink).toBeFocused();
+
+    const overviewAlbumHref = await overviewAlbumLink.getAttribute("href");
+    expect(overviewAlbumHref).toContain("/music/albums/");
+    expect(overviewAlbumHref).toContain("period=all");
+    expect(overviewAlbumHref).toContain("sort=time");
+
+    await overviewAlbumLink.click();
+    await expect(page).toHaveURL(/\/music\/albums\//);
+
+    // 2. Standalone /rankings/tracks
+    await page.goto("/rankings/tracks?period=all");
+    const standaloneRow = page.locator(".ranking-row").first();
+    const standaloneTrackLink = standaloneRow.locator("a.music-item-link");
+    const standaloneAlbumLink = standaloneRow.locator("a.rank-subtitle-link");
+    await expect(standaloneTrackLink).toBeVisible();
+    await expect(standaloneAlbumLink).toBeVisible();
+    await standaloneAlbumLink.click();
+    await expect(page).toHaveURL(/\/music\/albums\//);
+
+    // 3. Artist page "Tracks in this period"
+    await page.goto("/rankings/artists?period=all");
+    await page.locator(".rank-name a.music-item-link").first().click();
+    const tracksPanel = page
+      .locator(".dashboard-widget[data-widget-type='top_tracks']");
+    const artistTrackRow = tracksPanel.locator(".ranking-row").first();
+    await expect(artistTrackRow.locator("a.music-item-link")).toBeVisible();
+    const artistAlbumLink = artistTrackRow.locator("a.rank-subtitle-link");
+    await expect(artistAlbumLink).toBeVisible();
+    await artistAlbumLink.click();
+    await expect(page).toHaveURL(/\/music\/albums\//);
   });
 });

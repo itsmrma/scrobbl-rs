@@ -56,6 +56,12 @@
   flex-direction: column;
   border-radius: var(--radius-lg);
   font-variant-numeric: tabular-nums;
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+
+.dashboard-widget.is-refreshing,
+.dashboard-widget[data-refreshing="true"] {
+  opacity: 0.55;
 }
 
 .dashboard-widget .listening-patterns {

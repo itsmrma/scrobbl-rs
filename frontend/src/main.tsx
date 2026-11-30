@@ -77,6 +77,7 @@ function Shell({
     [width, setWidth] = useBrowserPreference("sidebar-width", 248, isWidth),
     [mobileOpen, setMobileOpen] = useState(false);
   const drag = useRef<{ x: number; width: number } | null>(null);
+  const [resizing, setResizing] = useState(false);
   const [mobile, setMobile] = useState(
     () => matchMedia("(max-width: 900px)").matches,
   );
@@ -354,7 +355,7 @@ function Shell({
     <TopbarCustomizeContext.Provider value={setTopbarCustomize}>
       <NowPlayingProvider status={status} statusError={statusError}>
         <div
-          className={`app-layout ${collapsed ? "collapsed" : ""} ${mobileOpen ? "mobile-open" : ""}`}
+          className={`app-layout ${collapsed ? "collapsed" : ""} ${mobileOpen ? "mobile-open" : ""} ${resizing ? "sidebar-resizing" : ""}`}
           style={{ "--sidebar-width": `${width}px` } as Style}
         >
           <a className="skip-link" href="#main">
@@ -427,59 +428,63 @@ function Shell({
               />
             </div>
           </aside>
-          {!collapsed && (
-            <div
-              className="sidebar-resizer"
-              role="separator"
-              tabIndex={0}
-              aria-label="Sidebar width"
-              aria-orientation="vertical"
-              aria-controls="navigation-panel"
-              aria-valuemin={216}
-              aria-valuemax={360}
-              aria-valuenow={width}
-              onKeyDown={(e) => {
-                if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key))
-                  return;
-                e.preventDefault();
-                setWidth(
-                  e.key === "Home"
-                    ? 216
-                    : e.key === "End"
-                      ? 360
-                      : Math.max(
-                          216,
-                          Math.min(
-                            360,
-                            width + (e.key === "ArrowLeft" ? -16 : 16),
-                          ),
+          <div
+            className="sidebar-resizer"
+            role="separator"
+            tabIndex={collapsed ? -1 : 0}
+            aria-hidden={collapsed || undefined}
+            aria-label="Sidebar width"
+            aria-orientation="vertical"
+            aria-controls="navigation-panel"
+            aria-valuemin={216}
+            aria-valuemax={360}
+            aria-valuenow={width}
+            onKeyDown={(e) => {
+              if (collapsed) return;
+              if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key))
+                return;
+              e.preventDefault();
+              setWidth(
+                e.key === "Home"
+                  ? 216
+                  : e.key === "End"
+                    ? 360
+                    : Math.max(
+                        216,
+                        Math.min(
+                          360,
+                          width + (e.key === "ArrowLeft" ? -16 : 16),
                         ),
-                );
-              }}
-              onPointerDown={(e) => {
-                drag.current = { x: e.clientX, width };
-                e.currentTarget.setPointerCapture(e.pointerId);
-              }}
-              onPointerMove={(e) => {
-                if (drag.current)
-                  setWidth(
-                    Math.max(
-                      216,
-                      Math.min(
-                        360,
-                        drag.current.width + e.clientX - drag.current.x,
                       ),
+              );
+            }}
+            onPointerDown={(e) => {
+              if (collapsed) return;
+              drag.current = { x: e.clientX, width };
+              setResizing(true);
+              e.currentTarget.setPointerCapture(e.pointerId);
+            }}
+            onPointerMove={(e) => {
+              if (drag.current)
+                setWidth(
+                  Math.max(
+                    216,
+                    Math.min(
+                      360,
+                      drag.current.width + e.clientX - drag.current.x,
                     ),
-                  );
-              }}
-              onPointerUp={() => {
-                drag.current = null;
-              }}
-              onPointerCancel={() => {
-                drag.current = null;
-              }}
-            />
-          )}
+                  ),
+                );
+            }}
+            onPointerUp={() => {
+              drag.current = null;
+              setResizing(false);
+            }}
+            onPointerCancel={() => {
+              drag.current = null;
+              setResizing(false);
+            }}
+          />
           <div className="main-area">
             <header className="topbar">
               <button

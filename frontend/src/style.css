@@ -1759,10 +1759,16 @@ progress::-moz-progress-bar {
   display: grid;
   grid-template-columns: var(--sidebar-width, 248px) 6px minmax(0, 1fr);
   background: var(--bg);
+  transition: grid-template-columns var(--motion-view) var(--ease-out);
 }
 
 .app-layout.collapsed {
-  grid-template-columns: 72px minmax(0, 1fr);
+  grid-template-columns: 72px 0px minmax(0, 1fr);
+}
+
+.app-layout.sidebar-resizing,
+.app-layout.sidebar-resizing .sidebar {
+  transition: none;
 }
 
 .sidebar {
@@ -1871,8 +1877,19 @@ progress::-moz-progress-bar {
   display: none;
 }
 
+.sidebar .nav-copy {
+  white-space: nowrap;
+  overflow: hidden;
+}
+
 .app-layout.collapsed .nav-copy {
   display: none;
+}
+
+.app-layout.collapsed .sidebar-resizer {
+  width: 0;
+  pointer-events: none;
+  opacity: 0;
 }
 
 .app-layout.collapsed .sidebar-heading {
@@ -2961,6 +2978,20 @@ dialog.artwork-lightbox {
 
 .rank-name small {
   overflow-wrap: anywhere;
+}
+
+.rank-name .rank-subtitle-link {
+  position: relative;
+  z-index: 2;
+  font-weight: 400;
+  color: inherit;
+  text-decoration: none;
+}
+
+.rank-name .rank-subtitle-link:hover,
+.rank-name .rank-subtitle-link:focus-visible {
+  color: var(--text);
+  text-decoration: underline;
 }
 
 .ranking-meter {

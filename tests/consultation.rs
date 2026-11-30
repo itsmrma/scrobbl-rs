@@ -3173,3 +3173,76 @@ async fn calendar_long_history_defaults_to_most_recent_active_year_without_faili
     assert!(days_2012[0]["date"].as_str().unwrap().starts_with("2012"));
     assert_eq!(cal_2012["total_listens"], 1);
 }
+
+#[tokio::test]
+async fn track_rankings_and_dashboard_expose_canonical_album_id() {
+    let (_dir, state, token) = setup().await;
+    save(
+        &state.storage,
+        &[
+            event(
+                1,
+                at("2024-06-10T12:00:00Z"),
+                Some(180_000),
+                DurationKind::Actual,
+                &[("art-rank", "Ranking Artist")],
+            ),
+            event(
+                1,
+                at("2024-06-10T12:10:00Z"),
+                Some(180_000),
+                DurationKind::Actual,
+                &[("art-rank", "Ranking Artist")],
+            ),
+        ],
+    )
+    .await;
+    let album_id: String = sqlx::query_scalar("SELECT id FROM albums WHERE name='Album 001'")
+        .fetch_one(&state.read_db)
+        .await
+        .unwrap();
+
+    // 1. Standalone track rankings endpoint
+    let (status, tracks_page) = get(
+        &state,
+        &token,
+        "/api/v1/consultation/rankings/tracks?period=all",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let track_item = &tracks_page["items"][0];
+    assert_eq!(track_item["name"], "Track 001");
+    assert_eq!(track_item["subtitle"], "Album 001");
+    assert_eq!(track_item["album_id"], album_id);
+
+    // 2. Artist/album rankings keep album_id as null
+    let (status, artists_page) = get(
+        &state,
+        &token,
+        "/api/v1/consultation/rankings/artists?period=all",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(artists_page["items"][0]["album_id"], Value::Null);
+
+    let (status, albums_page) = get(
+        &state,
+        &token,
+        "/api/v1/consultation/rankings/albums?period=all",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(albums_page["items"][0]["album_id"], Value::Null);
+
+    // 3. Dashboard endpoint exposes album_id on tracks
+    let (status, dashboard) = get(
+        &state,
+        &token,
+        "/api/dashboard?period=all&widgets=top_tracks,top_artists,top_albums",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(dashboard["rankings"]["tracks"][0]["album_id"], album_id);
+    assert_eq!(dashboard["rankings"]["artists"][0]["album_id"], Value::Null);
+    assert_eq!(dashboard["rankings"]["albums"][0]["album_id"], Value::Null);
+}

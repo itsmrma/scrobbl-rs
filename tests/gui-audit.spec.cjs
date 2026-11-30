@@ -2429,7 +2429,7 @@ test("ranking categories keep distinct identities during tab changes and back na
     const data = await (await response).json();
     expect(data.items[0].name).toBe(expected[kind]);
     const rows = page.locator(
-      "#main .panel .rank-name a, #main .rankings-panel .rank-name a",
+      "#main .panel .rank-name a.music-item-link, #main .rankings-panel .rank-name a.music-item-link",
     );
     await expect(rows.filter({ hasText: expected[kind] })).toBeVisible();
     for (const other of Object.keys(expected).filter((k) => k !== kind))
