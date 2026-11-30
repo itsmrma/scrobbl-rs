@@ -1570,6 +1570,10 @@ export function ListeningCalendarWidget({
   }, [params, selectedYear]);
 
   const entityScope = entityScopeKey(queryParams);
+  const isGlobal =
+    !queryParams.get("artist_id") &&
+    !queryParams.get("album_id") &&
+    !queryParams.get("track_id");
   const result = useLoad(
     () => api.calendar(queryParams),
     `calendar:${queryParams.toString()}:${version}`,
@@ -1603,6 +1607,8 @@ export function ListeningCalendarWidget({
     <article
       className="panel padded widget-listening-calendar"
       aria-label="Listening calendar"
+      data-refreshing={result.loading && !!result.data ? "true" : undefined}
+      aria-busy={result.loading && !!result.data ? true : undefined}
     >
       <div className="panel-title">
         <h2>
@@ -1636,7 +1642,11 @@ export function ListeningCalendarWidget({
           </div>
         )}
       </div>
-      <p className="subtle">Listens per day.</p>
+      <p className="subtle">
+        {isGlobal
+          ? "Listens per day across your archive."
+          : "Listens per day."}
+      </p>
       <div className="widget-calendar-content">
         {result.error && <ErrorText>{result.error}</ErrorText>}
         {!result.data && !result.error && (
@@ -1700,6 +1710,10 @@ export function ListeningMilestonesWidget({
   version: number;
 }) {
   const entityScope = entityScopeKey(params);
+  const isGlobal =
+    !params.get("artist_id") &&
+    !params.get("album_id") &&
+    !params.get("track_id");
   const result = useLoad(
     () => api.milestones(params),
     `milestones:${params.toString()}:${version}`,
@@ -1714,6 +1728,8 @@ export function ListeningMilestonesWidget({
     <article
       className="panel padded widget-listening-milestones"
       aria-label="Listening milestones"
+      data-refreshing={result.loading && !!result.data ? "true" : undefined}
+      aria-busy={result.loading && !!result.data ? true : undefined}
     >
       <div className="panel-title">
         <h2>
@@ -1722,7 +1738,9 @@ export function ListeningMilestonesWidget({
         </h2>
       </div>
       <p className="subtle">
-        First and last listen, streaks and thresholds reached.
+        {isGlobal
+          ? "Archive-wide first and last listen, streaks, and thresholds reached."
+          : "First and last listen, streaks and thresholds reached."}
       </p>
       <div className="widget-milestones-content">
         {result.error && <ErrorText>{result.error}</ErrorText>}
@@ -1840,6 +1858,10 @@ export function DiscoveryRatioWidget({
   periodOverride?: string | null;
 }) {
   const entityScope = entityScopeKey(params);
+  const isGlobal =
+    !params.get("artist_id") &&
+    !params.get("album_id") &&
+    !params.get("track_id");
   const result = useLoad(
     () => api.discoveryRatio(params),
     `discovery-ratio:${params}:${version}`,
@@ -1944,7 +1966,7 @@ export function DiscoveryRatioWidget({
                 />
                 <span className="legend-label">New discoveries:</span>
                 <span className="legend-count tabular-nums">
-                  {result.data.discoveries.toLocaleString()}
+                  {number.format(result.data.discoveries)}
                 </span>
                 <span className="legend-percent tabular-nums">
                   ({result.data.discovery_percent.toFixed(1)}%)
@@ -1954,7 +1976,7 @@ export function DiscoveryRatioWidget({
                 <span className="legend-indicator repeats" aria-hidden="true" />
                 <span className="legend-label">Repeats:</span>
                 <span className="legend-count tabular-nums">
-                  {result.data.repeats.toLocaleString()}
+                  {number.format(result.data.repeats)}
                 </span>
                 <span className="legend-percent tabular-nums">
                   ({(100 - result.data.discovery_percent).toFixed(1)}%)
@@ -2182,6 +2204,8 @@ export function isWidgetAllowedForTemplate(
         "listening_patterns",
         "now_playing",
         "discovery_ratio",
+        "listening_calendar",
+        "listening_milestones",
       ].includes(type);
     case "artist":
       return [
@@ -2893,6 +2917,14 @@ export function Overview({
               periodOverride={widget.periodOverride}
             />
           );
+        case "listening_calendar":
+          return (
+            <ListeningCalendarWidget
+              params={widgetParams}
+              version={preferences.version}
+              periodOverride={widget.periodOverride}
+            />
+          );
         case "now_playing":
           return <NowPlayingWidget status={status} />;
         default:
@@ -2994,6 +3026,21 @@ export function Overview({
       case "discovery_ratio":
         return (
           <DiscoveryRatioWidget params={params} version={preferences.version} />
+        );
+      case "listening_calendar":
+        return (
+          <ListeningCalendarWidget
+            params={params}
+            version={preferences.version}
+          />
+        );
+      case "listening_milestones":
+        return (
+          <ListeningMilestonesWidget
+            params={params}
+            preferences={preferences}
+            version={preferences.version}
+          />
         );
       default:
         return null;
@@ -3393,7 +3440,7 @@ function historyPeriodSummary(params: URLSearchParams): string {
     const monthNum = Number(month);
     const monthLabel =
       month && Number.isInteger(monthNum) && monthNum >= 1 && monthNum <= 12
-        ? new Intl.DateTimeFormat("en", {
+        ? new Intl.DateTimeFormat("en-GB", {
             month: "long",
             timeZone: "UTC",
           }).format(new Date(Date.UTC(2000, monthNum - 1, 1)))

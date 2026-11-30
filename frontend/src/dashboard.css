@@ -1610,6 +1610,21 @@
   .chart-readout > div:last-child {
     justify-content: flex-start;
   }
+
+  .milestones-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .widget-listening-calendar .panel-title {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}
+
+.dashboard-widget .panel[data-refreshing="true"] {
+  opacity: 0.55;
+  transition: opacity var(--motion-fast) var(--ease-out);
 }
 
 /* Very narrow phones (320px): the widest realistic values (hundreds of hours,
