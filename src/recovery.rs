@@ -18,6 +18,34 @@ use std::{
 
 pub const PACKED_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
 const EXPANDED_LIMIT: u64 = 8 * 1024 * 1024 * 1024;
+fn is_disk_full_io_error(error: &std::io::Error) -> bool {
+    if error.kind() == std::io::ErrorKind::StorageFull {
+        return true;
+    }
+    let Some(code) = error.raw_os_error() else {
+        return false;
+    };
+    #[cfg(windows)]
+    {
+        // ERROR_HANDLE_DISK_FULL (39) and ERROR_DISK_FULL (112)
+        matches!(code, 39 | 112)
+    }
+    #[cfg(unix)]
+    {
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        const EDQUOT: i32 = 122;
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        const EDQUOT: i32 = 69;
+        // ENOSPC (28) and EDQUOT
+        matches!(code, 28 | EDQUOT)
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = code;
+        false
+    }
+}
+
 pub fn public_error(error: &anyhow::Error) -> &'static str {
     if error.chain().any(|cause| {
         matches!(
@@ -30,7 +58,7 @@ pub fn public_error(error: &anyhow::Error) -> &'static str {
     let full = error.chain().any(|cause| {
         cause
             .downcast_ref::<std::io::Error>()
-            .is_some_and(|e| matches!(e.raw_os_error(), Some(28 | 112 | 39)))
+            .is_some_and(is_disk_full_io_error)
             || cause.downcast_ref::<sqlx::Error>().is_some_and(
                 |e| matches!(e,sqlx::Error::Database(db) if db.code().as_deref()==Some("13")),
             )
@@ -40,6 +68,51 @@ pub fn public_error(error: &anyhow::Error) -> &'static str {
     } else {
         "Recovery operation failed. Check backup integrity and compatibility, received files and available disk space; then start a new operation. Previous completed copies are retained."
     }
+}
+
+fn sanitize_diagnostic_text(text: &str, max_chars: usize) -> String {
+    text.chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .take(max_chars)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+pub fn sanitized_error_summary(error: &anyhow::Error) -> String {
+    error
+        .chain()
+        .take(8)
+        .map(|cause| {
+            if let Some(io_err) = cause.downcast_ref::<std::io::Error>() {
+                format!(
+                    "io(kind={:?}, os={:?}): {}",
+                    io_err.kind(),
+                    io_err.raw_os_error(),
+                    sanitize_diagnostic_text(&io_err.to_string(), 160)
+                )
+            } else if let Some(sql_err) = cause.downcast_ref::<sqlx::Error>() {
+                match sql_err {
+                    sqlx::Error::Database(db) => format!(
+                        "sqlite(code={:?}): {}",
+                        db.code(),
+                        sanitize_diagnostic_text(db.message(), 160)
+                    ),
+                    _ => sanitize_diagnostic_text(&sql_err.to_string(), 160),
+                }
+            } else {
+                sanitize_diagnostic_text(&cause.to_string(), 160)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+fn log_recovery_failure(kind: &str, job_id: &str, error: &anyhow::Error) {
+    eprintln!(
+        "Recovery job failed (kind={kind}, id={job_id}): {}",
+        sanitized_error_summary(error)
+    );
 }
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 pub struct InventoryFile {
@@ -235,6 +308,38 @@ pub async fn freeze(store: &Storage, path: &Path) -> anyhow::Result<()> {
 }
 const LOCAL_ONLY_AI_SETTINGS_SQL: &str = "DELETE FROM settings WHERE key IN ('ai_remote_key','ai_remote_url','ai_remote_model','ai_provider','ai_openai_base_url','ai_openai_model','ai_answer_mode_local','ai_answer_mode_remote','ai_model_dir','ai_custom_model_path','ai_enabled','ai_gpu_layers')";
 
+fn sibling_vacuum_path(db_path: &Path) -> anyhow::Result<PathBuf> {
+    let name = db_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .context("Non-UTF8 recovery database filename")?;
+    Ok(db_path.with_file_name(format!("{name}.vacuum")))
+}
+
+async fn vacuum_into_replace(
+    mut conn: SqliteConnection,
+    db_path: &Path,
+) -> anyhow::Result<SqliteConnection> {
+    let compacted = sibling_vacuum_path(db_path)?;
+    if compacted.exists() {
+        std::fs::remove_file(&compacted)?;
+    }
+    let vacuum_result = sqlx::query("VACUUM INTO ?")
+        .bind(compacted.to_str().context("Non-UTF8 recovery path")?)
+        .execute(&mut conn)
+        .await;
+    if let Err(error) = vacuum_result {
+        let _ = std::fs::remove_file(&compacted);
+        let _ = conn.close().await;
+        return Err(error.into());
+    }
+    conn.close().await?;
+    storage::sync_file(&compacted)?;
+    std::fs::rename(&compacted, db_path)?;
+    storage::sync_file(db_path)?;
+    connect(db_path, false).await
+}
+
 async fn sanitized_manifest(snapshot: &Path) -> anyhow::Result<(Manifest, Vec<(String, i64)>)> {
     let mut conn = connect(snapshot, false).await?;
     // Sanitize the frozen copy only. VACUUM removes deleted bytes from free pages when needed.
@@ -263,12 +368,18 @@ async fn sanitized_manifest(snapshot: &Path) -> anyhow::Result<(Manifest, Vec<(S
         .execute(&mut conn)
         .await?
         .rows_affected();
+    deleted += sqlx::query(
+        "DELETE FROM job_members WHERE job_id IN (SELECT id FROM jobs WHERE kind LIKE 'recovery_%')",
+    )
+    .execute(&mut conn)
+    .await?
+    .rows_affected();
     deleted += sqlx::query("DELETE FROM jobs WHERE kind LIKE 'recovery_%'")
         .execute(&mut conn)
         .await?
         .rows_affected();
     if deleted > 0 {
-        sqlx::query("VACUUM").execute(&mut conn).await?;
+        conn = vacuum_into_replace(conn, snapshot).await?;
     }
     let identity: (String, String, i64) =
         sqlx::query_as("SELECT instance_id,generation,revision FROM archive_state")
@@ -503,7 +614,8 @@ async fn check_package(
     let manifest =
         tokio::task::spawn_blocking(move || unpack(&input, &destination, materialize_spool))
             .await??;
-    let mut conn = connect(&work.join("archive.db"), false).await?;
+    let db_path = work.join("archive.db");
+    let mut conn = connect(&db_path, false).await?;
     let counts = validate_database(&mut conn).await?;
     ensure!(
         counts == manifest.counts,
@@ -557,7 +669,7 @@ async fn check_package(
         .await?
         .rows_affected();
     if deleted > 0 {
-        sqlx::query("VACUUM").execute(&mut conn).await?;
+        conn = vacuum_into_replace(conn, &db_path).await?;
     }
 
     storage::compact_original_payloads(&mut conn).await?;
@@ -621,14 +733,35 @@ async fn active_job<'a>(
     Ok(tx)
 }
 async fn finish_in(conn: &mut SqliteConnection, job: &crate::jobs::Job) -> anyhow::Result<()> {
-    sqlx::query("UPDATE jobs SET state='completed',phase='finished',outcome='complete',updated_at_ms=? WHERE id=? AND state='running' AND cancel_requested=0 AND attempt=?")
-        .bind(auth::now_ms()).bind(&job.id).bind(job.attempt).execute(conn).await?;
+    sqlx::query(
+        "UPDATE job_members
+         SET state='completed', processed=COALESCE(expected_rows, processed)
+         WHERE job_id=?",
+    )
+    .bind(&job.id)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        "UPDATE jobs
+         SET state='completed',
+             phase='finished',
+             outcome='complete',
+             processed=COALESCE((SELECT SUM(expected_rows) FROM job_members WHERE job_id=?), processed),
+             updated_at_ms=?
+         WHERE id=? AND state='running' AND cancel_requested=0 AND attempt=?",
+    )
+    .bind(&job.id)
+    .bind(auth::now_ms())
+    .bind(&job.id)
+    .bind(job.attempt)
+    .execute(&mut *conn)
+    .await?;
     Ok(())
 }
 async fn run(store: &Storage, job: &crate::jobs::Job, work: &Path) -> anyhow::Result<()> {
     let parameters: serde_json::Value = serde_json::from_str(&job.parameters_json)?;
     if job.kind == "recovery_verify" {
-        phase(store, job, "isolated_restore").await?;
+        set_progress(store, job, "isolated_restore", 0, 2).await?;
         let id = parameters["asset_id"]
             .as_str()
             .context("Missing backup identifier")?;
@@ -668,7 +801,7 @@ async fn run(store: &Storage, job: &crate::jobs::Job, work: &Path) -> anyhow::Re
         return Ok(());
     }
     if job.kind == "recovery_inspect" {
-        phase(store, job, "inspecting_backup").await?;
+        set_progress(store, job, "inspecting_backup", 0, 2).await?;
         let path = asset_path(store, &asset)?;
         let manifest = trial_restore(&path, work).await?;
         let mut tx = active_job(store, job).await?;
@@ -683,23 +816,25 @@ async fn run(store: &Storage, job: &crate::jobs::Job, work: &Path) -> anyhow::Re
     }
     let output = work.join("output.partial");
     let manifest = if job.kind == "recovery_backup" {
-        phase(store, job, "creating_backup").await?;
+        set_progress(store, job, "creating_backup", 1, 4).await?;
         let manifest = create_backup(store, work, &output).await?;
         // The package owns the frozen bytes now. Release this extra database before
         // extracting a complete trial, so two expanded databases do not overlap.
         std::fs::remove_file(work.join("archive.db"))?;
-        phase(store, job, "checking_backup").await?;
+        set_progress(store, job, "checking_backup", 2, 4).await?;
         let check = work.join("creation-check");
         std::fs::create_dir(&check)?;
         check_backup(&output, &check).await?;
+        set_progress(store, job, "publishing", 3, 4).await?;
         Some(serde_json::to_string(&manifest)?)
     } else {
-        phase(store, job, "freezing_archive").await?;
+        set_progress(store, job, "freezing_archive", 0, 3).await?;
         let selection: crate::exports::ExportSelection = serde_json::from_value(parameters)?;
         let snapshot = work.join("archive.db");
         freeze(store, &snapshot).await?;
-        phase(store, job, "writing_export").await?;
+        set_progress(store, job, "writing_export", 1, 3).await?;
         let count = crate::exports::write(&snapshot, &output, &asset.format, &selection).await?;
+        set_progress(store, job, "publishing", 2, 3).await?;
         Some(json!({"selection":selection,"listens":count,"format_version":crate::exports::FORMAT_VERSION}).to_string())
     };
     publish_asset(store, job, &asset, &output, manifest).await
@@ -730,14 +865,41 @@ async fn publish_asset(
     tx.commit().await?;
     Ok(())
 }
-async fn phase(store: &Storage, job: &crate::jobs::Job, phase: &str) -> anyhow::Result<()> {
+async fn set_progress(
+    store: &Storage,
+    job: &crate::jobs::Job,
+    phase_name: &str,
+    processed: i64,
+    expected: i64,
+) -> anyhow::Result<()> {
     let mut tx = active_job(store, job).await?;
-    sqlx::query("UPDATE jobs SET phase=?,updated_at_ms=? WHERE id=?")
-        .bind(phase)
+    sqlx::query("UPDATE jobs SET phase=?,processed=?,updated_at_ms=? WHERE id=?")
+        .bind(phase_name)
+        .bind(processed)
         .bind(auth::now_ms())
         .bind(&job.id)
         .execute(&mut *tx)
         .await?;
+    sqlx::query(
+        "INSERT INTO job_members(job_id,member,kind,state,expected_rows,processed)
+         VALUES(?,'recovery',?,?,?,?)
+         ON CONFLICT(job_id,member) DO UPDATE SET
+           kind=excluded.kind,
+           state=excluded.state,
+           expected_rows=excluded.expected_rows,
+           processed=excluded.processed",
+    )
+    .bind(&job.id)
+    .bind(&job.kind)
+    .bind(if processed >= expected {
+        "completed"
+    } else {
+        "processing"
+    })
+    .bind(expected)
+    .bind(processed)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(())
 }
@@ -766,18 +928,28 @@ pub async fn worker(store: Storage) {
                     .join(format!("work-{}", db::new_id()));
                 let result = async {
                     std::fs::create_dir(&work)?;
-                    phase(&store, &job, "preparing").await?;
+                    let expected = match job.kind.as_str() {
+                        "recovery_backup" => 4,
+                        "recovery_export" => 3,
+                        _ => 2,
+                    };
+                    set_progress(&store, &job, "preparing", 0, expected).await?;
                     run(&store, &job, &work).await
                 }
                 .await;
                 // Only this freshly generated work directory is removed, never the data root.
                 let _ = std::fs::remove_dir_all(&work);
-                if result.is_ok() {
-                    let _=sqlx::query("UPDATE jobs SET state='completed',phase='finished',outcome='complete',updated_at_ms=? WHERE id=? AND state='running' AND cancel_requested=0").bind(auth::now_ms()).bind(&job.id).execute(&store.writer).await;
-                } else {
-                    let _=sqlx::query("UPDATE recovery_assets SET state='failed' WHERE job_id=? AND state!='ready'").bind(&job.id).execute(&store.writer).await;
-                    let message = public_error(result.as_ref().expect_err("failed operation"));
-                    let _=sqlx::query("UPDATE jobs SET state='failed',phase='finished',outcome='error',error_code=?,updated_at_ms=? WHERE id=? AND state='running' AND cancel_requested=0").bind(message).bind(auth::now_ms()).bind(&job.id).execute(&store.writer).await;
+                storage::cleanup_temp_dir(&store.directory);
+                match result {
+                    Ok(()) => {
+                        let _=sqlx::query("UPDATE jobs SET state='completed',phase='finished',outcome='complete',updated_at_ms=? WHERE id=? AND state='running' AND cancel_requested=0").bind(auth::now_ms()).bind(&job.id).execute(&store.writer).await;
+                    }
+                    Err(ref error) => {
+                        let _=sqlx::query("UPDATE recovery_assets SET state='failed' WHERE job_id=? AND state!='ready'").bind(&job.id).execute(&store.writer).await;
+                        log_recovery_failure(&job.kind, &job.id, error);
+                        let message = public_error(error);
+                        let _=sqlx::query("UPDATE jobs SET state='failed',phase='finished',outcome='error',error_code=?,acknowledged_at_ms=NULL,updated_at_ms=? WHERE id=? AND state='running' AND cancel_requested=0").bind(message).bind(auth::now_ms()).bind(&job.id).execute(&store.writer).await;
+                    }
                 }
                 crate::storage::reclaim_memory();
             }
@@ -833,8 +1005,10 @@ pub async fn prepare_restore(store: &Storage, id: &str, password: String) -> any
     sqlx::query("UPDATE jobs SET state='running',attempt=1,phase='preparing' WHERE id=? AND cancel_requested=0").bind(&job_id).execute(&store.writer).await?;
     let job = store.job(&job_id).await?;
     let result = prepare_restore_job(store, id, password, &job).await;
+    storage::cleanup_temp_dir(&store.directory);
     if let Err(ref error) = result {
-        sqlx::query("UPDATE jobs SET state='failed',phase='finished',outcome='error',error_code=? WHERE id=? AND state='running' AND cancel_requested=0")
+        log_recovery_failure(&job.kind, &job.id, error);
+        sqlx::query("UPDATE jobs SET state='failed',phase='finished',outcome='error',error_code=?,acknowledged_at_ms=NULL WHERE id=? AND state='running' AND cancel_requested=0")
             .bind(public_error(error)).bind(&job_id).execute(&store.writer).await?;
     }
     result
@@ -846,7 +1020,7 @@ async fn prepare_restore_job(
     job: &crate::jobs::Job,
 ) -> anyhow::Result<()> {
     let _operation = store.recovery_operations.lock().await;
-    phase(store, job, "validating_backup").await?;
+    set_progress(store, job, "validating_backup", 0, 3).await?;
     ensure!(
         !store.directory.join("recovery.pending").exists(),
         "A restore is already awaiting restart"
@@ -878,7 +1052,7 @@ async fn prepare_restore_job(
     // Until journal publication, failure or cancellation releases this attempt's staging.
     // The live databases remain untouched.
     trial_restore(&asset_path(store, &asset)?, &new).await?;
-    phase(store, job, "preparing_access").await?;
+    set_progress(store, job, "preparing_access", 1, 3).await?;
     let mut conn = connect(&new.join("archive.db"), false).await?;
     sqlx::query("UPDATE archive_state SET maintenance=0,generation=?,retained_from=revision")
         .bind(db::new_id())
@@ -953,6 +1127,7 @@ async fn prepare_restore_job(
     }
     conn.close().await?;
     storage::sync_file(&new.join("archive.db"))?;
+    set_progress(store, job, "publishing", 2, 3).await?;
     let mut publication = active_job(store, job).await?;
     let marker = stage.join("ready");
     let mut file = std::fs::OpenOptions::new()
@@ -1221,5 +1396,74 @@ mod cancellation_tests {
                 .unwrap()
         );
         store.close().await;
+    }
+
+    #[test]
+    fn public_error_classifies_disk_full_by_platform_and_never_misclassifies_unix_enotempty() {
+        let generic = "Recovery operation failed. Check backup integrity and compatibility, received files and available disk space; then start a new operation. Previous completed copies are retained.";
+        let disk_full = "Insufficient disk space. Free space on the server and start a new operation; previous completed copies are retained.";
+
+        let storage_full = anyhow::Error::new(std::io::Error::new(
+            std::io::ErrorKind::StorageFull,
+            "storage full",
+        ));
+        assert_eq!(public_error(&storage_full), disk_full);
+
+        let not_found = anyhow::Error::new(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "missing file",
+        ));
+        assert_eq!(public_error(&not_found), generic);
+
+        #[cfg(unix)]
+        {
+            // Linux ENOTEMPTY (39) and EHOSTDOWN (112) must never report disk full.
+            let enotempty = anyhow::Error::new(std::io::Error::from_raw_os_error(39))
+                .context("remove temp dir");
+            assert_eq!(public_error(&enotempty), generic);
+
+            let ehostdown = anyhow::Error::new(std::io::Error::from_raw_os_error(112));
+            assert_eq!(public_error(&ehostdown), generic);
+
+            // ENOSPC (28) and EDQUOT must report disk full.
+            let enospc =
+                anyhow::Error::new(std::io::Error::from_raw_os_error(28)).context("write backup");
+            assert_eq!(public_error(&enospc), disk_full);
+
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            let edquot = 122;
+            #[cfg(not(any(target_os = "linux", target_os = "android")))]
+            let edquot = 69;
+            let quota = anyhow::Error::new(std::io::Error::from_raw_os_error(edquot));
+            assert_eq!(public_error(&quota), disk_full);
+        }
+
+        #[cfg(windows)]
+        {
+            let handle_full = anyhow::Error::new(std::io::Error::from_raw_os_error(39));
+            assert_eq!(public_error(&handle_full), disk_full);
+
+            let win_disk_full = anyhow::Error::new(std::io::Error::from_raw_os_error(112));
+            assert_eq!(public_error(&win_disk_full), disk_full);
+        }
+
+        let conflict = anyhow::Error::new(crate::error::AppError::Conflict("busy".into()));
+        assert_eq!(
+            public_error(&conflict),
+            "Operation stopped before publication. Saved listens and completed copies remain available."
+        );
+    }
+
+    #[test]
+    fn sanitized_error_summary_strips_control_chars_and_bounds_length() {
+        let long_utf8 = "ä🎵".repeat(120);
+        let root = std::io::Error::from_raw_os_error(28);
+        let err = anyhow::Error::new(root).context(format!("line1\nline2\r\t{long_utf8}"));
+        let summary = sanitized_error_summary(&err);
+        assert!(!summary.contains('\n'));
+        assert!(!summary.contains('\r'));
+        assert!(!summary.contains('\t'));
+        assert!(summary.contains("os=Some(28)"));
+        assert!(summary.chars().count() < 400);
     }
 }

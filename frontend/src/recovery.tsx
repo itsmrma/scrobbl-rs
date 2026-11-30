@@ -9,7 +9,7 @@ import type {
   Preferences,
 } from "./generated";
 import { useLoad } from "./load";
-import { date, ErrorText, Icon, Modal, useToast } from "./ui";
+import { date, ErrorText, Icon, lookupRecord, Modal, useToast } from "./ui";
 import { Link } from "./navigation";
 import { SkeletonList } from "./skeleton";
 
@@ -80,12 +80,14 @@ export function Recovery({
       listens?: number;
     } = asset.manifest_json ? JSON.parse(asset.manifest_json) : {};
     const isBackup = asset.kind !== "export";
+    const ASSET_STATE_LABELS: Record<string, string> = {
+      ready: "Ready",
+      pending: "In progress",
+      failed: "Failed",
+      cancelled: "Cancelled",
+    };
     const stateLabel =
-      asset.state === "ready"
-        ? "Ready"
-        : asset.state === "pending"
-          ? "In progress"
-          : asset.state;
+      lookupRecord(ASSET_STATE_LABELS, asset.state) ?? asset.state;
     return (
       <div className="recovery-asset-row" key={asset.id}>
         <div className="recovery-asset-head">

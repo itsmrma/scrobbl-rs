@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { CSSProperties } from "react";
 import "./listening-patterns.css";
 import { api } from "./api";
-import { useLoad } from "./load";
+import { useLoad, useReportRefreshing } from "./load";
 import { entityScopeKey, hasIncompleteCustomPeriod } from "./selection";
 import { Select } from "./select";
 import { ErrorText, number } from "./ui";
@@ -39,6 +39,7 @@ export function ListeningPatterns({
     true,
     `patterns:${entityScope}`,
   );
+  useReportRefreshing(result.loading && result.data !== null);
   const bins = result.data?.series[view] || [];
   const max = Math.max(1, ...bins.map((bin) => bin.count));
   const unknown =
@@ -201,6 +202,7 @@ export function ListeningPatternsWidget({
     true,
     `patterns:${entityScope}`,
   );
+  useReportRefreshing(result.loading && result.data !== null);
   const bins = result.data?.series[view] || [];
   const max = Math.max(1, ...bins.map((bin) => bin.count));
   const selected =

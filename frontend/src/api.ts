@@ -26,6 +26,7 @@ import type {
   Limits,
   Details,
   ArtworkSettings,
+  UnavailableArtworkPage,
   ImageCredit,
   Edit,
   GroupPage,
@@ -34,6 +35,9 @@ import type {
   DiscoveryRatio,
   ListeningCalendar,
   ListeningMilestones,
+  OnThisDay,
+  TopRated,
+  PeriodComparison,
   AskPrevious,
   AskResponse,
   AskSqlRequest,
@@ -282,6 +286,8 @@ export const api = {
   changePassword: (current_password: string, password: string) =>
     post("/api/v1/account/password", { current_password, password }),
   application: () => request<ApplicationInfo>("/api/v1/application"),
+  onThisDay: () => request<OnThisDay>("/api/v1/on-this-day"),
+  topRated: () => request<TopRated>("/api/v1/top-rated"),
   updateStatus: () => request<UpdateStatus>("/api/v1/application/update"),
   checkUpdate: () => post<UpdateStatus>("/api/v1/application/update/check"),
   controlApplication: (action: "restart" | "stop") =>
@@ -375,6 +381,22 @@ export const api = {
       queued_albums: number;
       queued_artists: number;
     }>("/api/v1/artwork/backfill"),
+  unavailableArtwork: (params?: {
+    kind?: "all" | "artists" | "albums";
+    job_id?: string;
+    page?: number;
+    page_size?: number;
+  }) => {
+    const search = new URLSearchParams();
+    if (params?.kind && params.kind !== "all") search.set("kind", params.kind);
+    if (params?.job_id) search.set("job_id", params.job_id);
+    if (params?.page) search.set("page", String(params.page));
+    if (params?.page_size) search.set("page_size", String(params.page_size));
+    const qs = search.toString();
+    return request<UnavailableArtworkPage>(
+      `/api/v1/artwork/unavailable${qs ? `?${qs}` : ""}`,
+    );
+  },
   artworkUrl: (
     kind: string,
     id: string,
@@ -449,6 +471,8 @@ export const api = {
     request<ListeningCalendar>(`/api/v1/consultation/calendar?${params}`),
   milestones: (params: URLSearchParams) =>
     request<ListeningMilestones>(`/api/v1/consultation/milestones?${params}`),
+  periodComparison: (params: URLSearchParams) =>
+    request<PeriodComparison>(`/api/v1/period-comparison?${params}`),
   bootStatus: async (signal?: AbortSignal): Promise<BootStatus | null> => {
     try {
       const res = await fetch("/api/boot-status", {
@@ -534,6 +558,14 @@ export const api = {
     action === "cancel"
       ? post(`/api/v1/activities/${encodeURIComponent(id)}/cancel`)
       : post(`/api/v1/activities/${encodeURIComponent(id)}`, { action }),
+  acknowledgeActivity: (id: string) =>
+    post<{ ok: boolean }>(
+      `/api/v1/activities/${encodeURIComponent(id)}/acknowledge`,
+    ),
+  acknowledgeAllActivities: () =>
+    post<{ ok: boolean; acknowledged: number }>(
+      "/api/v1/activities/acknowledge-all",
+    ),
   recovery: () =>
     request<{ assets: Asset[]; paused: boolean; restart_required: boolean }>(
       "/api/v1/recovery",

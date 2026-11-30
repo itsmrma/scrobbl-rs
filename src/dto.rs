@@ -86,6 +86,7 @@ pub struct Ranking {
     pub id: String,
     pub name: String,
     pub subtitle: Option<String>,
+    pub album_id: Option<String>,
     pub cover_url: Option<String>,
     pub plays: i64,
     pub listened_ms: i64,
@@ -219,6 +220,109 @@ pub struct ListeningMilestones {
     pub longest_streak: MilestoneStreak,
     pub current_streak: MilestoneStreak,
 }
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct OnThisDayTrack {
+    pub id: String,
+    pub title: String,
+    pub album_id: Option<String>,
+    pub cover_url: Option<String>,
+    pub plays: i64,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct OnThisDayArtist {
+    pub id: String,
+    pub name: String,
+    pub cover_url: Option<String>,
+    pub plays: i64,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct OnThisDayYear {
+    pub year: i32,
+    pub date: String,
+    pub listens: i64,
+    pub actual_ms: i64,
+    pub estimated_ms: i64,
+    pub unknown_durations: i64,
+    pub top_tracks: Vec<OnThisDayTrack>,
+    pub top_artists: Vec<OnThisDayArtist>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct OnThisDay {
+    pub month_day: String,
+    pub today: String,
+    pub timezone: String,
+    pub years: Vec<OnThisDayYear>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, TS, sqlx::FromRow)]
+pub struct TopRatedItem {
+    pub id: String,
+    pub name: String,
+    pub subtitle: Option<String>,
+    pub cover_url: Option<String>,
+    pub rating: f64,
+    pub plays: i64,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct TopRated {
+    pub artists: Vec<TopRatedItem>,
+    pub albums: Vec<TopRatedItem>,
+    pub tracks: Vec<TopRatedItem>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct PeriodComparisonSnapshot {
+    pub listens: i64,
+    pub listened_ms: i64,
+    pub actual_ms: i64,
+    pub estimated_ms: i64,
+    pub unknown_durations: i64,
+    pub artists: i64,
+    pub tracks: i64,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct PeriodComparisonDelta {
+    pub delta: i64,
+    pub percent: Option<f64>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct PeriodComparisonDeltas {
+    pub listens: PeriodComparisonDelta,
+    pub listened_ms: PeriodComparisonDelta,
+    pub artists: PeriodComparisonDelta,
+    pub tracks: PeriodComparisonDelta,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct PeriodComparison {
+    pub comparable: bool,
+    pub reason: Option<String>,
+    pub current_from: Option<String>,
+    pub current_to: Option<String>,
+    pub previous_from: Option<String>,
+    pub previous_to: Option<String>,
+    pub current: Option<PeriodComparisonSnapshot>,
+    pub previous: Option<PeriodComparisonSnapshot>,
+    pub deltas: Option<PeriodComparisonDeltas>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct UnavailableArtworkCounts {
+    pub artists: i64,
+    pub albums: i64,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct UnavailableArtworkItem {
+    pub kind: String,
+    pub id: String,
+    pub name: String,
+    pub subtitle: Option<String>,
+    pub last_checked_at_ms: Option<i64>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct UnavailableArtworkPage {
+    pub total: i64,
+    pub page: i64,
+    pub page_size: i64,
+    pub counts: UnavailableArtworkCounts,
+    pub items: Vec<UnavailableArtworkItem>,
+}
 #[derive(Serialize, Deserialize, TS)]
 pub struct NowPlaying {
     pub track_id: Option<String>,
@@ -297,6 +401,7 @@ pub struct Activity {
     pub below_threshold: i64,
     pub target_timezone: Option<String>,
     pub target_week_start: Option<i64>,
+    pub acknowledged_at_ms: Option<i64>,
 }
 #[derive(Serialize, sqlx::FromRow, TS)]
 pub struct ActivityMember {
@@ -385,6 +490,19 @@ mod tests {
             MilestoneThreshold::decl(&config),
             MilestoneStreak::decl(&config),
             ListeningMilestones::decl(&config),
+            OnThisDayTrack::decl(&config),
+            OnThisDayArtist::decl(&config),
+            OnThisDayYear::decl(&config),
+            OnThisDay::decl(&config),
+            TopRatedItem::decl(&config),
+            TopRated::decl(&config),
+            PeriodComparisonSnapshot::decl(&config),
+            PeriodComparisonDelta::decl(&config),
+            PeriodComparisonDeltas::decl(&config),
+            PeriodComparison::decl(&config),
+            UnavailableArtworkCounts::decl(&config),
+            UnavailableArtworkItem::decl(&config),
+            UnavailableArtworkPage::decl(&config),
             NowPlaying::decl(&config),
             NowPlayingTiming::decl(&config),
             SpotifyIntervals::decl(&config),

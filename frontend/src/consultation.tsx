@@ -1,6 +1,7 @@
 import { Select } from "./select";
 import { SpotifyNotice } from "./spotify-status";
 import {
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -14,15 +15,20 @@ import type {
   DashboardLayout,
   HeaderSize,
   History,
+  OnThisDay,
   Preferences,
   Ranking,
   SpotifyStatus,
+  TopRated,
+  TopRatedItem,
   Totals,
   WidgetConfig,
   MusicPage as MusicPageData,
+  PeriodComparison,
+  PeriodComparisonDelta,
 } from "./generated";
 import { api } from "./api";
-import { useLoad } from "./load";
+import { useLoad, useReportRefreshing, WidgetRefreshingProvider } from "./load";
 import { ListenList } from "./listens";
 import { Collage } from "./collage";
 import { ArtworkCredits } from "./image-credit";
@@ -536,6 +542,7 @@ function RankingRows({
   grid = false,
   cardSize = 140,
   bars = false,
+  linkAlbum = true,
 }: {
   items: Ranking[];
   kind: Kind;
@@ -543,6 +550,7 @@ function RankingRows({
   grid?: boolean;
   cardSize?: number;
   bars?: boolean;
+  linkAlbum?: boolean;
 }) {
   const byTime = params.get("sort") === "time";
   const Plays = byTime ? "span" : "strong";
@@ -582,7 +590,16 @@ function RankingRows({
                   : item.subtitle
                     ? `1 track listened (${item.subtitle})`
                     : "Artist"
-                : item.subtitle || (kind === "albums" ? "Album" : "Track")}
+                : kind === "tracks" && linkAlbum && item.album_id && item.subtitle ? (
+                  <Link
+                    className="rank-subtitle-link"
+                    to={musicLink("albums", item.album_id, params)}
+                  >
+                    {item.subtitle}
+                  </Link>
+                ) : (
+                  item.subtitle || (kind === "albums" ? "Album" : "Track")
+                )}
             </small>
           </div>
           {bars && (
@@ -622,6 +639,7 @@ function RankingsPanel({
   standalone = false,
   scrolling = false,
   bars = false,
+  linkAlbum = true,
 }: {
   kind: Kind;
   params: URLSearchParams;
@@ -632,6 +650,7 @@ function RankingsPanel({
   standalone?: boolean;
   scrolling?: boolean;
   bars?: boolean;
+  linkAlbum?: boolean;
 }) {
   const list = useListPreferences(kind === "albums" ? "grid" : "list", kind);
   const cardSizes = [100, 140, 220];
@@ -683,6 +702,7 @@ function RankingsPanel({
     true,
     `rankings:${scrolling ? "scroll" : "page"}:${entityScope}`,
   );
+  useReportRefreshing(result.loading && result.data !== null);
   const update = (patch: Record<string, string>, resetPages = true) => {
     const next = new URLSearchParams(location.search);
     if (resetPages)
@@ -862,6 +882,7 @@ function RankingsPanel({
                 params={params}
                 grid={(!showView && kind === "albums") || list.view === "grid"}
                 bars={bars}
+                linkAlbum={linkAlbum}
               />
             </div>
           )}
@@ -956,6 +977,7 @@ function Chart({
     true,
     `chart:${entityScope}`,
   );
+  useReportRefreshing(result.loading && result.data !== null);
   const [inspected, setInspected] = useState<string | null>(null);
   const byTime = params.get("sort") === "time";
   const buckets = useMemo(
@@ -1228,6 +1250,24 @@ const CATALOG_ITEMS = [
     description: "First and last listen, thresholds reached and streaks.",
     defaultSpan: 6 as const,
   },
+  {
+    type: "on_this_day",
+    name: "On this day",
+    description: "Listens from today's calendar date in previous years.",
+    defaultSpan: 3 as const,
+  },
+  {
+    type: "top_rated",
+    name: "Top rated",
+    description: "Your highest-rated artists, albums, and tracks.",
+    defaultSpan: 3 as const,
+  },
+  {
+    type: "period_comparison",
+    name: "Period comparison",
+    description: "Compare the selected period against the preceding equivalent window.",
+    defaultSpan: 4 as const,
+  },
 ];
 
 export function TotalsWidget({
@@ -1496,11 +1536,15 @@ export function RecentListensWidget({
     () => api.history(historyParams!),
     `recent-widget:${historyParams?.toString()}:${preferences.version}`,
     needsFetch && !isPreview,
+    undefined,
+    true,
+    `recent-widget:${entityScopeKey(params)}`,
   );
+  useReportRefreshing(needsFetch && fetched.loading && fetched.data !== null);
   const items = (
     recent !== undefined ? recent : fetched.data?.items || []
   ).slice(0, 5);
-  const isLoading = loading || (needsFetch && fetched.loading);
+  const isLoading = loading || (needsFetch && fetched.loading && !fetched.data);
 
   return (
     <article className="panel padded widget-recent-listens">
@@ -1529,6 +1573,14 @@ export function RecentListensWidget({
   );
 }
 
+function isGlobalScope(params: URLSearchParams): boolean {
+  return (
+    !params.get("artist_id") &&
+    !params.get("album_id") &&
+    !params.get("track_id")
+  );
+}
+
 export function ListeningCalendarWidget({
   params,
   version,
@@ -1549,6 +1601,7 @@ export function ListeningCalendarWidget({
   }, [params, selectedYear]);
 
   const entityScope = entityScopeKey(queryParams);
+  const isGlobal = isGlobalScope(queryParams);
   const result = useLoad(
     () => api.calendar(queryParams),
     `calendar:${queryParams.toString()}:${version}`,
@@ -1557,6 +1610,7 @@ export function ListeningCalendarWidget({
     true,
     `calendar:${entityScope}`,
   );
+  useReportRefreshing(result.loading && result.data !== null);
 
   const days = result.data?.days || [];
   const maxCount = useMemo(() => {
@@ -1581,6 +1635,7 @@ export function ListeningCalendarWidget({
     <article
       className="panel padded widget-listening-calendar"
       aria-label="Listening calendar"
+      aria-busy={result.loading && !!result.data ? true : undefined}
     >
       <div className="panel-title">
         <h2>
@@ -1614,7 +1669,11 @@ export function ListeningCalendarWidget({
           </div>
         )}
       </div>
-      <p className="subtle">Listens per day.</p>
+      <p className="subtle">
+        {isGlobal
+          ? "Listens per day across your archive."
+          : "Listens per day."}
+      </p>
       <div className="widget-calendar-content">
         {result.error && <ErrorText>{result.error}</ErrorText>}
         {!result.data && !result.error && (
@@ -1678,6 +1737,7 @@ export function ListeningMilestonesWidget({
   version: number;
 }) {
   const entityScope = entityScopeKey(params);
+  const isGlobal = isGlobalScope(params);
   const result = useLoad(
     () => api.milestones(params),
     `milestones:${params.toString()}:${version}`,
@@ -1686,11 +1746,13 @@ export function ListeningMilestonesWidget({
     true,
     `milestones:${entityScope}`,
   );
+  useReportRefreshing(result.loading && result.data !== null);
 
   return (
     <article
       className="panel padded widget-listening-milestones"
       aria-label="Listening milestones"
+      aria-busy={result.loading && !!result.data ? true : undefined}
     >
       <div className="panel-title">
         <h2>
@@ -1699,7 +1761,9 @@ export function ListeningMilestonesWidget({
         </h2>
       </div>
       <p className="subtle">
-        First and last listen, streaks and thresholds reached.
+        {isGlobal
+          ? "Archive-wide first and last listen, streaks, and thresholds reached."
+          : "First and last listen, streaks and thresholds reached."}
       </p>
       <div className="widget-milestones-content">
         {result.error && <ErrorText>{result.error}</ErrorText>}
@@ -1825,6 +1889,7 @@ export function DiscoveryRatioWidget({
     true,
     `discovery-ratio:${entityScope}`,
   );
+  useReportRefreshing(result.loading && result.data !== null);
 
   return (
     <article
@@ -1920,7 +1985,7 @@ export function DiscoveryRatioWidget({
                 />
                 <span className="legend-label">New discoveries:</span>
                 <span className="legend-count tabular-nums">
-                  {result.data.discoveries.toLocaleString()}
+                  {number.format(result.data.discoveries)}
                 </span>
                 <span className="legend-percent tabular-nums">
                   ({result.data.discovery_percent.toFixed(1)}%)
@@ -1930,7 +1995,7 @@ export function DiscoveryRatioWidget({
                 <span className="legend-indicator repeats" aria-hidden="true" />
                 <span className="legend-label">Repeats:</span>
                 <span className="legend-count tabular-nums">
-                  {result.data.repeats.toLocaleString()}
+                  {number.format(result.data.repeats)}
                 </span>
                 <span className="legend-percent tabular-nums">
                   ({(100 - result.data.discovery_percent).toFixed(1)}%)
@@ -1940,6 +2005,472 @@ export function DiscoveryRatioWidget({
           </div>
         )}
       </div>
+    </article>
+  );
+}
+
+const MONTH_DAY_FORMATTER = new Intl.DateTimeFormat("en-GB", {
+  month: "long",
+  day: "numeric",
+  timeZone: "UTC",
+});
+
+function formatMonthDay(monthDay: string): string {
+  const parts = monthDay.split("-");
+  if (parts.length !== 2) return monthDay;
+  const month = Number(parts[0]);
+  const day = Number(parts[1]);
+  if (!Number.isFinite(month) || !Number.isFinite(day)) return monthDay;
+  return MONTH_DAY_FORMATTER.format(new Date(Date.UTC(2000, month - 1, day)));
+}
+
+export function OnThisDayWidget({ version }: { version: number }) {
+  const result = useLoad<OnThisDay>(
+    () => api.onThisDay(),
+    `on-this-day:${version}`,
+    true,
+    120_000,
+    false,
+    "on-this-day",
+  );
+  const loading = result.loading && !result.data;
+  const label = result.data ? formatMonthDay(result.data.month_day) : null;
+
+  return (
+    <article className="panel padded widget-on-this-day" aria-busy={loading}>
+      <div className="panel-title">
+        <h2>On this day</h2>
+        {label && <span className="subtle">{label}</span>}
+      </div>
+      <div className="widget-body">
+        {result.error && !result.data && <ErrorText>{result.error}</ErrorText>}
+        {loading && (
+          <div className="on-this-day-loading" role="status">
+            <span className="subtle">Loading memories…</span>
+          </div>
+        )}
+        {result.data && result.data.years.length === 0 && (
+          <div className="empty-state">
+            <p>
+              No listens recorded on {label || "today's date"} in previous
+              years yet.
+            </p>
+          </div>
+        )}
+        {result.data && result.data.years.length > 0 && (
+          <ul className="on-this-day-years">
+            {result.data.years.map((entry) => {
+              const totalMs = entry.actual_ms + entry.estimated_ms;
+              const historyUrl = `/history?period=custom&from=${encodeURIComponent(entry.date)}&to=${encodeURIComponent(entry.date)}`;
+              return (
+                <li key={entry.year} className="on-this-day-year">
+                  <div className="on-this-day-year-head">
+                    <Link to={historyUrl} className="on-this-day-year-link">
+                      <span className="on-this-day-year-num tabular-nums">
+                        {entry.year}
+                      </span>
+                      <span className="on-this-day-year-stats subtle tabular-nums">
+                        {number.format(entry.listens)}{" "}
+                        {entry.listens === 1 ? "listen" : "listens"}
+                        {totalMs > 0 ? ` · ${duration(totalMs, true)}` : ""}
+                      </span>
+                      <Icon>arrow_forward</Icon>
+                    </Link>
+                  </div>
+                  {(entry.top_artists.length > 0 ||
+                    entry.top_tracks.length > 0) && (
+                    <div className="on-this-day-highlights">
+                      {entry.top_artists.length > 0 && (
+                        <div className="on-this-day-group">
+                          <span className="on-this-day-group-label subtle">
+                            Top artists
+                          </span>
+                          <div className="on-this-day-chips">
+                            {entry.top_artists.map((artist) => (
+                              <Link
+                                key={artist.id}
+                                to={`/music/artists/${artist.id}`}
+                                className="on-this-day-chip"
+                              >
+                                <span className="on-this-day-chip-name">
+                                  {artist.name}
+                                </span>
+                                <span className="on-this-day-chip-plays subtle tabular-nums">
+                                  {number.format(artist.plays)}
+                                </span>
+                              </Link>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      {entry.top_tracks.length > 0 && (
+                        <div className="on-this-day-group">
+                          <span className="on-this-day-group-label subtle">
+                            Top tracks
+                          </span>
+                          <div className="on-this-day-chips">
+                            {entry.top_tracks.map((track) => (
+                              <Link
+                                key={track.id}
+                                to={`/music/tracks/${track.id}`}
+                                className="on-this-day-chip"
+                              >
+                                <span className="on-this-day-chip-name">
+                                  {track.title}
+                                </span>
+                                <span className="on-this-day-chip-plays subtle tabular-nums">
+                                  {number.format(track.plays)}
+                                </span>
+                              </Link>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    </article>
+  );
+}
+
+function formatRatingValue(rating: number): string {
+  return Number.isInteger(rating) ? rating.toFixed(0) : rating.toFixed(1);
+}
+
+function RatingBadge({ rating }: { rating: number }) {
+  const full = Math.floor(rating);
+  const half = rating - full >= 0.5;
+  return (
+    <span
+      className="top-rated-stars"
+      aria-label={`${formatRatingValue(rating)} out of 5 stars`}
+    >
+      <span className="top-rated-star-icons" aria-hidden="true">
+        {[1, 2, 3, 4, 5].map((n) => (
+          <Icon key={n}>
+            {n <= full ? "star" : n === full + 1 && half ? "star_half" : "star_border"}
+          </Icon>
+        ))}
+      </span>
+      <span className="top-rated-rating-num tabular-nums">
+        {formatRatingValue(rating)}
+      </span>
+    </span>
+  );
+}
+
+const comparisonDateFormatter = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
+function formatComparisonRange(from: string | null, to: string | null): string {
+  if (!from || !to) return "";
+  const f = comparisonDateFormatter.format(new Date(`${from}T00:00:00Z`));
+  if (from === to) return f;
+  const t = comparisonDateFormatter.format(new Date(`${to}T00:00:00Z`));
+  return `${f} – ${t}`;
+}
+
+function ComparisonDeltaBadge({
+  delta,
+  formatDelta,
+}: {
+  delta: PeriodComparisonDelta;
+  formatDelta: (value: number) => string;
+}) {
+  const direction =
+    delta.delta > 0 ? "up" : delta.delta < 0 ? "down" : "neutral";
+  const sign = delta.delta > 0 ? "+" : delta.delta < 0 ? "−" : "";
+  const arrow = delta.delta > 0 ? "↑" : delta.delta < 0 ? "↓" : "→";
+  const absFormatted = formatDelta(Math.abs(delta.delta));
+  const pctText =
+    delta.percent === null
+      ? delta.delta > 0
+        ? "New"
+        : "0%"
+      : `${delta.percent > 0 ? "+" : delta.percent < 0 ? "−" : ""}${Math.abs(delta.percent).toFixed(1)}%`;
+
+  return (
+    <span
+      className={`period-delta-badge is-${direction} tabular-nums`}
+      aria-label={`${sign}${absFormatted} (${pctText})`}
+    >
+      <span className="period-delta-arrow" aria-hidden="true">
+        {arrow}
+      </span>
+      <span>{pctText}</span>
+    </span>
+  );
+}
+
+export function TopRatedWidget({ version }: { version: number }) {
+  const [kind, setKind] = useState<Kind>("artists");
+  const result = useLoad<TopRated>(
+    () => api.topRated(),
+    `top-rated:${version}`,
+    true,
+    120_000,
+    false,
+    "top-rated",
+  );
+  const loading = result.loading && !result.data;
+  const items: TopRatedItem[] = !result.data
+    ? []
+    : kind === "artists"
+      ? result.data.artists
+      : kind === "albums"
+        ? result.data.albums
+        : result.data.tracks;
+  const anyRated = Boolean(
+    result.data &&
+      (result.data.artists.length > 0 ||
+        result.data.albums.length > 0 ||
+        result.data.tracks.length > 0),
+  );
+
+  return (
+    <article className="panel padded widget-top-rated" aria-busy={loading}>
+      <div className="panel-title top-rated-header">
+        <h2>Top rated</h2>
+        <SegmentedControl
+          ariaLabel="Top rated category"
+          value={kind}
+          onChange={setKind}
+          options={[
+            { value: "artists", label: "Artists" },
+            { value: "albums", label: "Albums" },
+            { value: "tracks", label: "Tracks" },
+          ]}
+        />
+      </div>
+      <div className="widget-body">
+        {result.error && !result.data && <ErrorText>{result.error}</ErrorText>}
+        {loading && (
+          <div className="top-rated-loading" role="status">
+            <span className="subtle">Loading ratings…</span>
+          </div>
+        )}
+        {result.data && !anyRated && (
+          <div className="empty-state">
+            <p>
+              No personal ratings yet. Rate artists, albums, or tracks on their
+              music pages to see them here.
+            </p>
+          </div>
+        )}
+        {result.data && anyRated && items.length === 0 && (
+          <div className="empty-state">
+            <p>No rated {kind} yet.</p>
+          </div>
+        )}
+        {result.data && items.length > 0 && (
+          <ul className="top-rated-list">
+            {items.map((item) => (
+              <li key={item.id} className="top-rated-item">
+                <Link to={`/music/${kind}/${item.id}`} className="top-rated-row">
+                  <Cover url={item.cover_url || undefined} />
+                  <span className="top-rated-meta">
+                    <span className="top-rated-name">{item.name}</span>
+                    {item.subtitle && (
+                      <span className="top-rated-subtitle subtle">
+                        {item.subtitle}
+                      </span>
+                    )}
+                  </span>
+                  <span className="top-rated-scores">
+                    <RatingBadge rating={item.rating} />
+                    <span className="top-rated-plays subtle tabular-nums">
+                      {number.format(item.plays)}{" "}
+                      {item.plays === 1 ? "play" : "plays"}
+                    </span>
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </article>
+  );
+}
+
+export function PeriodComparisonWidget({
+  params,
+  version,
+  periodOverride,
+}: {
+  params: URLSearchParams;
+  version: number;
+  periodOverride?: string | null;
+}) {
+  const entityScope = entityScopeKey(params);
+  const result = useLoad<PeriodComparison>(
+    () => api.periodComparison(params),
+    `period-comparison:${params}:${version}`,
+    !hasIncompleteCustomPeriod(params),
+    undefined,
+    true,
+    `period-comparison:${entityScope}`,
+  );
+  useReportRefreshing(result.loading && result.data !== null);
+
+  return (
+    <article
+      className="panel padded widget-period-comparison"
+      aria-label="Period comparison"
+      aria-busy={result.loading || undefined}
+    >
+      <div className="panel-title">
+        <h2>
+          Period comparison
+          {periodOverride && (
+            <span
+              className="pill widget-period-badge"
+              data-period={periodOverride}
+            >
+              {periodBadgeLabel(periodOverride)}
+            </span>
+          )}
+        </h2>
+      </div>
+      {result.error && <ErrorText>{result.error}</ErrorText>}
+      {!result.data && !result.error && (
+        <div className="skeleton-container" role="status" aria-busy="true">
+          <span className="visually-hidden">Loading period comparison…</span>
+          <div className="period-comparison-grid">
+            {[0, 1, 2, 3].map((idx) => (
+              <div key={idx} className="period-comparison-card">
+                <SkeletonBlock width="45%" height={14} borderRadius={4} />
+                <SkeletonBlock width="60%" height={28} borderRadius={4} />
+                <SkeletonBlock width="70%" height={14} borderRadius={4} />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {result.data && !result.data.comparable && (
+        <div className="empty period-comparison-unbounded" role="status">
+          <p>
+            {result.data.reason ||
+              "Select a bounded period or custom date range to compare against the preceding period."}
+          </p>
+        </div>
+      )}
+      {result.data &&
+        result.data.comparable &&
+        result.data.current &&
+        result.data.previous &&
+        result.data.deltas && (
+          <>
+            <p className="subtle period-comparison-ranges">
+              <span>
+                <strong>Current:</strong>{" "}
+                {formatComparisonRange(
+                  result.data.current_from,
+                  result.data.current_to,
+                )}
+              </span>
+              <span className="period-comparison-vs">vs</span>
+              <span>
+                <strong>Previous:</strong>{" "}
+                {formatComparisonRange(
+                  result.data.previous_from,
+                  result.data.previous_to,
+                )}
+              </span>
+            </p>
+            <div className="period-comparison-grid">
+              <div className="period-comparison-card">
+                <div className="period-comparison-card-head">
+                  <span className="period-comparison-label">Listens</span>
+                  <ComparisonDeltaBadge
+                    delta={result.data.deltas.listens}
+                    formatDelta={(v) => number.format(v)}
+                  />
+                </div>
+                <strong className="period-comparison-value tabular-nums">
+                  {number.format(result.data.current.listens)}
+                </strong>
+                <span className="period-comparison-prev tabular-nums">
+                  Previous: {number.format(result.data.previous.listens)}
+                </span>
+              </div>
+
+              <div className="period-comparison-card">
+                <div className="period-comparison-card-head">
+                  <span className="period-comparison-label">
+                    Listening time{" "}
+                    <TimeHelp
+                      totals={{
+                        actual_ms: result.data.current.actual_ms,
+                        estimated_ms: result.data.current.estimated_ms,
+                        unknown_durations:
+                          result.data.current.unknown_durations,
+                      }}
+                    />
+                  </span>
+                  <ComparisonDeltaBadge
+                    delta={result.data.deltas.listened_ms}
+                    formatDelta={(v) => duration(v, true)}
+                  />
+                </div>
+                <strong className="period-comparison-value tabular-nums">
+                  {duration(result.data.current.listened_ms, true)}
+                </strong>
+                <span className="period-comparison-prev tabular-nums">
+                  Previous: {duration(result.data.previous.listened_ms, true)}
+                  {result.data.current.unknown_durations > 0 && (
+                    <>
+                      {" · "}
+                      {number.format(result.data.current.unknown_durations)}{" "}
+                      unknown
+                    </>
+                  )}
+                </span>
+              </div>
+
+              <div className="period-comparison-card">
+                <div className="period-comparison-card-head">
+                  <span className="period-comparison-label">Artists</span>
+                  <ComparisonDeltaBadge
+                    delta={result.data.deltas.artists}
+                    formatDelta={(v) => number.format(v)}
+                  />
+                </div>
+                <strong className="period-comparison-value tabular-nums">
+                  {number.format(result.data.current.artists)}
+                </strong>
+                <span className="period-comparison-prev tabular-nums">
+                  Previous: {number.format(result.data.previous.artists)}
+                </span>
+              </div>
+
+              <div className="period-comparison-card">
+                <div className="period-comparison-card-head">
+                  <span className="period-comparison-label">Tracks</span>
+                  <ComparisonDeltaBadge
+                    delta={result.data.deltas.tracks}
+                    formatDelta={(v) => number.format(v)}
+                  />
+                </div>
+                <strong className="period-comparison-value tabular-nums">
+                  {number.format(result.data.current.tracks)}
+                </strong>
+                <span className="period-comparison-prev tabular-nums">
+                  Previous: {number.format(result.data.previous.tracks)}
+                </span>
+              </div>
+            </div>
+          </>
+        )}
     </article>
   );
 }
@@ -1975,6 +2506,7 @@ function OverriddenDashboardWidget({
     false,
     `dashboard-override:${widget.id}`,
   );
+  useReportRefreshing(result.loading && result.data !== null);
 
   const loading = !result.data && !result.error;
 
@@ -2053,7 +2585,12 @@ const OVERRIDE_PERIOD_OPTIONS: [string, string][] = [
 ];
 
 function isTimeSensitiveWidget(type: string): boolean {
-  return type !== "now_playing" && type !== "listening_milestones";
+  return (
+    type !== "now_playing" &&
+    type !== "listening_milestones" &&
+    type !== "on_this_day" &&
+    type !== "top_rated"
+  );
 }
 
 function getWidgetParams(
@@ -2157,6 +2694,11 @@ export function isWidgetAllowedForTemplate(
         "listening_patterns",
         "now_playing",
         "discovery_ratio",
+        "listening_calendar",
+        "listening_milestones",
+        "on_this_day",
+        "top_rated",
+        "period_comparison",
       ].includes(type);
     case "artist":
       return [
@@ -2719,6 +3261,7 @@ function OverriddenArtistTotalsWidget({
     false,
     `music-totals-override:${kind}:${id}`,
   );
+  useReportRefreshing(result.loading && result.data !== null);
   if (isPreview) {
     return (
       <TotalsWidget
@@ -2829,6 +3372,14 @@ export function Overview({
     false,
     "overview",
   );
+  const [refreshingIds, setRefreshingIds] = useState<Record<string, boolean>>(
+    {},
+  );
+  const setWidgetRefreshing = useCallback((id: string, busy: boolean) => {
+    setRefreshingIds((prev) =>
+      Boolean(prev[id]) === busy ? prev : { ...prev, [id]: busy },
+    );
+  }, []);
 
   const renderWidgetContent = (widget: WidgetConfig) => {
     const widgetParams = getWidgetParams(params, widget.periodOverride);
@@ -2859,8 +3410,28 @@ export function Overview({
               periodOverride={widget.periodOverride}
             />
           );
+        case "listening_calendar":
+          return (
+            <ListeningCalendarWidget
+              params={widgetParams}
+              version={preferences.version}
+              periodOverride={widget.periodOverride}
+            />
+          );
+        case "period_comparison":
+          return (
+            <PeriodComparisonWidget
+              params={widgetParams}
+              version={preferences.version}
+              periodOverride={widget.periodOverride}
+            />
+          );
         case "now_playing":
           return <NowPlayingWidget status={status} />;
+        case "on_this_day":
+          return <OnThisDayWidget version={preferences.version} />;
+        case "top_rated":
+          return <TopRatedWidget version={preferences.version} />;
         default:
           return (
             <OverriddenDashboardWidget
@@ -2961,6 +3532,32 @@ export function Overview({
         return (
           <DiscoveryRatioWidget params={params} version={preferences.version} />
         );
+      case "listening_calendar":
+        return (
+          <ListeningCalendarWidget
+            params={params}
+            version={preferences.version}
+          />
+        );
+      case "listening_milestones":
+        return (
+          <ListeningMilestonesWidget
+            params={params}
+            preferences={preferences}
+            version={preferences.version}
+          />
+        );
+      case "on_this_day":
+        return <OnThisDayWidget version={preferences.version} />;
+      case "top_rated":
+        return <TopRatedWidget version={preferences.version} />;
+      case "period_comparison":
+        return (
+          <PeriodComparisonWidget
+            params={params}
+            version={preferences.version}
+          />
+        );
       default:
         return null;
     }
@@ -3010,12 +3607,28 @@ export function Overview({
             Loading your archive…
           </span>
         )}
-        {layoutEditor.layout.widgets.map((w, index) => (
+        {layoutEditor.layout.widgets.map((w, index) => {
+          const isSharedWidget =
+            !w.periodOverride &&
+            [
+              "totals",
+              "unified_rankings",
+              "top_artists",
+              "top_albums",
+              "top_tracks",
+              "recent_listens",
+            ].includes(w.type);
+          const isRefreshing =
+            (isSharedWidget && result.loading && result.data !== null) ||
+            Boolean(refreshingIds[w.id]);
+          return (
           <div
             key={w.id}
-            className={`dashboard-widget span-${w.colSpan}${layoutEditor.editing ? " editing" : ""}`}
+            className={`dashboard-widget span-${w.colSpan}${layoutEditor.editing ? " editing" : ""}${isRefreshing ? " is-refreshing" : ""}`}
             data-widget-id={w.id}
             data-widget-type={w.type}
+            data-refreshing={isRefreshing ? "true" : undefined}
+            aria-busy={isRefreshing ? "true" : undefined}
             draggable={layoutEditor.editing && !layoutEditor.saving}
             onDragStart={(e) => {
               if (!layoutEditor.editing || layoutEditor.saving) return;
@@ -3063,9 +3676,14 @@ export function Overview({
                 }}
               />
             )}
-            {renderWidgetContent(w)}
+            <WidgetRefreshingProvider
+              onChange={(busy) => setWidgetRefreshing(w.id, busy)}
+            >
+              {renderWidgetContent(w)}
+            </WidgetRefreshingProvider>
           </div>
-        ))}
+          );
+        })}
       </div>
     </>
   );
@@ -3338,7 +3956,7 @@ function historyPeriodSummary(params: URLSearchParams): string {
     const monthNum = Number(month);
     const monthLabel =
       month && Number.isInteger(monthNum) && monthNum >= 1 && monthNum <= 12
-        ? new Intl.DateTimeFormat("en", {
+        ? new Intl.DateTimeFormat("en-GB", {
             month: "long",
             timeZone: "UTC",
           }).format(new Date(Date.UTC(2000, monthNum - 1, 1)))
@@ -3399,6 +4017,7 @@ export function HistoryPage({
     true,
     historyScope,
   );
+  useReportRefreshing(result.loading && result.data !== null);
   const change = (patch: Record<string, string>) =>
     selection.update({
       ...patch,
@@ -3828,6 +4447,14 @@ export function MusicPage({
   const result = isPreview
     ? { data: dummyPreviewPage, error: null, loading: false }
     : apiResult;
+  const [refreshingIds, setRefreshingIds] = useState<Record<string, boolean>>(
+    {},
+  );
+  const setWidgetRefreshing = useCallback((widgetId: string, busy: boolean) => {
+    setRefreshingIds((prev) =>
+      Boolean(prev[widgetId]) === busy ? prev : { ...prev, [widgetId]: busy },
+    );
+  }, []);
 
   const headerSize: HeaderSize = layoutEditor.layout.headerSize ?? "medium";
   const introduction = useRef<HTMLDivElement>(null);
@@ -3934,6 +4561,7 @@ export function MusicPage({
               version={preferences.version}
               scrolling
               bars
+              linkAlbum={false}
             />
           );
         }
@@ -4201,12 +4829,20 @@ export function MusicPage({
             </p>
           </div>
         ) : (
-          layoutEditor.layout.widgets.map((w, index) => (
+          layoutEditor.layout.widgets.map((w, index) => {
+            const isSharedWidget =
+              !w.periodOverride && w.type === "totals" && !isPreview;
+            const isRefreshing =
+              (isSharedWidget && result.loading && result.data !== null) ||
+              Boolean(refreshingIds[w.id]);
+            return (
             <div
               key={w.id}
-              className={`dashboard-widget span-${w.colSpan}${layoutEditor.editing ? " editing" : ""}`}
+              className={`dashboard-widget span-${w.colSpan}${layoutEditor.editing ? " editing" : ""}${isRefreshing ? " is-refreshing" : ""}`}
               data-widget-id={w.id}
               data-widget-type={w.type}
+              data-refreshing={isRefreshing ? "true" : undefined}
+              aria-busy={isRefreshing ? "true" : undefined}
               draggable={layoutEditor.editing && !layoutEditor.saving}
               onDragStart={(e) => {
                 if (!layoutEditor.editing || layoutEditor.saving) return;
@@ -4254,9 +4890,14 @@ export function MusicPage({
                   }}
                 />
               )}
-              {renderMusicWidgetContent(w)}
+              <WidgetRefreshingProvider
+                onChange={(busy) => setWidgetRefreshing(w.id, busy)}
+              >
+                {renderMusicWidgetContent(w)}
+              </WidgetRefreshingProvider>
             </div>
-          ))
+            );
+          })
         )}
       </div>
     </>

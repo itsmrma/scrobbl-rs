@@ -77,6 +77,13 @@ if (typeof window !== "undefined") {
     const detail = (event as CustomEvent<{ kind?: string; id?: string }>)
       .detail;
     bumpArtworkRevision(detail?.kind, detail?.id);
+    if (snapshot.failed > 0) {
+      publish({
+        ...snapshot,
+        failed: snapshot.failed - 1,
+        loaded: snapshot.loaded + 1,
+      });
+    }
   });
   window.addEventListener("artwork-cache-changed", () => {
     bumpArtworkRevision();

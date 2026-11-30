@@ -475,7 +475,7 @@ function AboutApplication() {
             <dt>Archive since</dt>
             <dd>
               {data.first_listen_ms
-                ? new Date(data.first_listen_ms).toLocaleDateString(undefined, {
+                ? new Date(data.first_listen_ms).toLocaleDateString("en-GB", {
                     year: "numeric",
                     month: "long",
                   })
@@ -546,7 +546,15 @@ function AboutApplication() {
             ) : updateData?.checked_at_ms ? (
               <>
                 Up to date (v{updateData.current_version}). Last checked{" "}
-                {new Date(updateData.checked_at_ms).toLocaleString()}.
+                {new Intl.DateTimeFormat("en-GB", {
+                  day: "2-digit",
+                  month: "short",
+                  year: "numeric",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  hourCycle: "h23",
+                }).format(updateData.checked_at_ms)}
+                .
               </>
             ) : (
               "Checked daily against GitHub Releases. You can also check manually."

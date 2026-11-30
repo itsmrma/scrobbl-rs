@@ -1,4 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  createElement,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import type { ReactNode } from "react";
 // Short-lived, bounded memory for revisiting consultation pages in this session.
 // Every mount still refreshes; writes and session changes discard saved reads.
 const remembered = new Map<string, { data: unknown; at: number }>();
@@ -115,4 +123,32 @@ export function useLoad<T>(
     error,
     loading: enabled && (dataKey.current !== key || loading),
   };
+}
+
+const WidgetRefreshingContext = createContext<((busy: boolean) => void) | null>(
+  null,
+);
+
+export function WidgetRefreshingProvider({
+  onChange,
+  children,
+}: {
+  onChange: (busy: boolean) => void;
+  children: ReactNode;
+}) {
+  return createElement(
+    WidgetRefreshingContext.Provider,
+    { value: onChange },
+    children,
+  );
+}
+
+export function useReportRefreshing(refreshing: boolean) {
+  const report = useContext(WidgetRefreshingContext);
+  const reportRef = useRef(report);
+  reportRef.current = report;
+  useEffect(() => {
+    reportRef.current?.(refreshing);
+  }, [refreshing]);
+  useEffect(() => () => reportRef.current?.(false), []);
 }

@@ -59,6 +59,7 @@ fn present_activity(
         below_threshold: job.below_threshold,
         target_timezone: calendar.as_ref().map(|(tz, _)| tz.clone()),
         target_week_start: calendar.map(|(_, week_start)| week_start),
+        acknowledged_at_ms: job.acknowledged_at_ms,
     }
 }
 
@@ -329,6 +330,39 @@ pub async fn cancel(
     state.storage.job(&id).await?;
     state.storage.cancel(&id).await?;
     Ok(Json(serde_json::json!({"ok":true})))
+}
+
+pub async fn acknowledge(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>> {
+    auth::require_write(&state, &headers).await?;
+    state.storage.job(&id).await?;
+    sqlx::query(
+        "UPDATE jobs SET acknowledged_at_ms=COALESCE(acknowledged_at_ms,?) WHERE id=? AND (state='failed' OR outcome='partial')",
+    )
+    .bind(auth::now_ms())
+    .bind(&id)
+    .execute(&state.storage.writer)
+    .await?;
+    Ok(Json(serde_json::json!({"ok": true})))
+}
+
+pub async fn acknowledge_all(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>> {
+    auth::require_write(&state, &headers).await?;
+    let updated = sqlx::query(
+        "UPDATE jobs SET acknowledged_at_ms=? WHERE acknowledged_at_ms IS NULL AND (state='failed' OR outcome='partial')",
+    )
+    .bind(auth::now_ms())
+    .execute(&state.storage.writer)
+    .await?;
+    Ok(Json(
+        serde_json::json!({"ok": true, "acknowledged": updated.rows_affected()}),
+    ))
 }
 
 #[cfg(test)]

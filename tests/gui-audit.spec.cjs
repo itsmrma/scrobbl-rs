@@ -2429,7 +2429,7 @@ test("ranking categories keep distinct identities during tab changes and back na
     const data = await (await response).json();
     expect(data.items[0].name).toBe(expected[kind]);
     const rows = page.locator(
-      "#main .panel .rank-name a, #main .rankings-panel .rank-name a",
+      "#main .panel .rank-name a.music-item-link, #main .rankings-panel .rank-name a.music-item-link",
     );
     await expect(rows.filter({ hasText: expected[kind] })).toBeVisible();
     for (const other of Object.keys(expected).filter((k) => k !== kind))
@@ -2745,7 +2745,10 @@ test("visible artwork waits in the client while music data remains available", a
   });
   let requests = 0;
   await page.route("**/api/v1/artwork/**", async (route) => {
-    if (new URL(route.request().url()).searchParams.has("cached"))
+    const url = new URL(route.request().url());
+    if (url.pathname === "/api/v1/artwork/unavailable")
+      return route.continue();
+    if (url.searchParams.has("cached"))
       return route.fulfill({ status: 404, body: "" });
     requests++;
     await gate;
@@ -4007,6 +4010,8 @@ test("artwork downloads appear in activities and continue across navigation", as
     '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="300"><rect width="600" height="300" fill="#7c9bac"/><circle cx="300" cy="150" r="130" fill="#e8cb8b"/></svg>';
   await page.route("**/api/v1/artwork/**", async (route) => {
     const url = new URL(route.request().url());
+    if (url.pathname === "/api/v1/artwork/unavailable")
+      return route.continue();
     if (url.pathname.endsWith("/credit")) return route.fulfill({ json: null });
     if (url.searchParams.has("cached"))
       return route.fulfill(
@@ -4037,7 +4042,9 @@ test("artwork downloads appear in activities and continue across navigation", as
     });
     release();
     await expect(work).toContainText("1 saved");
-    await expect(work).toContainText("Complete");
+    await expect(work).toContainText(
+      /Complete|Finished with unavailable images/,
+    );
     await expect(page.locator(".sidebar .artwork-work")).toHaveCount(0);
     await page.goto("/rankings/albums?period=all");
     await expect(
@@ -4074,6 +4081,8 @@ test("queued artwork survives leaving the requesting page", async ({
   );
   await page.route("**/api/v1/artwork/**", async (route) => {
     const url = new URL(route.request().url());
+    if (url.pathname === "/api/v1/artwork/unavailable")
+      return route.continue();
     if (url.pathname.endsWith("/credit")) return route.fulfill({ json: null });
     if (url.searchParams.has("cached"))
       return route.fulfill({ status: 404, body: "" });

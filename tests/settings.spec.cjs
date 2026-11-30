@@ -259,8 +259,8 @@ test("global activities, connection states, timed toasts, sidebar and direct rou
   await expect(page.getByRole("progressbar")).not.toHaveAttribute("value");
   await expect(
     page
-      .locator(".activity-detail")
-      .getByText("12 processed · total not yet known"),
+      .locator(".activity-detail .activity-progress small")
+      .getByText("Server activity…"),
   ).toBeVisible();
   await page.reload();
   await expect(

@@ -111,6 +111,12 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/consultation/milestones",
             get(crate::browse::milestones),
         )
+        .route("/api/v1/on-this-day", get(crate::browse::on_this_day))
+        .route("/api/v1/top-rated", get(crate::browse::top_rated))
+        .route(
+            "/api/v1/period-comparison",
+            get(crate::browse::period_comparison),
+        )
         .route("/music/{kind}/{id}/edit", get(index))
         .route(
             "/api/v1/library/{kind}/{id}",
@@ -149,6 +155,10 @@ pub fn router(state: AppState) -> Router {
             get(crate::artwork_settings::get).post(crate::artwork_settings::save),
         )
         .route("/api/v1/artwork/backfill", post(crate::artwork::backfill))
+        .route(
+            "/api/v1/artwork/unavailable",
+            get(crate::artwork::unavailable),
+        )
         .route(
             "/api/v1/preferences",
             get(crate::preferences::get).post(crate::preferences::save),
@@ -229,6 +239,14 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/v1/activities/{id}",
             get(crate::activities::detail).post(crate::activities::action),
+        )
+        .route(
+            "/api/v1/activities/acknowledge-all",
+            post(crate::activities::acknowledge_all),
+        )
+        .route(
+            "/api/v1/activities/{id}/acknowledge",
+            post(crate::activities::acknowledge),
         )
         .route(
             "/api/v1/activities/{id}/cancel",
@@ -652,7 +670,7 @@ pub async fn dashboard(
         if need_tracks {
             sql.push_str(
                 r#", track_ranks AS (
-                    SELECT t.id, t.title AS name, a.name AS subtitle, a.cover_url, b.plays, b.listened_ms, b.actual_ms, b.estimated_ms, b.unknown_durations
+                    SELECT t.id, t.title AS name, a.name AS subtitle, a.id AS album_id, a.cover_url, b.plays, b.listened_ms, b.actual_ms, b.estimated_ms, b.unknown_durations
                     FROM by_track b JOIN tracks t ON t.id=b.track_id LEFT JOIN albums a ON a.id=t.album_id
                     WHERE b.plays>0
                 )"#,
@@ -672,17 +690,17 @@ pub async fn dashboard(
         }
         if need_artists || need_albums || need_tracks {
             let artists_expr = if need_artists {
-                "(SELECT json_group_array(json_object('id',id,'name',name,'subtitle',subtitle,'cover_url',cover_url,'plays',plays,'listened_ms',listened_ms,'actual_ms',actual_ms,'estimated_ms',estimated_ms,'unknown_durations',unknown_durations,'position',position)) FROM (SELECT *, RANK() OVER (ORDER BY /*PRIMARY*/ DESC) AS position FROM artist_ranks ORDER BY /*ORDER*/ LIMIT 5))"
+                "(SELECT json_group_array(json_object('id',id,'name',name,'subtitle',subtitle,'album_id',NULL,'cover_url',cover_url,'plays',plays,'listened_ms',listened_ms,'actual_ms',actual_ms,'estimated_ms',estimated_ms,'unknown_durations',unknown_durations,'position',position)) FROM (SELECT *, RANK() OVER (ORDER BY /*PRIMARY*/ DESC) AS position FROM artist_ranks ORDER BY /*ORDER*/ LIMIT 5))"
             } else {
                 "json_array()"
             };
             let albums_expr = if need_albums {
-                "(SELECT json_group_array(json_object('id',id,'name',name,'subtitle',subtitle,'cover_url',cover_url,'plays',plays,'listened_ms',listened_ms,'actual_ms',actual_ms,'estimated_ms',estimated_ms,'unknown_durations',unknown_durations,'position',position)) FROM (SELECT *, RANK() OVER (ORDER BY /*PRIMARY*/ DESC) AS position FROM album_ranks ORDER BY /*ORDER*/ LIMIT 5))"
+                "(SELECT json_group_array(json_object('id',id,'name',name,'subtitle',subtitle,'album_id',NULL,'cover_url',cover_url,'plays',plays,'listened_ms',listened_ms,'actual_ms',actual_ms,'estimated_ms',estimated_ms,'unknown_durations',unknown_durations,'position',position)) FROM (SELECT *, RANK() OVER (ORDER BY /*PRIMARY*/ DESC) AS position FROM album_ranks ORDER BY /*ORDER*/ LIMIT 5))"
             } else {
                 "json_array()"
             };
             let tracks_expr = if need_tracks {
-                "(SELECT json_group_array(json_object('id',id,'name',name,'subtitle',subtitle,'cover_url',cover_url,'plays',plays,'listened_ms',listened_ms,'actual_ms',actual_ms,'estimated_ms',estimated_ms,'unknown_durations',unknown_durations,'position',position)) FROM (SELECT *, RANK() OVER (ORDER BY /*PRIMARY*/ DESC) AS position FROM track_ranks ORDER BY /*ORDER*/ LIMIT 5))"
+                "(SELECT json_group_array(json_object('id',id,'name',name,'subtitle',subtitle,'album_id',album_id,'cover_url',cover_url,'plays',plays,'listened_ms',listened_ms,'actual_ms',actual_ms,'estimated_ms',estimated_ms,'unknown_durations',unknown_durations,'position',position)) FROM (SELECT *, RANK() OVER (ORDER BY /*PRIMARY*/ DESC) AS position FROM track_ranks ORDER BY /*ORDER*/ LIMIT 5))"
             } else {
                 "json_array()"
             };

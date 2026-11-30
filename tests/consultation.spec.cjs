@@ -2006,7 +2006,7 @@ test.describe("consultation", () => {
 
     // 11. Navigate to a second track and verify identical template layout
     await page.goto("/rankings/tracks?period=all");
-    const tracks = page.locator(".rank-name a");
+    const tracks = page.locator(".rank-name a.music-item-link");
     if ((await tracks.count()) > 1) {
       const secondTrack = tracks.nth(1);
       const secondTrackName = await secondTrack.innerText();
@@ -2247,10 +2247,11 @@ test.describe("consultation", () => {
     ).toBeVisible();
     await expect(page.locator(".dashboard-grid")).toBeVisible();
   });
-  test("music templates support listening_calendar and listening_milestones, with scoped discovery_ratio and home catalog isolation", async ({
+  test("music templates and home support listening_calendar and listening_milestones, with scoped discovery_ratio and history isolation", async ({
     archive: { page },
   }) => {
-    // 1. Home template catalog MUST NOT contain listening_calendar or listening_milestones
+    // 1. Home template catalog includes listening_calendar and listening_milestones,
+    //    while excluding entity-scoped history
     await page.goto("/dashboard");
     const homeCustomizeBtn = page.getByRole("button", {
       name: "Customize",
@@ -2266,8 +2267,17 @@ test.describe("consultation", () => {
 
     const homeCatalog = page.locator(".widget-catalog-dialog");
     await expect(homeCatalog).toBeVisible();
-    await expect(homeCatalog.getByText("Listening calendar")).toHaveCount(0);
-    await expect(homeCatalog.getByText("Listening milestones")).toHaveCount(0);
+    await expect(
+      homeCatalog.locator(".catalog-item-card", {
+        hasText: "Listening calendar",
+      }),
+    ).toBeVisible();
+    await expect(
+      homeCatalog.locator(".catalog-item-card", {
+        hasText: "Listening milestones",
+      }),
+    ).toBeVisible();
+    await expect(homeCatalog.getByText("Listening history")).toHaveCount(0);
     await homeCatalog.getByRole("button", { name: "Close catalog" }).click();
     await homeToolbar.getByRole("button", { name: "Cancel" }).click();
 
@@ -2439,6 +2449,97 @@ test.describe("consultation", () => {
     ).toHaveCount(0);
   });
 
+  test("Overview supports adding, resizing, saving, and mobile-rendering listening_calendar and listening_milestones", async ({
+    archive: { page },
+  }) => {
+    await page.goto("/dashboard");
+    const homeGrid = page.locator("#dashboard-grid");
+    await expect(homeGrid).toBeVisible();
+
+    await page.getByRole("button", { name: "Customize" }).click();
+    const toolbar = page.getByRole("toolbar", { name: "Customize dashboard" });
+    await expect(toolbar).toBeVisible();
+
+    await toolbar.getByRole("button", { name: "Add widget" }).click();
+    const catalog = page.locator(".widget-catalog-dialog");
+    await catalog
+      .locator(".catalog-item-card", { hasText: "Listening calendar" })
+      .getByRole("button", { name: "Add" })
+      .click();
+    await expect(catalog).toBeHidden();
+
+    const calendarWidget = homeGrid.locator(
+      ".dashboard-widget[data-widget-type='listening_calendar']",
+    );
+    await expect(calendarWidget).toBeVisible();
+    await expect(calendarWidget).toHaveClass(/span-6/);
+    await expect(
+      calendarWidget.getByRole("combobox", { name: "Widget period" }),
+    ).toBeVisible();
+
+    await toolbar.getByRole("button", { name: "Add widget" }).click();
+    await catalog
+      .locator(".catalog-item-card", { hasText: "Listening milestones" })
+      .getByRole("button", { name: "Add" })
+      .click();
+    await expect(catalog).toBeHidden();
+
+    const milestonesWidget = homeGrid.locator(
+      ".dashboard-widget[data-widget-type='listening_milestones']",
+    );
+    await expect(milestonesWidget).toBeVisible();
+    await expect(milestonesWidget).toHaveClass(/span-6/);
+    await expect(
+      milestonesWidget.getByRole("combobox", { name: "Widget period" }),
+    ).toHaveCount(0);
+
+    // Resize both widgets to span-3 (6 -> 2 -> 3)
+    await calendarWidget.locator(".widget-span-button").click();
+    await expect(calendarWidget).toHaveClass(/span-2/);
+    await calendarWidget.locator(".widget-span-button").click();
+    await expect(calendarWidget).toHaveClass(/span-3/);
+
+    await milestonesWidget.locator(".widget-span-button").click();
+    await expect(milestonesWidget).toHaveClass(/span-2/);
+    await milestonesWidget.locator(".widget-span-button").click();
+    await expect(milestonesWidget).toHaveClass(/span-3/);
+
+    await toolbar.getByRole("button", { name: "Save layout" }).click();
+    await expect(toolbar).toBeHidden();
+
+    await page.reload();
+    const reloadedCal = homeGrid.locator(
+      ".dashboard-widget[data-widget-type='listening_calendar']",
+    );
+    const reloadedMs = homeGrid.locator(
+      ".dashboard-widget[data-widget-type='listening_milestones']",
+    );
+    await expect(reloadedCal).toBeVisible();
+    await expect(reloadedCal).toHaveClass(/span-3/);
+    await expect(
+      reloadedCal.getByText("Listens per day across your archive."),
+    ).toBeVisible();
+    await expect(reloadedCal.locator(".calendar-heatmap")).toBeVisible();
+
+    await expect(reloadedMs).toBeVisible();
+    await expect(reloadedMs).toHaveClass(/span-3/);
+    await expect(
+      reloadedMs.getByText(
+        "Archive-wide first and last listen, streaks, and thresholds reached.",
+      ),
+    ).toBeVisible();
+    await expect(reloadedMs.locator(".milestones-grid")).toBeVisible();
+
+    // Verify Baseline mobile (<= 600px) with zero horizontal overflow
+    await page.setViewportSize({ width: 375, height: 812 });
+    await expect(reloadedCal).toBeVisible();
+    await expect(reloadedMs).toBeVisible();
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth,
+    );
+    expect(overflow).toBe(false);
+  });
+
   test("in-place period, rank-by, and custom dates keep Overview and music page headers mounted without skeletons", async ({
     archive: { page },
   }) => {
@@ -2588,5 +2689,307 @@ test.describe("consultation", () => {
 
     await page.reload();
     await expect(page.getByLabel("Period", { exact: true })).toContainText(/month/i);
+  });
+
+  test("Overview supports adding On this day and Top rated widgets, segmented switching, and mobile baseline", async ({
+    archive: { page },
+  }) => {
+    // Rate an artist on its music page so Top rated has data
+    await page
+      .getByRole("link", { name: "Consultation artist", exact: true })
+      .first()
+      .click();
+    await expect(
+      page.getByRole("heading", { name: "Consultation artist." }),
+    ).toBeVisible();
+    await page.locator(".music-personal .star-button").nth(3).click();
+
+    await page.goto("/");
+    await expect(page.locator("#total-listens")).toBeVisible();
+
+    await page.getByRole("button", { name: "Customize" }).click();
+    const editToolbar = page.getByRole("toolbar", {
+      name: "Customize dashboard",
+    });
+    await expect(editToolbar).toBeVisible();
+
+    const catalogDialog = page.getByRole("dialog", { name: "Add widget" });
+    await editToolbar.getByRole("button", { name: "Add widget" }).click();
+    await expect(catalogDialog).toBeVisible();
+
+    const onThisDayCard = catalogDialog
+      .locator(".catalog-item-card")
+      .filter({ hasText: "On this day" });
+    await expect(onThisDayCard).toBeVisible();
+    await onThisDayCard.getByRole("button", { name: "Add" }).click();
+
+    await editToolbar.getByRole("button", { name: "Add widget" }).click();
+    await expect(catalogDialog).toBeVisible();
+    const topRatedCard = catalogDialog
+      .locator(".catalog-item-card")
+      .filter({ hasText: "Top rated" });
+    await expect(topRatedCard).toBeVisible();
+    await topRatedCard.getByRole("button", { name: "Add" }).click();
+
+    const onThisDayWidget = page.locator(
+      ".dashboard-widget[data-widget-type='on_this_day']",
+    );
+    const topRatedWidget = page.locator(
+      ".dashboard-widget[data-widget-type='top_rated']",
+    );
+    await expect(onThisDayWidget).toBeVisible();
+    await expect(topRatedWidget).toBeVisible();
+    await expect(
+      onThisDayWidget.locator(".widget-period-override-control"),
+    ).toHaveCount(0);
+
+    await editToolbar.getByRole("button", { name: "Save layout" }).click();
+    await expect(editToolbar).toBeHidden();
+
+    await page.reload();
+    await expect(onThisDayWidget).toBeVisible();
+    await expect(onThisDayWidget.locator("h2")).toHaveText("On this day");
+    await expect(onThisDayWidget).toContainText(/No listens recorded/i);
+
+    await expect(topRatedWidget).toBeVisible();
+    await expect(topRatedWidget.locator("h2")).toHaveText("Top rated");
+    await expect(topRatedWidget).toContainText("Consultation artist");
+    await expect(topRatedWidget).toContainText("4");
+
+    await topRatedWidget.getByRole("button", { name: "Albums" }).click();
+    await expect(topRatedWidget).toContainText("No rated albums yet.");
+    await topRatedWidget.getByRole("button", { name: "Tracks" }).click();
+    await expect(topRatedWidget).toContainText("No rated tracks yet.");
+    await topRatedWidget.getByRole("button", { name: "Artists" }).click();
+    await expect(topRatedWidget).toContainText("Consultation artist");
+
+    // Verify mobile baseline (<= 600px) with zero horizontal overflow
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(onThisDayWidget).toBeVisible();
+    await expect(topRatedWidget).toBeVisible();
+    const hasOverflow = await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth >
+        document.documentElement.clientWidth,
+    );
+    expect(hasOverflow).toBe(false);
+  });
+
+  test("period comparison widget can be added to Overview, compares bounded periods, handles All time, and fits mobile", async ({
+    archive: { page },
+  }) => {
+    // 1. Add Period comparison widget via Customize -> Add widget
+    await page.getByRole("button", { name: "Customize" }).click();
+    await page.getByRole("button", { name: "Add widget" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await dialog
+      .locator(".catalog-item-card", { hasText: "Period comparison" })
+      .getByRole("button", { name: "Add" })
+      .click();
+    await page.getByRole("button", { name: "Save layout" }).click();
+    await expect(
+      page.locator('[data-widget-type="period_comparison"]'),
+    ).toBeVisible();
+
+    // Reload to verify persistence
+    await page.reload();
+    const widget = page.locator('[data-widget-type="period_comparison"]');
+    await expect(widget).toBeVisible();
+
+    // 2. When "All time" is active, shows informative unbounded state
+    await chooseOption(page.getByLabel("Period", { exact: true }), "all");
+    await expect(
+      widget.locator(".period-comparison-unbounded"),
+    ).toBeVisible();
+
+    // 3. Switch to bounded period (Last 30 days) -> shows metrics, previous labels, and delta badges
+    await chooseOption(page.getByLabel("Period", { exact: true }), "30d");
+    await expect(widget.locator(".period-comparison-ranges")).toBeVisible();
+    await expect(widget.locator(".period-comparison-card")).toHaveCount(4);
+    await expect(widget.locator(".period-delta-badge")).toHaveCount(4);
+    await expect(widget).toContainText("Listens");
+    await expect(widget).toContainText("Listening time");
+    await expect(widget).toContainText("Artists");
+    await expect(widget).toContainText("Tracks");
+
+    // 4. Mobile baseline (<= 600px): zero horizontal overflow
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(widget).toBeVisible();
+    const overflow = await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth >
+        document.documentElement.clientWidth,
+    );
+    expect(overflow).toBe(false);
+  });
+
+  test("period-change dims refreshing widgets on Overview and music pages while pinned periodOverride widgets stay bright", async ({
+    archive: { page },
+  }) => {
+    await expect(page.locator("#total-listens")).toHaveText("135");
+
+    // Pin activity_chart to 7d so it stays independent of the global period
+    await page.getByRole("button", { name: "Customize" }).click();
+    const chartWidget = page.locator(
+      ".dashboard-widget[data-widget-type='activity_chart']",
+    );
+    await chooseOption(
+      chartWidget.getByRole("combobox", { name: "Widget period" }),
+      "7d",
+    );
+    await page.getByRole("button", { name: "Save layout" }).click();
+    await expect(chartWidget.locator(".widget-period-badge")).toHaveText(
+      "Last 7 days",
+    );
+
+    // Delay the next /api/dashboard response to observe the refreshing state
+    let releaseDashboard;
+    const dashboardGate = new Promise((resolve) => {
+      releaseDashboard = resolve;
+    });
+    await page.route("**/api/dashboard*", async (route) => {
+      if (route.request().url().includes("period=week")) {
+        await dashboardGate;
+      }
+      await route.continue();
+    });
+
+    const totalsWidget = page.locator(
+      ".dashboard-widget[data-widget-type='totals']",
+    );
+    await chooseOption(page.getByLabel("Period", { exact: true }), "week");
+
+    await expect(totalsWidget).toHaveAttribute("data-refreshing", "true");
+    await expect(totalsWidget).toHaveAttribute("aria-busy", "true");
+    await expect(totalsWidget.locator(".skeleton-block")).toHaveCount(0);
+    const dimmedOpacity = await totalsWidget.evaluate((el) =>
+      parseFloat(getComputedStyle(el).opacity),
+    );
+    expect(dimmedOpacity).toBeLessThan(1);
+
+    // Pinned widget must remain at full brightness and not marked busy
+    await expect(chartWidget).not.toHaveAttribute("data-refreshing", "true");
+    await expect(chartWidget).not.toHaveAttribute("aria-busy", "true");
+    const chartOpacity = await chartWidget.evaluate((el) =>
+      parseFloat(getComputedStyle(el).opacity),
+    );
+    expect(chartOpacity).toBe(1);
+
+    releaseDashboard();
+    await expect(totalsWidget).not.toHaveAttribute("data-refreshing", "true");
+    await expect(totalsWidget).not.toHaveAttribute("aria-busy", "true");
+    await page.unroute("**/api/dashboard*");
+
+    // Verify Music Page (Artist) widget dimming on period change
+    await page.goto("/rankings/artists?period=all");
+    await page.locator(".rank-name a.music-item-link").first().click();
+    const artistTotals = page.locator(
+      ".dashboard-widget[data-widget-type='totals']",
+    );
+    await expect(artistTotals).toBeVisible();
+
+    let releaseMusic;
+    const musicGate = new Promise((resolve) => {
+      releaseMusic = resolve;
+    });
+    await page.route("**/api/v1/consultation/music/artists/*", async (route) => {
+      if (route.request().url().includes("period=month")) {
+        await musicGate;
+      }
+      await route.continue();
+    });
+
+    await chooseOption(page.getByLabel("Period", { exact: true }), "month");
+    await expect(artistTotals).toHaveAttribute("data-refreshing", "true");
+    await expect(artistTotals).toHaveAttribute("aria-busy", "true");
+    await expect(artistTotals.locator(".skeleton-block")).toHaveCount(0);
+
+    releaseMusic();
+    await expect(artistTotals).not.toHaveAttribute("data-refreshing", "true");
+    await page.unroute("**/api/v1/consultation/music/artists/*");
+  });
+
+  test("desktop sidebar collapse/expand animates smoothly and respects prefers-reduced-motion", async ({
+    archive: { page },
+  }) => {
+    const layout = page.locator(".app-layout");
+    await expect(layout).toBeVisible();
+
+    const transitionDurationMs = await layout.evaluate((el) => {
+      const raw = getComputedStyle(el).transitionDuration;
+      return raw.endsWith("ms") ? parseFloat(raw) : parseFloat(raw) * 1000;
+    });
+    expect(transitionDurationMs).toBeGreaterThanOrEqual(140);
+    expect(transitionDurationMs).toBeLessThanOrEqual(200);
+
+    await page.getByRole("button", { name: "Collapse sidebar" }).click();
+    await expect(layout).toHaveClass(/collapsed/);
+
+    await page.getByRole("button", { name: "Expand sidebar" }).click();
+    await expect(layout).not.toHaveClass(/collapsed/);
+
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const reducedDurationMs = await layout.evaluate((el) => {
+      const raw = getComputedStyle(el).transitionDuration;
+      return raw.endsWith("ms") ? parseFloat(raw) : parseFloat(raw) * 1000;
+    });
+    expect(reducedDurationMs).toBe(0);
+  });
+
+  test("track ranking rows render clickable album links across Overview, Artist, and Rankings without nested links", async ({
+    archive: { page },
+  }) => {
+    // 1. Overview "Top tracks"
+    await page.goto("/dashboard?period=all&sort=time");
+    const topTracksWidget = page.locator(
+      ".dashboard-widget[data-widget-type='top_tracks']",
+    );
+    const overviewRow = topTracksWidget.locator(".ranking-row").first();
+    const overviewTrackLink = overviewRow.locator("a.music-item-link");
+    const overviewAlbumLink = overviewRow.locator("a.rank-subtitle-link");
+    await expect(overviewTrackLink).toBeVisible();
+    await expect(overviewAlbumLink).toBeVisible();
+
+    const hasNestedLinks = await overviewRow.evaluate(
+      (el) => el.querySelectorAll("a a").length > 0,
+    );
+    expect(hasNestedLinks).toBe(false);
+
+    // Keyboard focus order: track link -> album link
+    await overviewTrackLink.focus();
+    await expect(overviewTrackLink).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(overviewAlbumLink).toBeFocused();
+
+    const overviewAlbumHref = await overviewAlbumLink.getAttribute("href");
+    expect(overviewAlbumHref).toContain("/music/albums/");
+    expect(overviewAlbumHref).toContain("period=all");
+    expect(overviewAlbumHref).toContain("sort=time");
+
+    await overviewAlbumLink.click();
+    await expect(page).toHaveURL(/\/music\/albums\//);
+
+    // 2. Standalone /rankings/tracks
+    await page.goto("/rankings/tracks?period=all");
+    const standaloneRow = page.locator(".ranking-row").first();
+    const standaloneTrackLink = standaloneRow.locator("a.music-item-link");
+    const standaloneAlbumLink = standaloneRow.locator("a.rank-subtitle-link");
+    await expect(standaloneTrackLink).toBeVisible();
+    await expect(standaloneAlbumLink).toBeVisible();
+    await standaloneAlbumLink.click();
+    await expect(page).toHaveURL(/\/music\/albums\//);
+
+    // 3. Artist page "Tracks in this period"
+    await page.goto("/rankings/artists?period=all");
+    await page.locator(".rank-name a.music-item-link").first().click();
+    const tracksPanel = page
+      .locator(".dashboard-widget[data-widget-type='top_tracks']");
+    const artistTrackRow = tracksPanel.locator(".ranking-row").first();
+    await expect(artistTrackRow.locator("a.music-item-link")).toBeVisible();
+    const artistAlbumLink = artistTrackRow.locator("a.rank-subtitle-link");
+    await expect(artistAlbumLink).toBeVisible();
+    await artistAlbumLink.click();
+    await expect(page).toHaveURL(/\/music\/albums\//);
   });
 });

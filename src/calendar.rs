@@ -55,20 +55,166 @@ pub enum Period {
         through: Option<chrono::NaiveDate>,
     },
     RollingDays(i64),
+    Preceding(Box<Period>),
 }
+
+fn calendar_bounds(
+    calendar: &Calendar,
+    period: &Period,
+    now_ms: i64,
+) -> Result<(NaiveDate, NaiveDate)> {
+    let tz: Tz = calendar.timezone.parse().map_err(|_| AppError::Internal)?;
+    let today = DateTime::<Utc>::from_timestamp_millis(now_ms)
+        .ok_or(AppError::Internal)?
+        .with_timezone(&tz)
+        .date_naive();
+    let start = match period {
+        Period::Today => today,
+        Period::Yesterday => today - Duration::days(1),
+        Period::Week => {
+            today
+                - Duration::days(
+                    (i64::from(today.weekday().num_days_from_monday()) - calendar.week_start)
+                        .rem_euclid(7),
+                )
+        }
+        Period::LastWeek => {
+            let week_start = today
+                - Duration::days(
+                    (i64::from(today.weekday().num_days_from_monday()) - calendar.week_start)
+                        .rem_euclid(7),
+                );
+            week_start - Duration::days(7)
+        }
+        Period::Month => today.with_day(1).ok_or(AppError::Internal)?,
+        Period::LastMonth => {
+            let first = today.with_day(1).ok_or(AppError::Internal)?;
+            first
+                .checked_sub_months(Months::new(1))
+                .ok_or(AppError::Internal)?
+        }
+        Period::Year => {
+            chrono::NaiveDate::from_ymd_opt(today.year(), 1, 1).ok_or(AppError::Internal)?
+        }
+        Period::LastYear => {
+            chrono::NaiveDate::from_ymd_opt(today.year() - 1, 1, 1).ok_or(AppError::Internal)?
+        }
+        _ => return Err(AppError::Internal),
+    };
+    let through = match period {
+        Period::Today | Period::Week | Period::Month | Period::Year => today,
+        Period::Yesterday => start,
+        Period::LastWeek => start + Duration::days(6),
+        Period::LastMonth => {
+            let next = start
+                .checked_add_months(Months::new(1))
+                .ok_or(AppError::Internal)?;
+            next - Duration::days(1)
+        }
+        Period::LastYear => {
+            chrono::NaiveDate::from_ymd_opt(today.year() - 1, 12, 31).ok_or(AppError::Internal)?
+        }
+        _ => return Err(AppError::Internal),
+    };
+    Ok((start, through))
+}
+
+fn preceding_dates(start: NaiveDate, through: NaiveDate) -> Result<(NaiveDate, NaiveDate)> {
+    let len = (through - start).num_days() + 1;
+    let prev_through = start
+        .checked_sub_signed(Duration::days(1))
+        .ok_or_else(|| AppError::BadRequest("Date outside calendar range.".into()))?;
+    let prev_start = start
+        .checked_sub_signed(Duration::days(len))
+        .ok_or_else(|| AppError::BadRequest("Date outside calendar range.".into()))?;
+    Ok((prev_start, prev_through))
+}
+
+pub async fn comparison_bounds(
+    conn: &mut SqliteConnection,
+    period: &Period,
+    now_ms: i64,
+) -> Result<Option<(String, String, String, String)>> {
+    match period {
+        Period::All => Ok(None),
+        Period::Dates { from, through } => {
+            if from.zip(*through).is_some_and(|(f, t)| f > t) {
+                return Err(AppError::BadRequest(
+                    "The end date must be on or after the start date.".into(),
+                ));
+            }
+            match (from, through) {
+                (Some(f), Some(t)) => {
+                    let (pf, pt) = preceding_dates(*f, *t)?;
+                    Ok(Some((
+                        f.to_string(),
+                        t.to_string(),
+                        pf.to_string(),
+                        pt.to_string(),
+                    )))
+                }
+                _ => Ok(None),
+            }
+        }
+        Period::RollingDays(days) => {
+            if *days <= 0 || *days > 36600 {
+                return Err(AppError::BadRequest("Invalid rolling period.".into()));
+            }
+            let cal = current(conn).await?;
+            let current_start_ms = now_ms.saturating_sub(days * 86_400_000);
+            let prev_start_ms = current_start_ms.saturating_sub(days * 86_400_000);
+            let current_from = cal.dates(current_start_ms)?.0;
+            let current_to = cal.dates(now_ms)?.0;
+            let previous_from = cal.dates(prev_start_ms)?.0;
+            let previous_to = cal.dates(current_start_ms.saturating_sub(1))?.0;
+            Ok(Some((current_from, current_to, previous_from, previous_to)))
+        }
+        Period::Preceding(inner) => Box::pin(comparison_bounds(conn, inner, now_ms)).await,
+        other => {
+            let cal = current(conn).await?;
+            let (start, through) = calendar_bounds(&cal, other, now_ms)?;
+            let (pf, pt) = preceding_dates(start, through)?;
+            Ok(Some((
+                start.to_string(),
+                through.to_string(),
+                pf.to_string(),
+                pt.to_string(),
+            )))
+        }
+    }
+}
+
 pub async fn filter(
     conn: &mut SqliteConnection,
     query: &mut sqlx::QueryBuilder<sqlx::Sqlite>,
     period: &Period,
     now_ms: i64,
 ) -> Result<()> {
-    match period {
+    let (inner, preceding) = match period {
+        Period::Preceding(inner) => (inner.as_ref(), true),
+        other => (other, false),
+    };
+    match inner {
         Period::All => return Ok(()),
         Period::Dates { from, through } => {
             if from.zip(*through).is_some_and(|(f, t)| f > t) {
                 return Err(AppError::BadRequest(
                     "The end date must be on or after the start date.".into(),
                 ));
+            }
+            if preceding {
+                let (Some(f), Some(t)) = (from, through) else {
+                    return Err(AppError::BadRequest(
+                        "Bounded dates are required for comparison.".into(),
+                    ));
+                };
+                let (pf, pt) = preceding_dates(*f, *t)?;
+                query
+                    .push(" AND l.local_date>=")
+                    .push_bind(pf.to_string())
+                    .push(" AND l.local_date<=")
+                    .push_bind(pt.to_string());
+                return Ok(());
             }
             if let Some(date) = from {
                 query
@@ -86,11 +232,21 @@ pub async fn filter(
             if *days <= 0 || *days > 36600 {
                 return Err(AppError::BadRequest("Invalid rolling period.".into()));
             }
-            query
-                .push(" AND l.played_at_ms>=")
-                .push_bind(now_ms.saturating_sub(days * 86_400_000))
-                .push(" AND l.played_at_ms<=")
-                .push_bind(now_ms);
+            let current_start_ms = now_ms.saturating_sub(days * 86_400_000);
+            if preceding {
+                let prev_start_ms = current_start_ms.saturating_sub(days * 86_400_000);
+                query
+                    .push(" AND l.played_at_ms>=")
+                    .push_bind(prev_start_ms)
+                    .push(" AND l.played_at_ms<")
+                    .push_bind(current_start_ms);
+            } else {
+                query
+                    .push(" AND l.played_at_ms>=")
+                    .push_bind(current_start_ms)
+                    .push(" AND l.played_at_ms<=")
+                    .push_bind(now_ms);
+            }
             return Ok(());
         }
         _ => {}
@@ -100,57 +256,11 @@ pub async fn filter(
         .await?;
     query.push(" AND (");
     for (index, calendar) in calendars.iter().enumerate() {
-        let tz: Tz = calendar.timezone.parse().map_err(|_| AppError::Internal)?;
-        let today = DateTime::<Utc>::from_timestamp_millis(now_ms)
-            .ok_or(AppError::Internal)?
-            .with_timezone(&tz)
-            .date_naive();
-        let start = match period {
-            Period::Today => today,
-            Period::Yesterday => today - Duration::days(1),
-            Period::Week => {
-                today
-                    - Duration::days(
-                        (i64::from(today.weekday().num_days_from_monday()) - calendar.week_start)
-                            .rem_euclid(7),
-                    )
-            }
-            Period::LastWeek => {
-                let week_start = today
-                    - Duration::days(
-                        (i64::from(today.weekday().num_days_from_monday()) - calendar.week_start)
-                            .rem_euclid(7),
-                    );
-                week_start - Duration::days(7)
-            }
-            Period::Month => today.with_day(1).ok_or(AppError::Internal)?,
-            Period::LastMonth => {
-                let first = today.with_day(1).ok_or(AppError::Internal)?;
-                first
-                    .checked_sub_months(Months::new(1))
-                    .ok_or(AppError::Internal)?
-            }
-            Period::Year => {
-                chrono::NaiveDate::from_ymd_opt(today.year(), 1, 1).ok_or(AppError::Internal)?
-            }
-            Period::LastYear => {
-                chrono::NaiveDate::from_ymd_opt(today.year() - 1, 1, 1).ok_or(AppError::Internal)?
-            }
-            _ => unreachable!(),
-        };
-        let through = match period {
-            Period::Today | Period::Week | Period::Month | Period::Year => today,
-            Period::Yesterday => start,
-            Period::LastWeek => start + Duration::days(6),
-            Period::LastMonth => {
-                let next = start
-                    .checked_add_months(Months::new(1))
-                    .ok_or(AppError::Internal)?;
-                next - Duration::days(1)
-            }
-            Period::LastYear => chrono::NaiveDate::from_ymd_opt(today.year() - 1, 12, 31)
-                .ok_or(AppError::Internal)?,
-            _ => unreachable!(),
+        let (start, through) = calendar_bounds(calendar, inner, now_ms)?;
+        let (start, through) = if preceding {
+            preceding_dates(start, through)?
+        } else {
+            (start, through)
         };
         if index > 0 {
             query.push(" OR ");
@@ -205,6 +315,24 @@ impl Storage {
         }
         let mut tx = self.writer.begin().await?;
         validate_lease(&mut tx, lease).await?;
+        if lease.checkpoint == 0 {
+            let total_listens: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM listens")
+                .fetch_one(&mut *tx)
+                .await?;
+            sqlx::query(
+                "INSERT INTO job_members(job_id,member,kind,state,expected_rows,processed)
+                 VALUES(?,'listens','calendar','processing',?,0)
+                 ON CONFLICT(job_id,member) DO UPDATE SET
+                   kind=excluded.kind,
+                   state='processing',
+                   expected_rows=excluded.expected_rows,
+                   processed=0",
+            )
+            .bind(&lease.id)
+            .bind(total_listens)
+            .execute(&mut *tx)
+            .await?;
+        }
         let params: serde_json::Value =
             serde_json::from_str(&lease.parameters_json).map_err(|_| AppError::Internal)?;
         let id = params["calendar_id"].as_str().ok_or(AppError::Internal)?;
@@ -233,12 +361,19 @@ impl Storage {
             });
             builder.build().execute(&mut *tx).await?;
         }
-        sqlx::query("UPDATE jobs SET checkpoint=checkpoint+?,processed=processed+? WHERE id=?")
+        sqlx::query("UPDATE jobs SET checkpoint=checkpoint+?,processed=processed+?,phase='processing' WHERE id=?")
             .bind(rows.len() as i64)
             .bind(rows.len() as i64)
             .bind(&lease.id)
             .execute(&mut *tx)
             .await?;
+        sqlx::query(
+            "UPDATE job_members SET processed=processed+? WHERE job_id=? AND member='listens'",
+        )
+        .bind(rows.len() as i64)
+        .bind(&lease.id)
+        .execute(&mut *tx)
+        .await?;
         if rows.len() == 1000 {
             tx.commit().await?;
             return Ok(false);
@@ -278,8 +413,14 @@ impl Storage {
         db::prune_revision_log(&mut tx, revision).await?;
         db::set_setting(&mut tx, "calendar_id", id).await?;
         sqlx::query("INSERT INTO settings(key,value) VALUES('preferences_version','1') ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1").execute(&mut *tx).await?;
-        sqlx::query("UPDATE jobs SET state='completed',updated_at_ms=? WHERE id=?")
-            .bind(auth::now_ms())
+        sqlx::query(
+            "UPDATE jobs SET state='completed',phase='finished',updated_at_ms=? WHERE id=?",
+        )
+        .bind(auth::now_ms())
+        .bind(&lease.id)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("UPDATE job_members SET state='completed' WHERE job_id=? AND member='listens'")
             .bind(&lease.id)
             .execute(&mut *tx)
             .await?;

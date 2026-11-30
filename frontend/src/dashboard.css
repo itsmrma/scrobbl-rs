@@ -56,6 +56,12 @@
   flex-direction: column;
   border-radius: var(--radius-lg);
   font-variant-numeric: tabular-nums;
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+
+.dashboard-widget.is-refreshing,
+.dashboard-widget[data-refreshing="true"] {
+  opacity: 0.55;
 }
 
 .dashboard-widget .listening-patterns {
@@ -1604,6 +1610,16 @@
   .chart-readout > div:last-child {
     justify-content: flex-start;
   }
+
+  .milestones-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .widget-listening-calendar .panel-title {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
 }
 
 /* Very narrow phones (320px): the widest realistic values (hundreds of hours,
@@ -1625,4 +1641,380 @@
 .widget-period-override-control button.select-trigger > span:first-child {
   line-height: 1.5;
   padding-block: 2px;
+}
+
+/* --------------------------------------------------------------------------
+   13. On this day & Top rated widgets
+   -------------------------------------------------------------------------- */
+.widget-on-this-day,
+.widget-top-rated {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dashboard-widget:not(.span-6) > :is(.widget-on-this-day, .widget-top-rated) {
+  max-height: 720px;
+}
+
+:is(.widget-on-this-day, .widget-top-rated) > .widget-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.on-this-day-years,
+.top-rated-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.on-this-day-year {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 10px);
+  min-width: 0;
+}
+
+.on-this-day-year-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  color: var(--text);
+  text-decoration: none;
+  min-width: 0;
+}
+
+.on-this-day-year-link:hover .on-this-day-year-num {
+  text-decoration: underline;
+}
+
+.on-this-day-year-num {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.on-this-day-year-stats {
+  flex: 1 1 auto;
+  font-size: 13px;
+  min-width: 0;
+}
+
+.on-this-day-highlights {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+}
+
+.on-this-day-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.on-this-day-group-label {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.on-this-day-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.on-this-day-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text);
+  text-decoration: none;
+  font-size: 13px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.on-this-day-chip:hover {
+  border-color: var(--text);
+}
+
+.on-this-day-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.top-rated-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.top-rated-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm, 8px);
+  color: var(--text);
+  text-decoration: none;
+  min-width: 0;
+}
+
+.top-rated-row:hover {
+  background: color-mix(in oklab, var(--text) 6%, transparent);
+}
+
+.top-rated-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.top-rated-name,
+.top-rated-subtitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.top-rated-name {
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.top-rated-subtitle {
+  font-size: 12.5px;
+}
+
+.top-rated-scores {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.top-rated-stars {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.top-rated-star-icons {
+  display: inline-flex;
+  align-items: center;
+  color: var(--accent, currentColor);
+}
+
+.top-rated-star-icons .material-icons {
+  font-size: 15px;
+}
+
+.top-rated-plays {
+  font-size: 12px;
+}
+
+@container (min-width: 560px) {
+  .on-this-day-highlights {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 420px) {
+  .top-rated-row {
+    grid-template-columns: 40px minmax(0, 1fr);
+  }
+
+  .top-rated-scores {
+    grid-column: 2;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 10px;
+  }
+
+  .top-rated-star-icons {
+    display: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .on-this-day-chip {
+    min-height: 44px;
+  }
+
+  .top-rated-row {
+    min-height: 44px;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   14. Period Comparison Widget (#292)
+   -------------------------------------------------------------------------- */
+.widget-period-comparison {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.period-comparison-ranges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.period-comparison-ranges strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.period-comparison-vs {
+  opacity: 0.7;
+}
+
+.period-comparison-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+}
+
+.period-comparison-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--row-bg);
+  border: 1px solid var(--row-border);
+  min-width: 0;
+}
+
+.period-comparison-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.period-comparison-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.period-comparison-value {
+  font-size: 24px;
+  line-height: 1.15;
+  font-weight: 700;
+  color: var(--text);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.period-comparison-prev {
+  font-size: 12px;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.period-delta-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  flex-shrink: 0;
+  border: 1px solid transparent;
+}
+
+.period-delta-badge.is-up {
+  color: var(--ok, #1a7f37);
+  background: color-mix(in oklab, var(--ok, #1a7f37) 14%, var(--surface-raised));
+  border-color: color-mix(in oklab, var(--ok, #1a7f37) 35%, var(--border));
+}
+
+.period-delta-badge.is-down {
+  color: var(--danger);
+  background: var(--danger-surface);
+  border-color: color-mix(in oklab, var(--danger) 35%, var(--border));
+}
+
+.period-delta-badge.is-neutral {
+  color: var(--muted);
+  background: var(--surface-raised);
+  border-color: var(--border);
+}
+
+.period-comparison-unbounded {
+  padding: 18px 14px;
+  text-align: center;
+}
+
+@container (min-width: 420px) {
+  .period-comparison-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (min-width: 780px) {
+  .period-comparison-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .period-comparison-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .period-comparison-card {
+    padding: 10px 12px;
+  }
+
+  .period-comparison-value {
+    font-size: 20px;
+  }
 }
