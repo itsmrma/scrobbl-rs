@@ -1,6 +1,27 @@
 use scrobbl_rs::{AppState, config::Config, db, spotify, web};
 
+fn configure_sqlite_tmpdir() {
+    if matches!(
+        std::env::args().nth(1).as_deref(),
+        Some("--version" | "--healthcheck")
+    ) {
+        return;
+    }
+    dotenvy::dotenv().ok();
+    if std::env::var_os("SQLITE_TMPDIR").is_some() {
+        return;
+    }
+    let data_dir = std::env::var_os("SCROBBL_DATA_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| "data".into());
+    if let Ok(tmp_dir) = std::path::absolute(data_dir.join("tmp")) {
+        // SAFETY: Called in main() before starting the Tokio runtime or spawning any threads.
+        unsafe { std::env::set_var("SQLITE_TMPDIR", tmp_dir) };
+    }
+}
+
 fn main() -> anyhow::Result<()> {
+    configure_sqlite_tmpdir();
     let workers = std::env::var("SCROBBL_WORKER_THREADS")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())

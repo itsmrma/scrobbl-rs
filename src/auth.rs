@@ -355,22 +355,33 @@ pub async fn setup(
     tx.commit().await?;
     new_session(&state).await
 }
+fn invalid_credentials(has_username: bool) -> AppError {
+    AppError::InvalidCredentials(
+        if has_username {
+            "Invalid username or password."
+        } else {
+            "Invalid password. Check your password and try again."
+        }
+        .into(),
+    )
+}
 pub async fn login(
     State(state): State<AppState>,
     Json(form): Json<PasswordForm>,
 ) -> Result<Response> {
     rate_limit(&state).await?;
-    if form.password.len() > 1024 {
-        return Err(AppError::Unauthorized);
-    }
-    let hash: Option<String> = sqlx::query_scalar("SELECT password_hash FROM owner WHERE id = 1")
-        .fetch_optional(&state.private_db)
-        .await?;
-    let hash = hash.ok_or(AppError::Unauthorized)?;
     let username: Option<String> =
         sqlx::query_scalar("SELECT value FROM settings WHERE key='owner_username'")
             .fetch_optional(&state.private_db)
             .await?;
+    let has_username = username.is_some();
+    if form.password.len() > 1024 {
+        return Err(invalid_credentials(has_username));
+    }
+    let hash: Option<String> = sqlx::query_scalar("SELECT password_hash FROM owner WHERE id = 1")
+        .fetch_optional(&state.private_db)
+        .await?;
+    let hash = hash.ok_or_else(|| invalid_credentials(has_username))?;
     let username_valid = username.as_deref().is_none_or(|u| {
         form.username
             .as_deref()
@@ -386,7 +397,7 @@ pub async fn login(
     .await
     .map_err(|_| AppError::Internal)?;
     if !valid || !username_valid {
-        return Err(AppError::Unauthorized);
+        return Err(invalid_credentials(has_username));
     }
     new_session(&state).await
 }

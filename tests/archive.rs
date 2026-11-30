@@ -1529,3 +1529,115 @@ async fn recovery_upload_ignores_client_paths_and_cleans_up_rejected_multipart()
     );
     state.storage.close().await;
 }
+
+#[tokio::test]
+async fn login_errors_distinguish_invalid_credentials_from_expired_sessions_and_preserve_rate_limit()
+{
+    let (_dir, state) = state().await;
+    let app = web::router(state.clone());
+
+    // Pre-setup login attempt must not return "Please sign in again.".
+    let (status, body, _) = request(
+        &app,
+        "POST",
+        "/api/login",
+        json!({"password": "wrong password"}),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        body["error"],
+        "Invalid password. Check your password and try again."
+    );
+    state.storage.close().await;
+
+    // Fresh state with an owner username configured.
+    let (_dir, state) = state().await;
+    let app = web::router(state.clone());
+    let (_cookie, _csrf) = sign_in(&app).await;
+
+    // Missing or expired session on protected routes must still return "Please sign in again.".
+    let (status, body, _) = request(&app, "GET", "/api/history", Value::Null, None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body["error"], "Please sign in again.");
+
+    let (status, body, _) = request(
+        &app,
+        "GET",
+        "/api/history",
+        Value::Null,
+        Some("scrobbl_session=expired-or-unknown-token"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body["error"], "Please sign in again.");
+
+    // Wrong password, wrong username, missing username, and overlong password must all return
+    // the exact same generic message when a username is configured.
+    let too_long = "a".repeat(1025);
+    for payload in [
+        json!({"username": "owner", "password": "wrong password"}),
+        json!({"username": "someone-else", "password": "a long local test password 7!"}),
+        json!({"password": "a long local test password 7!"}),
+        json!({"username": "owner", "password": too_long}),
+    ] {
+        let (status, body, _) = request(&app, "POST", "/api/login", payload, None, None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(body["error"], "Invalid username or password.");
+    }
+
+    // Repeated invalid attempts still hit the login rate limit (8 attempts per minute by default,
+    // including the initial setup call -> 1 setup + 4 failed logins = 5 used so far).
+    for _ in 0..3 {
+        let (status, body, _) = request(
+            &app,
+            "POST",
+            "/api/login",
+            json!({"username": "owner", "password": "wrong password"}),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(body["error"], "Invalid username or password.");
+    }
+    let (status, body, _) = request(
+        &app,
+        "POST",
+        "/api/login",
+        json!({"username": "owner", "password": "wrong password"}),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(body["error"], "Too many attempts. Please wait a minute.");
+    state.storage.close().await;
+}
+
+#[tokio::test]
+async fn password_only_login_returns_password_invalid_credentials_message() {
+    let (_dir, state) = state().await;
+    let app = web::router(state.clone());
+    let (_cookie, _csrf) = sign_in(&app).await;
+    sqlx::query("DELETE FROM settings WHERE key='owner_username'")
+        .execute(&state.private_db)
+        .await
+        .unwrap();
+
+    for payload in [
+        json!({"password": "wrong password"}),
+        json!({"password": "a".repeat(1025)}),
+    ] {
+        let (status, body, _) = request(&app, "POST", "/api/login", payload, None, None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            body["error"],
+            "Invalid password. Check your password and try again."
+        );
+    }
+    state.storage.close().await;
+}

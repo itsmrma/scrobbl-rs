@@ -921,3 +921,73 @@ async fn restore_scrubs_ai_settings_and_unauthenticated_restore_fails_before_loc
     }
     reopened.close().await;
 }
+
+#[tokio::test]
+async fn storage_open_creates_private_tmp_dir_and_purges_stale_entries_on_startup() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = storage::open(directory.path()).await.unwrap();
+    let tmp_dir = directory.path().join("tmp");
+    assert!(tmp_dir.is_dir());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&tmp_dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+    }
+    std::fs::write(tmp_dir.join("stale.db"), b"stale").unwrap();
+    std::fs::create_dir(tmp_dir.join("stale-dir")).unwrap();
+    std::fs::write(tmp_dir.join("stale-dir/nested"), b"nested").unwrap();
+    store.close().await;
+
+    let reopened = storage::open(directory.path()).await.unwrap();
+    assert!(tmp_dir.is_dir());
+    assert_eq!(std::fs::read_dir(&tmp_dir).unwrap().count(), 0);
+    reopened.close().await;
+}
+
+#[tokio::test]
+async fn backup_check_and_trial_restore_compact_on_data_dir_without_leaving_vacuum_remnants() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = storage::open(directory.path()).await.unwrap();
+    seed(&store).await;
+
+    // Seed a Spotify artwork row and a recovery job so both snapshot sanitization
+    // and check_package/trial_restore exercise deleted > 0 compaction via VACUUM INTO.
+    sqlx::query(
+        "INSERT INTO artwork(entity_kind,entity_id,source,mime,bytes,updated_at_ms)
+         VALUES('artist','test-artist','spotify','image/png',X'89504E47',1)",
+    )
+    .execute(&store.writer)
+    .await
+    .unwrap();
+    recovery::enqueue_asset(&store, "backup", "zip", json!({}))
+        .await
+        .unwrap();
+
+    let work = store.directory.join("backups").join("work-compact");
+    let check = store.directory.join("backups").join("check-compact");
+    let trial = store.directory.join("backups").join("trial-compact");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::create_dir_all(&check).unwrap();
+    std::fs::create_dir_all(&trial).unwrap();
+
+    let package = work.join("backup.zip");
+    let manifest = recovery::create_backup(&store, &work, &package)
+        .await
+        .unwrap();
+    assert_eq!(manifest.counts["listens"], 3);
+    assert!(!work.join("archive.db.vacuum").exists());
+
+    recovery::check_backup(&package, &check).await.unwrap();
+    assert!(!check.join("archive.db.vacuum").exists());
+
+    recovery::trial_restore(&package, &trial).await.unwrap();
+    assert!(!trial.join("archive.db.vacuum").exists());
+
+    storage::cleanup_temp_dir(&store.directory);
+    assert_eq!(
+        std::fs::read_dir(store.directory.join("tmp")).unwrap().count(),
+        0
+    );
+    store.close().await;
+}

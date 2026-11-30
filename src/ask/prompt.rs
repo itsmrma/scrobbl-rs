@@ -130,7 +130,7 @@ fn sql_system_prompt_with_contract(today: &str, contract_line: &str) -> String {
          - Dates & streaks: use `calendar` for gap coverage; `CAST(julianday(MAX(l.local_date)) - julianday(MIN(l.local_date)) AS INTEGER) AS days` for days between first and last play. Longest consecutive-day streak: `WITH days AS (SELECT DISTINCT l.local_date AS day FROM ... WHERE ...), runs AS (SELECT day, julianday(day) - ROW_NUMBER() OVER (ORDER BY day) AS grp FROM days) SELECT MAX(run_length) AS longest_streak FROM (SELECT COUNT(*) AS run_length FROM runs GROUP BY grp)`.\n\
          - Top-N with ties: `WITH ranked AS (...), positioned AS (SELECT name, plays, DENSE_RANK() OVER (ORDER BY plays DESC) AS position FROM ranked) SELECT name, plays FROM positioned WHERE position <= N ORDER BY plays DESC, name ASC`.\n\
          - Strings & SQL safety: use single quotes `'...'` for string literals; match names case-insensitively (`LOWER(x) = LOWER('...')` or `fold(...)`) without altering spelling. One `SELECT` or `WITH`, no parameters/PRAGMA/`sqlite_*`.\n\
-         - {contract_line} Keep `columns` in exact `SELECT` alias order. Always write `title` and `computed` in the same language as the question; state metric, filters, period and grouping concisely in `computed`, then write `sql`. For follow-ups building on `Previous question`/`Previous SQL`, carry forward relevant constraints; ignore unrelated previous turns. If unrelated to listening history or requesting writes, set `answer_kind` to \"unsupported\", `sql` to \"\", `columns` to [].\n\n\
+         - {contract_line} Keep `columns` in exact `SELECT` alias order. Always write `title`, `computed`, and `columns` names in English when the question is in English (only use Italian for `title` and `computed` if the user explicitly writes the question in Italian); state metric, filters, period and grouping concisely in `computed`, then write `sql`. For follow-ups building on `Previous question`/`Previous SQL`, carry forward relevant constraints; ignore unrelated previous turns. If unrelated to listening history or requesting writes, set `answer_kind` to \"unsupported\", `sql` to \"\", `columns` to [].\n\n\
          Examples:\n\
          Q: How many times did I listen to Björk?\n\
          A: {{\"title\":\"Plays for Björk\",\"computed\":\"Counted plays for artist Björk across all time.\",\"answer_kind\":\"value\",\"sql\":\"SELECT COUNT(DISTINCT l.id) AS plays FROM listens l JOIN track_artists ta ON ta.track_id = l.track_id JOIN artists a ON a.id = ta.artist_id WHERE l.counted = 1 AND LOWER(a.name) = LOWER('Björk')\",\"columns\":[{{\"name\":\"plays\",\"format\":\"count\"}}]}}\n\
@@ -160,6 +160,10 @@ mod tests {
         assert!(prompt.contains("What are my top tracks?"), "{prompt}");
         assert!(prompt.contains("Björk"), "{prompt}");
         assert!(prompt.contains("Qual è il mio artista"), "{prompt}");
+        assert!(
+            prompt.contains("in English when the question is in English"),
+            "{prompt}"
+        );
     }
 
     #[test]

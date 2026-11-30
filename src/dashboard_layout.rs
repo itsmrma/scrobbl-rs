@@ -89,6 +89,8 @@ impl LayoutTemplate {
                     | "now_playing"
                     | "listening_patterns"
                     | "discovery_ratio"
+                    | "listening_calendar"
+                    | "listening_milestones"
                     | "on_this_day"
                     | "top_rated"
             ),

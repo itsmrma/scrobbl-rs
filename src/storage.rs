@@ -109,6 +109,22 @@ fn private_directory(path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Remove stale temporary files from `<data_dir>/tmp` while preserving the directory itself.
+pub fn cleanup_temp_dir(directory: &Path) {
+    let tmp = directory.join("tmp");
+    let Ok(entries) = std::fs::read_dir(&tmp) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let _ = if path.is_dir() {
+            std::fs::remove_dir_all(path)
+        } else {
+            std::fs::remove_file(path)
+        };
+    }
+}
+
 pub async fn open(directory: &Path) -> anyhow::Result<Storage> {
     ensure!(
         !directory.join("recovery.incomplete").exists(),
@@ -137,9 +153,11 @@ pub async fn open(directory: &Path) -> anyhow::Result<Storage> {
         "snapshots",
         "cache",
         "backups",
+        "tmp",
     ] {
         private_directory(&directory.join(child))?;
     }
+    cleanup_temp_dir(&directory);
     let archive_path = directory.join("archive.db");
     let private_path = directory.join("private/auth.db");
     let existing = archive_path.exists();

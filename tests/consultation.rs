@@ -2250,27 +2250,39 @@ async fn album_scoped_consultation_aggregations_and_cache_isolation() {
 async fn calendar_milestones_and_discovery_ratio_layout_matrix_validation() {
     let (_dir, state, token) = setup().await;
 
-    // 1. Home template rejects listening_calendar and listening_milestones
+    // 1. Default Home layout does NOT include listening_calendar or listening_milestones,
+    //    but Home template allows adding and saving both.
     let (status, home_layout) = get(&state, &token, "/api/v1/dashboard/layout").await;
     assert_eq!(status, StatusCode::OK);
+    let default_types: Vec<&str> = home_layout["widgets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|w| w["type"].as_str())
+        .collect();
+    assert!(!default_types.contains(&"listening_calendar"));
+    assert!(!default_types.contains(&"listening_milestones"));
 
-    for widget_type in &["listening_calendar", "listening_milestones"] {
-        let mut invalid_home = home_layout.clone();
-        invalid_home["widgets"][0]["type"] = json!(widget_type);
-        let (status, _) = post(
-            &state,
-            Some(&token),
-            Some("test-csrf"),
-            "/api/v1/dashboard/layout",
-            invalid_home,
-        )
-        .await;
-        assert_eq!(
-            status,
-            StatusCode::BAD_REQUEST,
-            "Expected {widget_type} to be rejected on home template"
-        );
-    }
+    let mut valid_home = home_layout.clone();
+    valid_home["widgets"] = json!([
+        { "id": "cal-home", "type": "listening_calendar", "colSpan": 6 },
+        { "id": "ms-home", "type": "listening_milestones", "colSpan": 6 }
+    ]);
+    let (status, saved_home) = post(
+        &state,
+        Some(&token),
+        Some("test-csrf"),
+        "/api/v1/dashboard/layout",
+        valid_home,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(saved_home["widgets"].as_array().unwrap().len(), 2);
+
+    let (status, reloaded_home) = get(&state, &token, "/api/v1/dashboard/layout").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(reloaded_home["widgets"][0]["type"], "listening_calendar");
+    assert_eq!(reloaded_home["widgets"][1]["type"], "listening_milestones");
 
     // 2. Artist template allows listening_calendar, listening_milestones, discovery_ratio
     let (status, artist_layout) =
@@ -2358,7 +2370,7 @@ async fn calendar_milestones_and_discovery_ratio_layout_matrix_validation() {
     assert_eq!(saved_track["widgets"].as_array().unwrap().len(), 2);
 
     // 5. listening_milestones MUST NOT accept period_override (reject with 400 Bad Request)
-    for template_name in &["artist", "album", "track"] {
+    for template_name in &["home", "artist", "album", "track"] {
         let (status, base_layout) = get(
             &state,
             &token,
@@ -3464,4 +3476,57 @@ async fn home_layout_allows_on_this_day_and_top_rated_and_rejects_on_this_day_pe
         .await
         .unwrap();
     assert_eq!(ok_resp.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn overview_global_listening_calendar_and_milestones() {
+    let (_dir, state, token) = setup().await;
+
+    let mut events = Vec::new();
+    for (idx, (day, art_id, art_name, trk_id, trk_name)) in [
+        ("2024-07-01T10:00:00Z", "ov-art-1", "Overview Artist 1", "spotify:track:0000000000000000000031", "Overview Track 1"),
+        ("2024-07-02T10:00:00Z", "ov-art-2", "Overview Artist 2", "spotify:track:0000000000000000000032", "Overview Track 2"),
+        ("2024-07-03T10:00:00Z", "ov-art-1", "Overview Artist 1", "spotify:track:0000000000000000000031", "Overview Track 1"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        events.push(Event {
+            source: "spotify_api",
+            source_key: format!("ov-cal:{idx}"),
+            source_timestamp_ms: at(day),
+            played_at_ms: at(day),
+            listened_ms: Some(180_000),
+            duration_kind: DurationKind::Actual,
+            counted: true,
+            track: parse_track(&json!({
+                "uri": trk_id,
+                "type": "track",
+                "name": trk_name,
+                "duration_ms": 180_000,
+                "album": { "id": format!("ov-alb-{idx}"), "name": format!("Overview Album {idx}"), "images": [] },
+                "artists": [{ "id": art_id, "name": art_name }]
+            }))
+            .unwrap(),
+            raw: json!({}),
+        });
+    }
+    seed(&state, events).await;
+
+    let (status, cal) = get(
+        &state,
+        &token,
+        "/api/v1/consultation/calendar?from=2024-07-01&to=2024-07-03",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(cal["total_listens"], 3);
+    assert_eq!(cal["years"], json!([2024]));
+
+    let (status, ms) = get(&state, &token, "/api/v1/consultation/milestones").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(ms["total_listens"], 3);
+    assert_eq!(ms["longest_streak"]["days"], 3);
+    assert_eq!(ms["first_listen"]["track_title"], "Overview Track 1");
+    assert_eq!(ms["last_listen"]["track_title"], "Overview Track 1");
 }
