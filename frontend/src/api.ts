@@ -541,6 +541,14 @@ export const api = {
     action === "cancel"
       ? post(`/api/v1/activities/${encodeURIComponent(id)}/cancel`)
       : post(`/api/v1/activities/${encodeURIComponent(id)}`, { action }),
+  acknowledgeActivity: (id: string) =>
+    post<{ ok: boolean }>(
+      `/api/v1/activities/${encodeURIComponent(id)}/acknowledge`,
+    ),
+  acknowledgeAllActivities: () =>
+    post<{ ok: boolean; acknowledged: number }>(
+      "/api/v1/activities/acknowledge-all",
+    ),
   recovery: () =>
     request<{ assets: Asset[]; paused: boolean; restart_required: boolean }>(
       "/api/v1/recovery",

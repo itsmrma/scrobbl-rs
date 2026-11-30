@@ -315,6 +315,24 @@ impl Storage {
         }
         let mut tx = self.writer.begin().await?;
         validate_lease(&mut tx, lease).await?;
+        if lease.checkpoint == 0 {
+            let total_listens: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM listens")
+                .fetch_one(&mut *tx)
+                .await?;
+            sqlx::query(
+                "INSERT INTO job_members(job_id,member,kind,state,expected_rows,processed)
+                 VALUES(?,'listens','calendar','processing',?,0)
+                 ON CONFLICT(job_id,member) DO UPDATE SET
+                   kind=excluded.kind,
+                   state='processing',
+                   expected_rows=excluded.expected_rows,
+                   processed=0",
+            )
+            .bind(&lease.id)
+            .bind(total_listens)
+            .execute(&mut *tx)
+            .await?;
+        }
         let params: serde_json::Value =
             serde_json::from_str(&lease.parameters_json).map_err(|_| AppError::Internal)?;
         let id = params["calendar_id"].as_str().ok_or(AppError::Internal)?;
@@ -343,8 +361,13 @@ impl Storage {
             });
             builder.build().execute(&mut *tx).await?;
         }
-        sqlx::query("UPDATE jobs SET checkpoint=checkpoint+?,processed=processed+? WHERE id=?")
+        sqlx::query("UPDATE jobs SET checkpoint=checkpoint+?,processed=processed+?,phase='processing' WHERE id=?")
             .bind(rows.len() as i64)
+            .bind(rows.len() as i64)
+            .bind(&lease.id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE job_members SET processed=processed+? WHERE job_id=? AND member='listens'")
             .bind(rows.len() as i64)
             .bind(&lease.id)
             .execute(&mut *tx)
@@ -388,8 +411,12 @@ impl Storage {
         db::prune_revision_log(&mut tx, revision).await?;
         db::set_setting(&mut tx, "calendar_id", id).await?;
         sqlx::query("INSERT INTO settings(key,value) VALUES('preferences_version','1') ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1").execute(&mut *tx).await?;
-        sqlx::query("UPDATE jobs SET state='completed',updated_at_ms=? WHERE id=?")
+        sqlx::query("UPDATE jobs SET state='completed',phase='finished',updated_at_ms=? WHERE id=?")
             .bind(auth::now_ms())
+            .bind(&lease.id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE job_members SET state='completed' WHERE job_id=? AND member='listens'")
             .bind(&lease.id)
             .execute(&mut *tx)
             .await?;

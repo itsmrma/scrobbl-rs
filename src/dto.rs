@@ -380,6 +380,7 @@ pub struct Activity {
     pub below_threshold: i64,
     pub target_timezone: Option<String>,
     pub target_week_start: Option<i64>,
+    pub acknowledged_at_ms: Option<i64>,
 }
 #[derive(Serialize, sqlx::FromRow, TS)]
 pub struct ActivityMember {
