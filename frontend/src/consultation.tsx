@@ -1549,6 +1549,10 @@ export function ListeningCalendarWidget({
   }, [params, selectedYear]);
 
   const entityScope = entityScopeKey(queryParams);
+  const isGlobal =
+    !queryParams.get("artist_id") &&
+    !queryParams.get("album_id") &&
+    !queryParams.get("track_id");
   const result = useLoad(
     () => api.calendar(queryParams),
     `calendar:${queryParams.toString()}:${version}`,
@@ -1581,6 +1585,8 @@ export function ListeningCalendarWidget({
     <article
       className="panel padded widget-listening-calendar"
       aria-label="Listening calendar"
+      data-refreshing={result.loading && !!result.data ? "true" : undefined}
+      aria-busy={result.loading && !!result.data ? true : undefined}
     >
       <div className="panel-title">
         <h2>
@@ -1614,7 +1620,11 @@ export function ListeningCalendarWidget({
           </div>
         )}
       </div>
-      <p className="subtle">Listens per day.</p>
+      <p className="subtle">
+        {isGlobal
+          ? "Listens per day across your archive."
+          : "Listens per day."}
+      </p>
       <div className="widget-calendar-content">
         {result.error && <ErrorText>{result.error}</ErrorText>}
         {!result.data && !result.error && (
@@ -1678,6 +1688,10 @@ export function ListeningMilestonesWidget({
   version: number;
 }) {
   const entityScope = entityScopeKey(params);
+  const isGlobal =
+    !params.get("artist_id") &&
+    !params.get("album_id") &&
+    !params.get("track_id");
   const result = useLoad(
     () => api.milestones(params),
     `milestones:${params.toString()}:${version}`,
@@ -1691,6 +1705,8 @@ export function ListeningMilestonesWidget({
     <article
       className="panel padded widget-listening-milestones"
       aria-label="Listening milestones"
+      data-refreshing={result.loading && !!result.data ? "true" : undefined}
+      aria-busy={result.loading && !!result.data ? true : undefined}
     >
       <div className="panel-title">
         <h2>
@@ -1699,7 +1715,9 @@ export function ListeningMilestonesWidget({
         </h2>
       </div>
       <p className="subtle">
-        First and last listen, streaks and thresholds reached.
+        {isGlobal
+          ? "Archive-wide first and last listen, streaks, and thresholds reached."
+          : "First and last listen, streaks and thresholds reached."}
       </p>
       <div className="widget-milestones-content">
         {result.error && <ErrorText>{result.error}</ErrorText>}
@@ -1817,6 +1835,10 @@ export function DiscoveryRatioWidget({
   periodOverride?: string | null;
 }) {
   const entityScope = entityScopeKey(params);
+  const isGlobal =
+    !params.get("artist_id") &&
+    !params.get("album_id") &&
+    !params.get("track_id");
   const result = useLoad(
     () => api.discoveryRatio(params),
     `discovery-ratio:${params}:${version}`,
@@ -2157,6 +2179,8 @@ export function isWidgetAllowedForTemplate(
         "listening_patterns",
         "now_playing",
         "discovery_ratio",
+        "listening_calendar",
+        "listening_milestones",
       ].includes(type);
     case "artist":
       return [
@@ -2859,6 +2883,14 @@ export function Overview({
               periodOverride={widget.periodOverride}
             />
           );
+        case "listening_calendar":
+          return (
+            <ListeningCalendarWidget
+              params={widgetParams}
+              version={preferences.version}
+              periodOverride={widget.periodOverride}
+            />
+          );
         case "now_playing":
           return <NowPlayingWidget status={status} />;
         default:
@@ -2960,6 +2992,21 @@ export function Overview({
       case "discovery_ratio":
         return (
           <DiscoveryRatioWidget params={params} version={preferences.version} />
+        );
+      case "listening_calendar":
+        return (
+          <ListeningCalendarWidget
+            params={params}
+            version={preferences.version}
+          />
+        );
+      case "listening_milestones":
+        return (
+          <ListeningMilestonesWidget
+            params={params}
+            preferences={preferences}
+            version={preferences.version}
+          />
         );
       default:
         return null;
