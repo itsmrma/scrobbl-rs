@@ -26,6 +26,7 @@ import type {
   Limits,
   Details,
   ArtworkSettings,
+  UnavailableArtworkPage,
   ImageCredit,
   Edit,
   GroupPage,
@@ -380,6 +381,22 @@ export const api = {
       queued_albums: number;
       queued_artists: number;
     }>("/api/v1/artwork/backfill"),
+  unavailableArtwork: (params?: {
+    kind?: "all" | "artists" | "albums";
+    job_id?: string;
+    page?: number;
+    page_size?: number;
+  }) => {
+    const search = new URLSearchParams();
+    if (params?.kind && params.kind !== "all") search.set("kind", params.kind);
+    if (params?.job_id) search.set("job_id", params.job_id);
+    if (params?.page) search.set("page", String(params.page));
+    if (params?.page_size) search.set("page_size", String(params.page_size));
+    const qs = search.toString();
+    return request<UnavailableArtworkPage>(
+      `/api/v1/artwork/unavailable${qs ? `?${qs}` : ""}`,
+    );
+  },
   artworkUrl: (
     kind: string,
     id: string,

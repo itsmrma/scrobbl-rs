@@ -1755,3 +1755,173 @@ async fn export_rows_of_one_playback_resolve_automatically_and_offline_sessions_
     assert_eq!(status, StatusCode::OK);
     assert_eq!(get(&state, &token, "/api/v1/review").await["total"], 6);
 }
+
+#[tokio::test]
+async fn unavailable_artwork_requires_auth_and_filters_by_kind_job_and_paging() {
+    let (_dir, state, token) = setup().await;
+    let unauth = web::router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/v1/artwork/unavailable")
+                .header("host", "127.0.0.1:3210")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+    let artist_id: String =
+        sqlx::query_scalar("SELECT id FROM name_groups WHERE kind='artists' LIMIT 1")
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+    let album_id: String =
+        sqlx::query_scalar("SELECT id FROM name_groups WHERE kind='albums' LIMIT 1")
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+    let now = auth::now_ms();
+    sqlx::query(
+        "INSERT INTO artwork_misses(kind,entity_id,settings_version,expires_at_ms) VALUES('artists',?,1,?)",
+    )
+    .bind(&artist_id)
+    .bind(now + 86_400_000)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO jobs(id,kind,filename,state,created_at_ms,updated_at_ms,inventory_complete,phase) VALUES('art-job-1','artwork','Download library artwork','completed',?,?,1,'finished')",
+    )
+    .bind(now - 5_000)
+    .bind(now - 1_000)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO job_members(job_id,member,kind,state,expected_rows,processed,skipped) VALUES('art-job-1',?,'albums','completed',1,1,1)",
+    )
+    .bind(format!("albums:{album_id}"))
+    .execute(&state.db)
+    .await
+    .unwrap();
+
+    let all = get(&state, &token, "/api/v1/artwork/unavailable").await;
+    assert_eq!(all["total"], 2);
+    assert_eq!(all["counts"]["artists"], 1);
+    assert_eq!(all["counts"]["albums"], 1);
+    assert_eq!(all["items"].as_array().unwrap().len(), 2);
+
+    let artists_only = get(&state, &token, "/api/v1/artwork/unavailable?kind=artists").await;
+    assert_eq!(artists_only["total"], 1);
+    assert_eq!(artists_only["counts"]["artists"], 1);
+    assert_eq!(artists_only["counts"]["albums"], 1);
+    assert_eq!(artists_only["items"][0]["kind"], "artists");
+    assert_eq!(artists_only["items"][0]["id"], artist_id);
+    assert_eq!(artists_only["items"][0]["name"], "Source artist");
+    assert_eq!(artists_only["items"][0]["subtitle"], "1 album · 1 track");
+
+    let by_job = get(&state, &token, "/api/v1/artwork/unavailable?job_id=art-job-1").await;
+    assert_eq!(by_job["total"], 1);
+    assert_eq!(by_job["counts"]["artists"], 0);
+    assert_eq!(by_job["counts"]["albums"], 1);
+    assert_eq!(by_job["items"][0]["kind"], "albums");
+    assert_eq!(by_job["items"][0]["id"], album_id);
+    assert_eq!(by_job["items"][0]["name"], "Source album");
+    assert_eq!(by_job["items"][0]["subtitle"], "Source artist");
+
+    let page1 = get(&state, &token, "/api/v1/artwork/unavailable?page=1&page_size=1").await;
+    assert_eq!(page1["total"], 2);
+    assert_eq!(page1["page"], 1);
+    assert_eq!(page1["page_size"], 1);
+    assert_eq!(page1["items"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn uploading_custom_artwork_removes_entity_from_unavailable_and_clears_miss() {
+    let (_dir, state, token) = setup().await;
+    let artist_id: String =
+        sqlx::query_scalar("SELECT id FROM name_groups WHERE kind='artists' LIMIT 1")
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+    let album_id: String =
+        sqlx::query_scalar("SELECT id FROM name_groups WHERE kind='albums' LIMIT 1")
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+    let now = auth::now_ms();
+    sqlx::query(
+        "INSERT INTO artwork_misses(kind,entity_id,settings_version,expires_at_ms) VALUES('artists',?,1,?)",
+    )
+    .bind(&artist_id)
+    .bind(now + 86_400_000)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO jobs(id,kind,filename,state,created_at_ms,updated_at_ms,inventory_complete,phase) VALUES('art-job-2','artwork','Download library artwork','completed',?,?,1,'finished')",
+    )
+    .bind(now - 5_000)
+    .bind(now - 1_000)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO job_members(job_id,member,kind,state,expected_rows,processed,skipped) VALUES('art-job-2',?,'albums','completed',1,1,1)",
+    )
+    .bind(format!("albums:{album_id}"))
+    .execute(&state.db)
+    .await
+    .unwrap();
+
+    // Minimal valid 1x1 PNG bytes
+    let png: Vec<u8> = vec![
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
+        0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00,
+        0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    let (status, body) = call(
+        &state,
+        &token,
+        "POST",
+        &format!("/api/v1/artwork/artists/{artist_id}/upload"),
+        png.clone(),
+        true,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+
+    let misses_left: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM artwork_misses WHERE kind='artists' AND entity_id=?",
+    )
+    .bind(&artist_id)
+    .fetch_one(&state.db)
+    .await
+    .unwrap();
+    assert_eq!(misses_left, 0);
+
+    let after_artist = get(&state, &token, "/api/v1/artwork/unavailable").await;
+    assert_eq!(after_artist["total"], 1);
+    assert_eq!(after_artist["counts"]["artists"], 0);
+    assert_eq!(after_artist["counts"]["albums"], 1);
+
+    let (status, body) = call(
+        &state,
+        &token,
+        "POST",
+        &format!("/api/v1/artwork/albums/{album_id}/upload"),
+        png,
+        true,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+
+    let after_album = get(&state, &token, "/api/v1/artwork/unavailable").await;
+    assert_eq!(after_album["total"], 0);
+    assert_eq!(after_album["counts"]["artists"], 0);
+    assert_eq!(after_album["counts"]["albums"], 0);
+}

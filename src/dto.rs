@@ -302,6 +302,27 @@ pub struct PeriodComparison {
     pub previous: Option<PeriodComparisonSnapshot>,
     pub deltas: Option<PeriodComparisonDeltas>,
 }
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct UnavailableArtworkCounts {
+    pub artists: i64,
+    pub albums: i64,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct UnavailableArtworkItem {
+    pub kind: String,
+    pub id: String,
+    pub name: String,
+    pub subtitle: Option<String>,
+    pub last_checked_at_ms: Option<i64>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct UnavailableArtworkPage {
+    pub total: i64,
+    pub page: i64,
+    pub page_size: i64,
+    pub counts: UnavailableArtworkCounts,
+    pub items: Vec<UnavailableArtworkItem>,
+}
 #[derive(Serialize, Deserialize, TS)]
 pub struct NowPlaying {
     pub track_id: Option<String>,
@@ -479,6 +500,9 @@ mod tests {
             PeriodComparisonDelta::decl(&config),
             PeriodComparisonDeltas::decl(&config),
             PeriodComparison::decl(&config),
+            UnavailableArtworkCounts::decl(&config),
+            UnavailableArtworkItem::decl(&config),
+            UnavailableArtworkPage::decl(&config),
             NowPlaying::decl(&config),
             NowPlayingTiming::decl(&config),
             SpotifyIntervals::decl(&config),

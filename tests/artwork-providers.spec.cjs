@@ -237,3 +237,123 @@ test("image providers save instance order, handle conflicts and fit mobile setti
   await expect(save).toBeDisabled();
   await other.close();
 });
+
+test("unavailable artwork list in Activities opens picker, uploads image, and updates counts", async ({
+  providerApp: { page },
+}) => {
+  await login(page, "/settings/general");
+
+  let items = [
+    {
+      kind: "albums",
+      id: "alb-unavailable-1",
+      name: "Missing Album Cover",
+      subtitle: "Missing Artist",
+      last_checked_at_ms: 1700000000000,
+    },
+    {
+      kind: "artists",
+      id: "art-unavailable-1",
+      name: "Missing Artist",
+      subtitle: "1 album · 2 tracks",
+      last_checked_at_ms: 1700000000000,
+    },
+  ];
+
+  await page.route("**/api/v1/artwork/unavailable*", (route) => {
+    const url = new URL(route.request().url());
+    const kind = url.searchParams.get("kind");
+    const artistsCount = items.filter((it) => it.kind === "artists").length;
+    const albumsCount = items.filter((it) => it.kind === "albums").length;
+    const filtered =
+      kind === "artists" || kind === "albums"
+        ? items.filter((it) => it.kind === kind)
+        : items;
+    return route.fulfill({
+      status: 200,
+      json: {
+        total: filtered.length,
+        page: 1,
+        page_size: 20,
+        counts: { artists: artistsCount, albums: albumsCount },
+        items: filtered,
+      },
+    });
+  });
+
+  await page.route("**/api/v1/artwork/**/candidates*", (route) =>
+    route.fulfill({
+      status: 200,
+      json: {
+        target_kind: "albums",
+        target_id: "alb-unavailable-1",
+        target_name: "Missing Album Cover",
+        query: "Missing Album Cover",
+        current_image_url: null,
+        candidates: [],
+        warnings: [],
+      },
+    }),
+  );
+
+  await page.route("**/api/v1/artwork/**/upload", (route) => {
+    const url = route.request().url();
+    items = items.filter((it) => !url.includes(`/artwork/${it.kind}/${it.id}/upload`));
+    return route.fulfill({
+      status: 200,
+      json: { saved: true },
+    });
+  });
+
+  await page.goto("/activities");
+  const artworkCard = page.getByRole("article", { name: "Artwork downloads" });
+  await expect(artworkCard).toContainText("Finished with unavailable images");
+  const viewUnavailableBtn = artworkCard.getByRole("button", {
+    name: /View unavailable images/,
+  });
+  await expect(viewUnavailableBtn).toContainText("2");
+  await viewUnavailableBtn.click();
+
+  const dialog = page.locator("dialog.unavailable-artwork-dialog[open]");
+  await expect(dialog).toBeVisible();
+  await expect(
+    dialog.getByRole("link", { name: "Missing Album Cover" }),
+  ).toHaveAttribute("href", "/music/albums/alb-unavailable-1");
+  await expect(dialog).toContainText("Missing Artist");
+
+  await dialog.getByRole("button", { name: "Albums (1)" }).click();
+  await expect(
+    dialog.getByRole("link", { name: "Missing Album Cover" }),
+  ).toBeVisible();
+  await expect(
+    dialog.getByRole("link", { name: "Missing Artist" }),
+  ).toHaveCount(0);
+
+  await dialog.getByRole("button", { name: "Change artwork" }).click();
+  const pickerDialog = page.locator("dialog.image-picker-dialog[open]");
+  await expect(pickerDialog).toBeVisible();
+  await pickerDialog.getByRole("button", { name: /Upload file/ }).click();
+
+  const pngBuffer = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  await pickerDialog.locator('input[type="file"]').setInputFiles({
+    name: "cover.png",
+    mimeType: "image/png",
+    buffer: pngBuffer,
+  });
+  await pickerDialog
+    .getByRole("button", { name: "Save uploaded image" })
+    .click();
+
+  await expect(pickerDialog).toHaveCount(0);
+  await expect(
+    dialog.getByRole("link", { name: "Missing Album Cover" }),
+  ).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "All (1)" })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Albums (0)" })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Artists (1)" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(viewUnavailableBtn).toContainText("1");
+});

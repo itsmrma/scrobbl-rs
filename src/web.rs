@@ -156,6 +156,10 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/v1/artwork/backfill", post(crate::artwork::backfill))
         .route(
+            "/api/v1/artwork/unavailable",
+            get(crate::artwork::unavailable),
+        )
+        .route(
             "/api/v1/preferences",
             get(crate::preferences::get).post(crate::preferences::save),
         )

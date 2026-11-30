@@ -2,16 +2,25 @@ import { Select } from "./select";
 import type { ArtworkActivity } from "./artwork-activity";
 import { triggerArtworkBackfill } from "./artwork-activity";
 import { api } from "./api";
-import type { Activity, ActivityDetail, Preferences } from "./generated";
+import type {
+  Activity,
+  ActivityDetail,
+  Preferences,
+  UnavailableArtworkItem,
+  UnavailableArtworkPage,
+} from "./generated";
 import {
   date,
   ErrorText,
   Heading,
   Icon,
   lookupRecord,
+  Modal,
   number,
+  SegmentedControl,
   useToast,
 } from "./ui";
+import { ImagePickerModal } from "./image-picker";
 import { Link } from "./navigation";
 import { WEEKDAYS } from "./preferences";
 import { useLoad } from "./load";
@@ -455,6 +464,226 @@ export function ActivityMenu({
     </>
   );
 }
+type UnavailableFilter = "all" | "albums" | "artists";
+const UNAVAILABLE_PAGE_SIZE = 20;
+
+function UnavailableArtworkModal({
+  jobId,
+  onClose,
+  onResolved,
+}: {
+  jobId?: string;
+  onClose: () => void;
+  onResolved?: () => void;
+}) {
+  const [kind, setKind] = useState<UnavailableFilter>("all");
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState<UnavailableArtworkPage | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [reloadTick, setReloadTick] = useState(0);
+  const [pickerTarget, setPickerTarget] =
+    useState<UnavailableArtworkItem | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError("");
+    api
+      .unavailableArtwork({
+        kind,
+        job_id: jobId,
+        page,
+        page_size: UNAVAILABLE_PAGE_SIZE,
+      })
+      .then((res) => {
+        if (!active) return;
+        if (page > 1 && res.items.length === 0 && res.total > 0) {
+          setPage((p) => Math.max(1, p - 1));
+          return;
+        }
+        setData(res);
+      })
+      .catch((e) => {
+        if (!active) return;
+        setError(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [kind, jobId, page, reloadTick]);
+
+  const artistsCount = data?.counts.artists ?? 0;
+  const albumsCount = data?.counts.albums ?? 0;
+  const allCount = artistsCount + albumsCount;
+  const total = data?.total ?? 0;
+  const totalPages = Math.max(1, Math.ceil(total / UNAVAILABLE_PAGE_SIZE));
+
+  return (
+    <>
+      <Modal
+        title="Unavailable artwork"
+        close={onClose}
+        className="unavailable-artwork-dialog"
+      >
+        <div className="modal-body unavailable-artwork-modal">
+          <p className="subtle">
+            Artists and albums without cached artwork. Choose{" "}
+            <strong>Change artwork</strong> to search providers, upload a file,
+            or save an image link.
+          </p>
+          <SegmentedControl
+            value={kind}
+            onChange={(next) => {
+              setKind(next);
+              setPage(1);
+            }}
+            ariaLabel="Filter unavailable artwork by type"
+            options={[
+              {
+                value: "all",
+                label: `All (${number.format(allCount)})`,
+                shortLabel: `All (${number.format(allCount)})`,
+              },
+              {
+                value: "albums",
+                label: `Albums (${number.format(albumsCount)})`,
+                shortLabel: `Albums (${number.format(albumsCount)})`,
+              },
+              {
+                value: "artists",
+                label: `Artists (${number.format(artistsCount)})`,
+                shortLabel: `Artists (${number.format(artistsCount)})`,
+              },
+            ]}
+          />
+          <ErrorText error={error} />
+          {loading && !data ? (
+            <SkeletonCardList count={3} />
+          ) : !data || data.items.length === 0 ? (
+            <p className="subtle">No unavailable artwork remaining.</p>
+          ) : (
+            <ul className="unavailable-artwork-list">
+              {data.items.map((item) => (
+                <li
+                  key={`${item.kind}:${item.id}`}
+                  className="unavailable-artwork-row"
+                >
+                  <div className="unavailable-artwork-meta">
+                    <span className="unavailable-artwork-kind">
+                      {item.kind === "artists" ? "Artist" : "Album"}
+                    </span>
+                    <div className="unavailable-artwork-text">
+                      <Link
+                        to={`/music/${item.kind}/${encodeURIComponent(item.id)}`}
+                        className="unavailable-artwork-name"
+                        onClick={onClose}
+                      >
+                        {item.name}
+                      </Link>
+                      {item.subtitle && (
+                        <span className="unavailable-artwork-subtitle">
+                          {item.subtitle}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-secondary secondary button"
+                    onClick={() => setPickerTarget(item)}
+                  >
+                    <Icon>image</Icon>
+                    Change artwork
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {total > UNAVAILABLE_PAGE_SIZE && (
+            <div className="unavailable-artwork-pagination">
+              <span className="subtle">
+                Page {number.format(page)} of {number.format(totalPages)}
+              </span>
+              <div className="connection-actions">
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={loading || page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                >
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={loading || page >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          )}
+          <div className="modal-footer">
+            <span className="subtle">
+              {number.format(total)}{" "}
+              {total === 1 ? "item" : "items"} in this view
+            </span>
+            <button type="button" className="secondary" onClick={onClose}>
+              Close
+            </button>
+          </div>
+        </div>
+      </Modal>
+      {pickerTarget && (
+        <ImagePickerModal
+          kind={pickerTarget.kind === "artists" ? "artists" : "albums"}
+          id={pickerTarget.id}
+          entityName={pickerTarget.name}
+          onClose={() => setPickerTarget(null)}
+          onSaved={() => {
+            const resolved = pickerTarget;
+            setData((prev) => {
+              if (!prev) return prev;
+              const nextItems = prev.items.filter(
+                (it) => !(it.kind === resolved.kind && it.id === resolved.id),
+              );
+              const nextCounts = {
+                artists:
+                  resolved.kind === "artists"
+                    ? Math.max(0, prev.counts.artists - 1)
+                    : prev.counts.artists,
+                albums:
+                  resolved.kind === "albums"
+                    ? Math.max(0, prev.counts.albums - 1)
+                    : prev.counts.albums,
+              };
+              const nextTotal =
+                kind === "artists"
+                  ? nextCounts.artists
+                  : kind === "albums"
+                    ? nextCounts.albums
+                    : nextCounts.artists + nextCounts.albums;
+              return {
+                ...prev,
+                items: nextItems,
+                counts: nextCounts,
+                total: nextTotal,
+              };
+            });
+            setReloadTick((t) => t + 1);
+            onResolved?.();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
 export function ArtworkWork({
   work,
   compact = false,
@@ -465,10 +694,47 @@ export function ArtworkWork({
   onRefresh?: () => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
+  const [showUnavailable, setShowUnavailable] = useState(false);
+  const [unavailableCount, setUnavailableCount] = useState(0);
+  const [unavailableTick, setUnavailableTick] = useState(0);
   const toast = useToast();
 
   const serverSync = work.serverSync;
+
+  useEffect(() => {
+    if (compact) return;
+    const onChanged = () => setUnavailableTick((t) => t + 1);
+    window.addEventListener("artwork-updated", onChanged);
+    window.addEventListener("artwork-cache-changed", onChanged);
+    return () => {
+      window.removeEventListener("artwork-updated", onChanged);
+      window.removeEventListener("artwork-cache-changed", onChanged);
+    };
+  }, [compact]);
+
+  useEffect(() => {
+    if (compact) return;
+    let active = true;
+    api
+      .unavailableArtwork({ page_size: 1 })
+      .then((res) => {
+        if (active) setUnavailableCount(res.total);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [
+    compact,
+    work.failed,
+    work.loaded,
+    serverSync?.processed,
+    unavailableTick,
+  ]);
+
   if (compact && !work.total && !serverSync) return null;
+
+  const hasUnavailable = work.failed > 0 || unavailableCount > 0;
 
   const handleBackfill = async () => {
     setBusy(true);
@@ -547,7 +813,7 @@ export function ArtworkWork({
                 : "Library sync active"
               : work.pending
                 ? "In progress"
-                : work.failed
+                : hasUnavailable
                   ? "Finished with unavailable images"
                   : "Complete"}
           </span>
@@ -581,11 +847,34 @@ export function ArtworkWork({
             <Icon>refresh</Icon>
             {busy ? "Refreshing…" : "Refresh missing artwork"}
           </button>
+          {hasUnavailable && (
+            <button
+              type="button"
+              className="btn btn-secondary secondary button"
+              onClick={() => setShowUnavailable(true)}
+            >
+              <Icon>broken_image</Icon>
+              View unavailable images
+              {unavailableCount > 0
+                ? ` (${number.format(unavailableCount)})`
+                : ""}
+            </button>
+          )}
           <Link to="/settings/images" className="btn btn-ghost button">
             <Icon>tune</Icon>Provider order
           </Link>
         </div>
       </div>
+      {showUnavailable && (
+        <UnavailableArtworkModal
+          onClose={() => setShowUnavailable(false)}
+          onResolved={() => {
+            setUnavailableCount((c) => Math.max(0, c - 1));
+            setUnavailableTick((t) => t + 1);
+            void onRefresh?.();
+          }}
+        />
+      )}
     </article>
   );
 }
@@ -652,6 +941,11 @@ export function Activities({
   const toast = useToast();
   const [actionError, setActionError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [showJobUnavailable, setShowJobUnavailable] = useState(false);
+  const [jobUnavailableCount, setJobUnavailableCount] = useState<number | null>(
+    null,
+  );
+  const [jobUnavailableTick, setJobUnavailableTick] = useState(0);
   const handleBackfill = async () => {
     setBusy(true);
     setActionError("");
@@ -671,6 +965,36 @@ export function Activities({
     setIssuesPage(0);
   }, [id]);
   const job = detail.data?.activity;
+  useEffect(() => {
+    setShowJobUnavailable(false);
+    setJobUnavailableCount(null);
+  }, [id]);
+  useEffect(() => {
+    if (job?.kind !== "artwork") return;
+    const onChanged = () => setJobUnavailableTick((t) => t + 1);
+    window.addEventListener("artwork-updated", onChanged);
+    window.addEventListener("artwork-cache-changed", onChanged);
+    return () => {
+      window.removeEventListener("artwork-updated", onChanged);
+      window.removeEventListener("artwork-cache-changed", onChanged);
+    };
+  }, [job?.kind]);
+  useEffect(() => {
+    if (!job || job.kind !== "artwork") {
+      setJobUnavailableCount(null);
+      return;
+    }
+    let active = true;
+    api
+      .unavailableArtwork({ job_id: job.id, page_size: 1 })
+      .then((res) => {
+        if (active) setJobUnavailableCount(res.total);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [job?.id, job?.kind, job?.skipped, jobUnavailableTick]);
   useEffect(() => {
     if (!job || !needsAttention(job) || acknowledgedIds.current.has(job.id)) {
       return;
@@ -1050,7 +1374,34 @@ export function Activities({
                       Refresh missing artwork
                     </button>
                   )}
+                  {job.kind === "artwork" &&
+                    (job.skipped > 0 || (jobUnavailableCount ?? 0) > 0) && (
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() => setShowJobUnavailable(true)}
+                      >
+                        View unavailable images
+                        {jobUnavailableCount !== null &&
+                        jobUnavailableCount > 0
+                          ? ` (${number.format(jobUnavailableCount)})`
+                          : ""}
+                      </button>
+                    )}
                 </div>
+              )}
+              {showJobUnavailable && job.kind === "artwork" && (
+                <UnavailableArtworkModal
+                  jobId={job.id}
+                  onClose={() => setShowJobUnavailable(false)}
+                  onResolved={() => {
+                    setJobUnavailableCount((c) =>
+                      c !== null ? Math.max(0, c - 1) : null,
+                    );
+                    setJobUnavailableTick((t) => t + 1);
+                    void refresh();
+                  }}
+                />
               )}
               {detail.data && detail.data.issues?.length > 0 && (
                 <div>
