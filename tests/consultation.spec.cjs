@@ -2247,10 +2247,11 @@ test.describe("consultation", () => {
     ).toBeVisible();
     await expect(page.locator(".dashboard-grid")).toBeVisible();
   });
-  test("music templates support listening_calendar and listening_milestones, with scoped discovery_ratio and home catalog isolation", async ({
+  test("music templates and home support listening_calendar and listening_milestones, with scoped discovery_ratio and history isolation", async ({
     archive: { page },
   }) => {
-    // 1. Home template catalog MUST NOT contain listening_calendar or listening_milestones
+    // 1. Home template catalog includes listening_calendar and listening_milestones,
+    //    while excluding entity-scoped history
     await page.goto("/dashboard");
     const homeCustomizeBtn = page.getByRole("button", {
       name: "Customize",
@@ -2266,8 +2267,13 @@ test.describe("consultation", () => {
 
     const homeCatalog = page.locator(".widget-catalog-dialog");
     await expect(homeCatalog).toBeVisible();
-    await expect(homeCatalog.getByText("Listening calendar")).toHaveCount(0);
-    await expect(homeCatalog.getByText("Listening milestones")).toHaveCount(0);
+    await expect(
+      homeCatalog.getByRole("button", { name: /Listening calendar/i }),
+    ).toBeVisible();
+    await expect(
+      homeCatalog.getByRole("button", { name: /Listening milestones/i }),
+    ).toBeVisible();
+    await expect(homeCatalog.getByText("Listening history")).toHaveCount(0);
     await homeCatalog.getByRole("button", { name: "Close catalog" }).click();
     await homeToolbar.getByRole("button", { name: "Cancel" }).click();
 
@@ -2439,6 +2445,91 @@ test.describe("consultation", () => {
     ).toHaveCount(0);
   });
 
+  test("Overview supports adding, resizing, saving, and mobile-rendering listening_calendar and listening_milestones", async ({
+    archive: { page },
+  }) => {
+    await page.goto("/dashboard");
+    const homeGrid = page.locator("#dashboard-grid");
+    await expect(homeGrid).toBeVisible();
+
+    await page.getByRole("button", { name: "Customize" }).click();
+    const toolbar = page.getByRole("toolbar", { name: "Customize dashboard" });
+    await expect(toolbar).toBeVisible();
+
+    await toolbar.getByRole("button", { name: "Add widget" }).click();
+    const catalog = page.locator(".widget-catalog-dialog");
+    await catalog.getByRole("button", { name: /Listening calendar/i }).click();
+    await expect(catalog).toBeHidden();
+
+    const calendarWidget = homeGrid.locator(
+      ".dashboard-widget[data-widget-type='listening_calendar']",
+    );
+    await expect(calendarWidget).toBeVisible();
+    await expect(calendarWidget).toHaveClass(/span-6/);
+    await expect(
+      calendarWidget.getByRole("combobox", { name: "Widget period" }),
+    ).toBeVisible();
+
+    await toolbar.getByRole("button", { name: "Add widget" }).click();
+    await catalog.getByRole("button", { name: /Listening milestones/i }).click();
+    await expect(catalog).toBeHidden();
+
+    const milestonesWidget = homeGrid.locator(
+      ".dashboard-widget[data-widget-type='listening_milestones']",
+    );
+    await expect(milestonesWidget).toBeVisible();
+    await expect(milestonesWidget).toHaveClass(/span-6/);
+    await expect(
+      milestonesWidget.getByRole("combobox", { name: "Widget period" }),
+    ).toHaveCount(0);
+
+    // Resize both widgets to span-3 (6 -> 2 -> 3)
+    await calendarWidget.locator(".widget-span-button").click();
+    await expect(calendarWidget).toHaveClass(/span-2/);
+    await calendarWidget.locator(".widget-span-button").click();
+    await expect(calendarWidget).toHaveClass(/span-3/);
+
+    await milestonesWidget.locator(".widget-span-button").click();
+    await expect(milestonesWidget).toHaveClass(/span-2/);
+    await milestonesWidget.locator(".widget-span-button").click();
+    await expect(milestonesWidget).toHaveClass(/span-3/);
+
+    await toolbar.getByRole("button", { name: "Save layout" }).click();
+    await expect(toolbar).toBeHidden();
+
+    await page.reload();
+    const reloadedCal = homeGrid.locator(
+      ".dashboard-widget[data-widget-type='listening_calendar']",
+    );
+    const reloadedMs = homeGrid.locator(
+      ".dashboard-widget[data-widget-type='listening_milestones']",
+    );
+    await expect(reloadedCal).toBeVisible();
+    await expect(reloadedCal).toHaveClass(/span-3/);
+    await expect(
+      reloadedCal.getByText("Listens per day across your archive."),
+    ).toBeVisible();
+    await expect(reloadedCal.locator(".calendar-heatmap")).toBeVisible();
+
+    await expect(reloadedMs).toBeVisible();
+    await expect(reloadedMs).toHaveClass(/span-3/);
+    await expect(
+      reloadedMs.getByText(
+        "Archive-wide first and last listen, streaks, and thresholds reached.",
+      ),
+    ).toBeVisible();
+    await expect(reloadedMs.locator(".milestones-grid")).toBeVisible();
+
+    // Verify Baseline mobile (<= 600px) with zero horizontal overflow
+    await page.setViewportSize({ width: 375, height: 812 });
+    await expect(reloadedCal).toBeVisible();
+    await expect(reloadedMs).toBeVisible();
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth,
+    );
+    expect(overflow).toBe(false);
+  });
+
   test("in-place period, rank-by, and custom dates keep Overview and music page headers mounted without skeletons", async ({
     archive: { page },
   }) => {
@@ -2588,5 +2679,89 @@ test.describe("consultation", () => {
 
     await page.reload();
     await expect(page.getByLabel("Period", { exact: true })).toContainText(/month/i);
+  });
+
+  test("Overview supports adding On this day and Top rated widgets, segmented switching, and mobile baseline", async ({
+    archive: { page },
+  }) => {
+    // Rate an artist on its music page so Top rated has data
+    await page
+      .getByRole("link", { name: "Consultation artist", exact: true })
+      .first()
+      .click();
+    await expect(
+      page.getByRole("heading", { name: "Consultation artist." }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "4.5 stars" }).click();
+
+    await page.goto("/");
+    await expect(page.locator("#total-listens")).toBeVisible();
+
+    await page.getByRole("button", { name: "Customize" }).click();
+    const editToolbar = page.getByRole("toolbar", {
+      name: "Customize dashboard",
+    });
+    await expect(editToolbar).toBeVisible();
+
+    const catalogDialog = page.getByRole("dialog", { name: "Add widget" });
+    await editToolbar.getByRole("button", { name: "Add widget" }).click();
+    await expect(catalogDialog).toBeVisible();
+
+    const onThisDayCard = catalogDialog
+      .locator(".catalog-item-card")
+      .filter({ hasText: "On this day" });
+    await expect(onThisDayCard).toBeVisible();
+    await onThisDayCard.getByRole("button", { name: "Add" }).click();
+
+    await editToolbar.getByRole("button", { name: "Add widget" }).click();
+    await expect(catalogDialog).toBeVisible();
+    const topRatedCard = catalogDialog
+      .locator(".catalog-item-card")
+      .filter({ hasText: "Top rated" });
+    await expect(topRatedCard).toBeVisible();
+    await topRatedCard.getByRole("button", { name: "Add" }).click();
+
+    const onThisDayWidget = page.locator(
+      ".dashboard-widget[data-widget-type='on_this_day']",
+    );
+    const topRatedWidget = page.locator(
+      ".dashboard-widget[data-widget-type='top_rated']",
+    );
+    await expect(onThisDayWidget).toBeVisible();
+    await expect(topRatedWidget).toBeVisible();
+    await expect(
+      onThisDayWidget.locator(".widget-period-override-control"),
+    ).toHaveCount(0);
+
+    await editToolbar.getByRole("button", { name: "Save layout" }).click();
+    await expect(editToolbar).toBeHidden();
+
+    await page.reload();
+    await expect(onThisDayWidget).toBeVisible();
+    await expect(onThisDayWidget.locator("h2")).toHaveText("On this day");
+    await expect(onThisDayWidget).toContainText(/No listens recorded/i);
+
+    await expect(topRatedWidget).toBeVisible();
+    await expect(topRatedWidget.locator("h2")).toHaveText("Top rated");
+    await expect(topRatedWidget).toContainText("Consultation artist");
+    await expect(topRatedWidget).toContainText("4.5");
+
+    await topRatedWidget.getByRole("button", { name: "Albums" }).click();
+    await expect(topRatedWidget).toContainText("No rated albums yet.");
+    await topRatedWidget.getByRole("button", { name: "Tracks" }).click();
+    await expect(topRatedWidget).toContainText("No rated tracks yet.");
+    await topRatedWidget.getByRole("button", { name: "Artists" }).click();
+    await expect(topRatedWidget).toContainText("Consultation artist");
+
+    // Verify mobile baseline (<= 600px) with zero horizontal overflow
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(onThisDayWidget).toBeVisible();
+    await expect(topRatedWidget).toBeVisible();
+    const hasOverflow = await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth >
+        document.documentElement.clientWidth,
+    );
+    expect(hasOverflow).toBe(false);
   });
 });

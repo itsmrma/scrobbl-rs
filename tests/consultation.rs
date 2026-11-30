@@ -2250,27 +2250,39 @@ async fn album_scoped_consultation_aggregations_and_cache_isolation() {
 async fn calendar_milestones_and_discovery_ratio_layout_matrix_validation() {
     let (_dir, state, token) = setup().await;
 
-    // 1. Home template rejects listening_calendar and listening_milestones
+    // 1. Default Home layout does NOT include listening_calendar or listening_milestones,
+    //    but Home template allows adding and saving both.
     let (status, home_layout) = get(&state, &token, "/api/v1/dashboard/layout").await;
     assert_eq!(status, StatusCode::OK);
+    let default_types: Vec<&str> = home_layout["widgets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|w| w["type"].as_str())
+        .collect();
+    assert!(!default_types.contains(&"listening_calendar"));
+    assert!(!default_types.contains(&"listening_milestones"));
 
-    for widget_type in &["listening_calendar", "listening_milestones"] {
-        let mut invalid_home = home_layout.clone();
-        invalid_home["widgets"][0]["type"] = json!(widget_type);
-        let (status, _) = post(
-            &state,
-            Some(&token),
-            Some("test-csrf"),
-            "/api/v1/dashboard/layout",
-            invalid_home,
-        )
-        .await;
-        assert_eq!(
-            status,
-            StatusCode::BAD_REQUEST,
-            "Expected {widget_type} to be rejected on home template"
-        );
-    }
+    let mut valid_home = home_layout.clone();
+    valid_home["widgets"] = json!([
+        { "id": "cal-home", "type": "listening_calendar", "colSpan": 6 },
+        { "id": "ms-home", "type": "listening_milestones", "colSpan": 6 }
+    ]);
+    let (status, saved_home) = post(
+        &state,
+        Some(&token),
+        Some("test-csrf"),
+        "/api/v1/dashboard/layout",
+        valid_home,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(saved_home["widgets"].as_array().unwrap().len(), 2);
+
+    let (status, reloaded_home) = get(&state, &token, "/api/v1/dashboard/layout").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(reloaded_home["widgets"][0]["type"], "listening_calendar");
+    assert_eq!(reloaded_home["widgets"][1]["type"], "listening_milestones");
 
     // 2. Artist template allows listening_calendar, listening_milestones, discovery_ratio
     let (status, artist_layout) =
@@ -2358,7 +2370,7 @@ async fn calendar_milestones_and_discovery_ratio_layout_matrix_validation() {
     assert_eq!(saved_track["widgets"].as_array().unwrap().len(), 2);
 
     // 5. listening_milestones MUST NOT accept period_override (reject with 400 Bad Request)
-    for template_name in &["artist", "album", "track"] {
+    for template_name in &["home", "artist", "album", "track"] {
         let (status, base_layout) = get(
             &state,
             &token,
@@ -3172,4 +3184,349 @@ async fn calendar_long_history_defaults_to_most_recent_active_year_without_faili
     assert!(!days_2012.is_empty());
     assert!(days_2012[0]["date"].as_str().unwrap().starts_with("2012"));
     assert_eq!(cal_2012["total_listens"], 1);
+}
+
+#[tokio::test]
+async fn on_this_day_requires_auth_and_returns_prior_years_in_assigned_calendar() {
+    let (_dir, state, token) = setup().await;
+
+    // Unauthenticated request returns 401
+    let unauth = web::router(state.clone())
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/on-this-day")
+                .header("host", "127.0.0.1:3210")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+    // Build events on today's UTC month-day in current year (excluded) and prior years (included)
+    let now_dt = chrono::Utc::now();
+    let today = now_dt.date_naive();
+    let cur_year = chrono::Datelike::year(&today);
+    let month = chrono::Datelike::month(&today);
+    let day = chrono::Datelike::day(&today);
+    let prev_date = |y: i32| -> chrono::NaiveDate {
+        chrono::NaiveDate::from_ymd_opt(y, month, day)
+            .unwrap_or_else(|| chrono::NaiveDate::from_ymd_opt(y, 2, 28).unwrap())
+    };
+    let d_cur = today;
+    let d_y1 = prev_date(cur_year - 1);
+    let d_y2 = prev_date(cur_year - 2);
+    let ts_for = |d: chrono::NaiveDate, hour: u32| -> i64 {
+        d.and_hms_opt(hour, 0, 0)
+            .unwrap()
+            .and_utc()
+            .timestamp_millis()
+    };
+
+    save(
+        &state.storage,
+        &[
+            // Current year listen: must be excluded from On this day
+            event(
+                1,
+                ts_for(d_cur, 12),
+                Some(180_000),
+                DurationKind::Actual,
+                &[("art-otd-cur", "Current Year Artist")],
+            ),
+            // 1 year ago: 2 counted listens + 1 below-threshold uncounted listen
+            event(
+                2,
+                ts_for(d_y1, 10),
+                Some(180_000),
+                DurationKind::Actual,
+                &[("art-otd-1", "Memory Artist One")],
+            ),
+            event(
+                2,
+                ts_for(d_y1, 11),
+                Some(200_000),
+                DurationKind::Estimated,
+                &[("art-otd-1", "Memory Artist One")],
+            ),
+            event(
+                3,
+                ts_for(d_y1, 12),
+                Some(10_000),
+                DurationKind::Actual,
+                &[("art-otd-uncounted", "Uncounted Artist")],
+            ),
+            // 2 years ago: 1 counted listen
+            event(
+                4,
+                ts_for(d_y2, 15),
+                Some(240_000),
+                DurationKind::Actual,
+                &[("art-otd-2", "Memory Artist Two")],
+            ),
+        ],
+    )
+    .await;
+
+    let (status, body) = get(&state, &token, "/api/v1/on-this-day").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["today"], d_cur.to_string());
+    assert_eq!(body["month_day"], format!("{month:02}-{day:02}"));
+
+    let years = body["years"].as_array().unwrap();
+    if d_y1.month() == month && d_y1.day() == day {
+        assert_eq!(years[0]["year"], cur_year - 1);
+        assert_eq!(years[0]["date"], d_y1.to_string());
+        assert_eq!(years[0]["listens"], 2);
+        assert_eq!(years[0]["actual_ms"], 180_000);
+        assert_eq!(years[0]["estimated_ms"], 200_000);
+        assert_eq!(years[0]["top_tracks"][0]["plays"], 2);
+        assert_eq!(years[0]["top_artists"][0]["name"], "Memory Artist One");
+    }
+
+    // Verify Calendario assegnato boundary via browse::on_this_day_at
+    let mut view = state.storage.read_view().await.unwrap();
+    let tz_now = at("2026-06-15T22:30:00Z");
+    let res = browse::on_this_day_at(&mut view.transaction, tz_now)
+        .await
+        .unwrap();
+    assert_eq!(res.today, "2026-06-15");
+    assert_eq!(res.month_day, "06-15");
+}
+
+#[tokio::test]
+async fn top_rated_requires_auth_and_returns_sorted_entities_with_corrections() {
+    let (_dir, state, token) = setup().await;
+
+    let unauth = web::router(state.clone())
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/top-rated")
+                .header("host", "127.0.0.1:3210")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+    save(
+        &state.storage,
+        &[
+            event(
+                10,
+                at("2025-01-10T10:00:00Z"),
+                Some(180_000),
+                DurationKind::Actual,
+                &[("art-tr-a", "Alpha Artist")],
+            ),
+            event(
+                11,
+                at("2025-01-11T10:00:00Z"),
+                Some(180_000),
+                DurationKind::Actual,
+                &[("art-tr-b", "Beta Artist")],
+            ),
+            event(
+                11,
+                at("2025-01-12T10:00:00Z"),
+                Some(180_000),
+                DurationKind::Actual,
+                &[("art-tr-b", "Beta Artist")],
+            ),
+        ],
+    )
+    .await;
+
+    let art_a: String = sqlx::query_scalar("SELECT id FROM artists WHERE name='Alpha Artist'")
+        .fetch_one(&state.read_db)
+        .await
+        .unwrap();
+    let art_b: String = sqlx::query_scalar("SELECT id FROM artists WHERE name='Beta Artist'")
+        .fetch_one(&state.read_db)
+        .await
+        .unwrap();
+    let alb_a: String = sqlx::query_scalar("SELECT id FROM albums WHERE name='Album 010'")
+        .fetch_one(&state.read_db)
+        .await
+        .unwrap();
+    let trk_a: String = sqlx::query_scalar("SELECT id FROM tracks WHERE title='Track 010'")
+        .fetch_one(&state.read_db)
+        .await
+        .unwrap();
+
+    // Rate art_a 5.0, art_b 4.5, alb_a 4.0, trk_a 5.0 + rename art_a locally
+    let mut tx = state.storage.writer.begin().await.unwrap();
+    sqlx::query("INSERT INTO local_corrections VALUES ('artist', ?, 'rating', '5.0')")
+        .bind(&art_a)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO local_corrections VALUES ('artist', ?, 'name', '\"Alpha Corrected\"')")
+        .bind(&art_a)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO local_corrections VALUES ('artist', ?, 'rating', '4.5')")
+        .bind(&art_b)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO local_corrections VALUES ('album', ?, 'rating', '4.0')")
+        .bind(&alb_a)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO local_corrections VALUES ('track', ?, 'rating', '5.0')")
+        .bind(&trk_a)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let (status, body) = get(&state, &token, "/api/v1/top-rated").await;
+    assert_eq!(status, StatusCode::OK);
+
+    let artists = body["artists"].as_array().unwrap();
+    assert_eq!(artists.len(), 2);
+    assert_eq!(artists[0]["id"], art_a);
+    assert_eq!(artists[0]["name"], "Alpha Corrected");
+    assert_eq!(artists[0]["rating"], 5.0);
+    assert_eq!(artists[0]["plays"], 1);
+    assert_eq!(artists[1]["id"], art_b);
+    assert_eq!(artists[1]["rating"], 4.5);
+    assert_eq!(artists[1]["plays"], 2);
+
+    let albums = body["albums"].as_array().unwrap();
+    assert_eq!(albums.len(), 1);
+    assert_eq!(albums[0]["id"], alb_a);
+    assert_eq!(albums[0]["rating"], 4.0);
+
+    let tracks = body["tracks"].as_array().unwrap();
+    assert_eq!(tracks.len(), 1);
+    assert_eq!(tracks[0]["id"], trk_a);
+    assert_eq!(tracks[0]["rating"], 5.0);
+}
+
+#[tokio::test]
+async fn home_layout_allows_on_this_day_and_top_rated_and_rejects_on_this_day_period_override() {
+    let (_dir, state, token) = setup().await;
+
+    // Default home layout remains unchanged
+    let (status, default_layout) = get(&state, &token, "/api/v1/dashboard/layout").await;
+    assert_eq!(status, StatusCode::OK);
+    let default_types: Vec<&str> = default_layout["widgets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["type"].as_str().unwrap())
+        .collect();
+    assert!(!default_types.contains(&"on_this_day"));
+    assert!(!default_types.contains(&"top_rated"));
+
+    // Reject periodOverride on on_this_day
+    let bad_resp = web::router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/dashboard/layout")
+                .header("host", "127.0.0.1:3210")
+                .header("origin", "http://127.0.0.1:3210")
+                .header("cookie", format!("scrobbl_session={token}"))
+                .header("x-csrf-token", "test-csrf")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "version": 1,
+                        "widgets": [
+                            { "id": "otd", "type": "on_this_day", "colSpan": 3, "periodOverride": "30d" }
+                        ]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_resp.status(), StatusCode::BAD_REQUEST);
+
+    // Accept on_this_day and top_rated on Home
+    let ok_resp = web::router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/dashboard/layout")
+                .header("host", "127.0.0.1:3210")
+                .header("origin", "http://127.0.0.1:3210")
+                .header("cookie", format!("scrobbl_session={token}"))
+                .header("x-csrf-token", "test-csrf")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "version": 1,
+                        "widgets": [
+                            { "id": "otd", "type": "on_this_day", "colSpan": 3 },
+                            { "id": "tr", "type": "top_rated", "colSpan": 3 }
+                        ]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ok_resp.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn overview_global_listening_calendar_and_milestones() {
+    let (_dir, state, token) = setup().await;
+
+    let mut events = Vec::new();
+    for (idx, (day, art_id, art_name, trk_id, trk_name)) in [
+        ("2024-07-01T10:00:00Z", "ov-art-1", "Overview Artist 1", "spotify:track:0000000000000000000031", "Overview Track 1"),
+        ("2024-07-02T10:00:00Z", "ov-art-2", "Overview Artist 2", "spotify:track:0000000000000000000032", "Overview Track 2"),
+        ("2024-07-03T10:00:00Z", "ov-art-1", "Overview Artist 1", "spotify:track:0000000000000000000031", "Overview Track 1"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        events.push(Event {
+            source: "spotify_api",
+            source_key: format!("ov-cal:{idx}"),
+            source_timestamp_ms: at(day),
+            played_at_ms: at(day),
+            listened_ms: Some(180_000),
+            duration_kind: DurationKind::Actual,
+            counted: true,
+            track: parse_track(&json!({
+                "uri": trk_id,
+                "type": "track",
+                "name": trk_name,
+                "duration_ms": 180_000,
+                "album": { "id": format!("ov-alb-{idx}"), "name": format!("Overview Album {idx}"), "images": [] },
+                "artists": [{ "id": art_id, "name": art_name }]
+            }))
+            .unwrap(),
+            raw: json!({}),
+        });
+    }
+    seed(&state, events).await;
+
+    let (status, cal) = get(
+        &state,
+        &token,
+        "/api/v1/consultation/calendar?from=2024-07-01&to=2024-07-03",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(cal["total_listens"], 3);
+    assert_eq!(cal["years"], json!([2024]));
+
+    let (status, ms) = get(&state, &token, "/api/v1/consultation/milestones").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(ms["total_listens"], 3);
+    assert_eq!(ms["longest_streak"]["days"], 3);
+    assert_eq!(ms["first_listen"]["track_title"], "Overview Track 1");
+    assert_eq!(ms["last_listen"]["track_title"], "Overview Track 1");
 }

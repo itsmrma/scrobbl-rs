@@ -219,6 +219,54 @@ pub struct ListeningMilestones {
     pub longest_streak: MilestoneStreak,
     pub current_streak: MilestoneStreak,
 }
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct OnThisDayTrack {
+    pub id: String,
+    pub title: String,
+    pub album_id: Option<String>,
+    pub cover_url: Option<String>,
+    pub plays: i64,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct OnThisDayArtist {
+    pub id: String,
+    pub name: String,
+    pub cover_url: Option<String>,
+    pub plays: i64,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct OnThisDayYear {
+    pub year: i32,
+    pub date: String,
+    pub listens: i64,
+    pub actual_ms: i64,
+    pub estimated_ms: i64,
+    pub unknown_durations: i64,
+    pub top_tracks: Vec<OnThisDayTrack>,
+    pub top_artists: Vec<OnThisDayArtist>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct OnThisDay {
+    pub month_day: String,
+    pub today: String,
+    pub timezone: String,
+    pub years: Vec<OnThisDayYear>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, TS, sqlx::FromRow)]
+pub struct TopRatedItem {
+    pub id: String,
+    pub name: String,
+    pub subtitle: Option<String>,
+    pub cover_url: Option<String>,
+    pub rating: f64,
+    pub plays: i64,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct TopRated {
+    pub artists: Vec<TopRatedItem>,
+    pub albums: Vec<TopRatedItem>,
+    pub tracks: Vec<TopRatedItem>,
+}
 #[derive(Serialize, Deserialize, TS)]
 pub struct NowPlaying {
     pub track_id: Option<String>,
@@ -386,6 +434,12 @@ mod tests {
             MilestoneThreshold::decl(&config),
             MilestoneStreak::decl(&config),
             ListeningMilestones::decl(&config),
+            OnThisDayTrack::decl(&config),
+            OnThisDayArtist::decl(&config),
+            OnThisDayYear::decl(&config),
+            OnThisDay::decl(&config),
+            TopRatedItem::decl(&config),
+            TopRated::decl(&config),
             NowPlaying::decl(&config),
             NowPlayingTiming::decl(&config),
             SpotifyIntervals::decl(&config),

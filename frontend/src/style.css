@@ -180,7 +180,6 @@ h4 {
 
 p {
   margin: 0;
-  max-width: 78ch;
   color: var(--text);
 }
 
@@ -1128,7 +1127,7 @@ input.select-search {
   justify-self: start;
 }
 
-.panel.padded > :is(h2, h3) + p {
+.panel.padded > :is(h2, h3) + p:not(.form-error, .notice-danger, .warning) {
   margin-top: -6px;
 }
 
@@ -2243,6 +2242,9 @@ footer {
   gap: 10px;
 }
 
+.activity-menu .activity-menu-heading {
+  margin-bottom: 0;
+}
 .account-menu,
 .library-tools-menu {
   position: fixed;
@@ -2297,6 +2299,15 @@ footer {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.activity-menu-list:empty {
+  display: none;
+}
+
+.activity-menu-empty {
+  color: var(--muted);
+  font-size: 13px;
 }
 
 .sidebar-job {
@@ -4713,7 +4724,8 @@ dialog.artwork-lightbox {
 }
 
 .activity-context,
-.activity-files {
+.activity-files,
+.activity-detail > div:has(> h3) {
   display: grid;
   gap: 10px;
 }
@@ -4722,7 +4734,6 @@ dialog.artwork-lightbox {
 .activity-files h3 {
   margin: 0;
 }
-
 .activity-report-title {
   display: flex;
   align-items: center;
@@ -4766,7 +4777,7 @@ dialog.artwork-lightbox {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 10px;
+  gap: 4px 12px;
   min-width: 0;
 }
 
@@ -5089,10 +5100,6 @@ dialog.artwork-lightbox {
   margin-top: 0;
 }
 
-.automatic-review-body > :is(ul, p) {
-  max-width: 110ch;
-}
-
 .automatic-review-body > ul {
   display: grid;
   gap: 8px;
@@ -5384,10 +5391,6 @@ dialog.artwork-lightbox {
 .settings-form > form {
   display: grid;
   gap: 14px;
-}
-
-.settings-form p {
-  max-width: none;
 }
 
 /* Grid forms must not stretch their action buttons into full-width slabs. */
