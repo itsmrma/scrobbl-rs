@@ -1,6 +1,7 @@
 import { Select } from "./select";
 import { SpotifyNotice } from "./spotify-status";
 import {
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -27,7 +28,7 @@ import type {
   PeriodComparisonDelta,
 } from "./generated";
 import { api } from "./api";
-import { useLoad } from "./load";
+import { useLoad, useReportRefreshing, WidgetRefreshingProvider } from "./load";
 import { ListenList } from "./listens";
 import { Collage } from "./collage";
 import { ArtworkCredits } from "./image-credit";
@@ -541,6 +542,7 @@ function RankingRows({
   grid = false,
   cardSize = 140,
   bars = false,
+  linkAlbum = true,
 }: {
   items: Ranking[];
   kind: Kind;
@@ -548,6 +550,7 @@ function RankingRows({
   grid?: boolean;
   cardSize?: number;
   bars?: boolean;
+  linkAlbum?: boolean;
 }) {
   const byTime = params.get("sort") === "time";
   const Plays = byTime ? "span" : "strong";
@@ -587,7 +590,16 @@ function RankingRows({
                   : item.subtitle
                     ? `1 track listened (${item.subtitle})`
                     : "Artist"
-                : item.subtitle || (kind === "albums" ? "Album" : "Track")}
+                : kind === "tracks" && linkAlbum && item.album_id && item.subtitle ? (
+                  <Link
+                    className="rank-subtitle-link"
+                    to={musicLink("albums", item.album_id, params)}
+                  >
+                    {item.subtitle}
+                  </Link>
+                ) : (
+                  item.subtitle || (kind === "albums" ? "Album" : "Track")
+                )}
             </small>
           </div>
           {bars && (
@@ -627,6 +639,7 @@ function RankingsPanel({
   standalone = false,
   scrolling = false,
   bars = false,
+  linkAlbum = true,
 }: {
   kind: Kind;
   params: URLSearchParams;
@@ -637,6 +650,7 @@ function RankingsPanel({
   standalone?: boolean;
   scrolling?: boolean;
   bars?: boolean;
+  linkAlbum?: boolean;
 }) {
   const list = useListPreferences(kind === "albums" ? "grid" : "list", kind);
   const cardSizes = [100, 140, 220];
@@ -688,6 +702,7 @@ function RankingsPanel({
     true,
     `rankings:${scrolling ? "scroll" : "page"}:${entityScope}`,
   );
+  useReportRefreshing(result.loading && result.data !== null);
   const update = (patch: Record<string, string>, resetPages = true) => {
     const next = new URLSearchParams(location.search);
     if (resetPages)
@@ -867,6 +882,7 @@ function RankingsPanel({
                 params={params}
                 grid={(!showView && kind === "albums") || list.view === "grid"}
                 bars={bars}
+                linkAlbum={linkAlbum}
               />
             </div>
           )}
@@ -961,6 +977,7 @@ function Chart({
     true,
     `chart:${entityScope}`,
   );
+  useReportRefreshing(result.loading && result.data !== null);
   const [inspected, setInspected] = useState<string | null>(null);
   const byTime = params.get("sort") === "time";
   const buckets = useMemo(
@@ -1519,11 +1536,15 @@ export function RecentListensWidget({
     () => api.history(historyParams!),
     `recent-widget:${historyParams?.toString()}:${preferences.version}`,
     needsFetch && !isPreview,
+    undefined,
+    true,
+    `recent-widget:${entityScopeKey(params)}`,
   );
+  useReportRefreshing(needsFetch && fetched.loading && fetched.data !== null);
   const items = (
     recent !== undefined ? recent : fetched.data?.items || []
   ).slice(0, 5);
-  const isLoading = loading || (needsFetch && fetched.loading);
+  const isLoading = loading || (needsFetch && fetched.loading && !fetched.data);
 
   return (
     <article className="panel padded widget-recent-listens">
@@ -1584,6 +1605,7 @@ export function ListeningCalendarWidget({
     true,
     `calendar:${entityScope}`,
   );
+  useReportRefreshing(result.loading && result.data !== null);
 
   const days = result.data?.days || [];
   const maxCount = useMemo(() => {
@@ -1723,6 +1745,7 @@ export function ListeningMilestonesWidget({
     true,
     `milestones:${entityScope}`,
   );
+  useReportRefreshing(result.loading && result.data !== null);
 
   return (
     <article
@@ -1870,6 +1893,7 @@ export function DiscoveryRatioWidget({
     true,
     `discovery-ratio:${entityScope}`,
   );
+  useReportRefreshing(result.loading && result.data !== null);
 
   return (
     <article
@@ -2487,6 +2511,7 @@ function OverriddenDashboardWidget({
     false,
     `dashboard-override:${widget.id}`,
   );
+  useReportRefreshing(result.loading && result.data !== null);
 
   const loading = !result.data && !result.error;
 
@@ -3241,6 +3266,7 @@ function OverriddenArtistTotalsWidget({
     false,
     `music-totals-override:${kind}:${id}`,
   );
+  useReportRefreshing(result.loading && result.data !== null);
   if (isPreview) {
     return (
       <TotalsWidget
@@ -3351,6 +3377,14 @@ export function Overview({
     false,
     "overview",
   );
+  const [refreshingIds, setRefreshingIds] = useState<Record<string, boolean>>(
+    {},
+  );
+  const setWidgetRefreshing = useCallback((id: string, busy: boolean) => {
+    setRefreshingIds((prev) =>
+      Boolean(prev[id]) === busy ? prev : { ...prev, [id]: busy },
+    );
+  }, []);
 
   const renderWidgetContent = (widget: WidgetConfig) => {
     const widgetParams = getWidgetParams(params, widget.periodOverride);
@@ -3578,12 +3612,28 @@ export function Overview({
             Loading your archive…
           </span>
         )}
-        {layoutEditor.layout.widgets.map((w, index) => (
+        {layoutEditor.layout.widgets.map((w, index) => {
+          const isSharedWidget =
+            !w.periodOverride &&
+            [
+              "totals",
+              "unified_rankings",
+              "top_artists",
+              "top_albums",
+              "top_tracks",
+              "recent_listens",
+            ].includes(w.type);
+          const isRefreshing =
+            (isSharedWidget && result.loading && result.data !== null) ||
+            Boolean(refreshingIds[w.id]);
+          return (
           <div
             key={w.id}
-            className={`dashboard-widget span-${w.colSpan}${layoutEditor.editing ? " editing" : ""}`}
+            className={`dashboard-widget span-${w.colSpan}${layoutEditor.editing ? " editing" : ""}${isRefreshing ? " is-refreshing" : ""}`}
             data-widget-id={w.id}
             data-widget-type={w.type}
+            data-refreshing={isRefreshing ? "true" : undefined}
+            aria-busy={isRefreshing ? "true" : undefined}
             draggable={layoutEditor.editing && !layoutEditor.saving}
             onDragStart={(e) => {
               if (!layoutEditor.editing || layoutEditor.saving) return;
@@ -3631,9 +3681,14 @@ export function Overview({
                 }}
               />
             )}
-            {renderWidgetContent(w)}
+            <WidgetRefreshingProvider
+              onChange={(busy) => setWidgetRefreshing(w.id, busy)}
+            >
+              {renderWidgetContent(w)}
+            </WidgetRefreshingProvider>
           </div>
-        ))}
+          );
+        })}
       </div>
     </>
   );
@@ -3967,6 +4022,7 @@ export function HistoryPage({
     true,
     historyScope,
   );
+  useReportRefreshing(result.loading && result.data !== null);
   const change = (patch: Record<string, string>) =>
     selection.update({
       ...patch,
@@ -4396,6 +4452,14 @@ export function MusicPage({
   const result = isPreview
     ? { data: dummyPreviewPage, error: null, loading: false }
     : apiResult;
+  const [refreshingIds, setRefreshingIds] = useState<Record<string, boolean>>(
+    {},
+  );
+  const setWidgetRefreshing = useCallback((widgetId: string, busy: boolean) => {
+    setRefreshingIds((prev) =>
+      Boolean(prev[widgetId]) === busy ? prev : { ...prev, [widgetId]: busy },
+    );
+  }, []);
 
   const headerSize: HeaderSize = layoutEditor.layout.headerSize ?? "medium";
   const introduction = useRef<HTMLDivElement>(null);
@@ -4502,6 +4566,7 @@ export function MusicPage({
               version={preferences.version}
               scrolling
               bars
+              linkAlbum={false}
             />
           );
         }
@@ -4769,12 +4834,20 @@ export function MusicPage({
             </p>
           </div>
         ) : (
-          layoutEditor.layout.widgets.map((w, index) => (
+          layoutEditor.layout.widgets.map((w, index) => {
+            const isSharedWidget =
+              !w.periodOverride && w.type === "totals" && !isPreview;
+            const isRefreshing =
+              (isSharedWidget && result.loading && result.data !== null) ||
+              Boolean(refreshingIds[w.id]);
+            return (
             <div
               key={w.id}
-              className={`dashboard-widget span-${w.colSpan}${layoutEditor.editing ? " editing" : ""}`}
+              className={`dashboard-widget span-${w.colSpan}${layoutEditor.editing ? " editing" : ""}${isRefreshing ? " is-refreshing" : ""}`}
               data-widget-id={w.id}
               data-widget-type={w.type}
+              data-refreshing={isRefreshing ? "true" : undefined}
+              aria-busy={isRefreshing ? "true" : undefined}
               draggable={layoutEditor.editing && !layoutEditor.saving}
               onDragStart={(e) => {
                 if (!layoutEditor.editing || layoutEditor.saving) return;
@@ -4822,9 +4895,14 @@ export function MusicPage({
                   }}
                 />
               )}
-              {renderMusicWidgetContent(w)}
+              <WidgetRefreshingProvider
+                onChange={(busy) => setWidgetRefreshing(w.id, busy)}
+              >
+                {renderMusicWidgetContent(w)}
+              </WidgetRefreshingProvider>
             </div>
-          ))
+            );
+          })
         )}
       </div>
     </>

@@ -658,7 +658,7 @@ pub async fn dashboard(
         if need_tracks {
             sql.push_str(
                 r#", track_ranks AS (
-                    SELECT t.id, t.title AS name, a.name AS subtitle, a.cover_url, b.plays, b.listened_ms, b.actual_ms, b.estimated_ms, b.unknown_durations
+                    SELECT t.id, t.title AS name, a.name AS subtitle, a.id AS album_id, a.cover_url, b.plays, b.listened_ms, b.actual_ms, b.estimated_ms, b.unknown_durations
                     FROM by_track b JOIN tracks t ON t.id=b.track_id LEFT JOIN albums a ON a.id=t.album_id
                     WHERE b.plays>0
                 )"#,
@@ -678,17 +678,17 @@ pub async fn dashboard(
         }
         if need_artists || need_albums || need_tracks {
             let artists_expr = if need_artists {
-                "(SELECT json_group_array(json_object('id',id,'name',name,'subtitle',subtitle,'cover_url',cover_url,'plays',plays,'listened_ms',listened_ms,'actual_ms',actual_ms,'estimated_ms',estimated_ms,'unknown_durations',unknown_durations,'position',position)) FROM (SELECT *, RANK() OVER (ORDER BY /*PRIMARY*/ DESC) AS position FROM artist_ranks ORDER BY /*ORDER*/ LIMIT 5))"
+                "(SELECT json_group_array(json_object('id',id,'name',name,'subtitle',subtitle,'album_id',NULL,'cover_url',cover_url,'plays',plays,'listened_ms',listened_ms,'actual_ms',actual_ms,'estimated_ms',estimated_ms,'unknown_durations',unknown_durations,'position',position)) FROM (SELECT *, RANK() OVER (ORDER BY /*PRIMARY*/ DESC) AS position FROM artist_ranks ORDER BY /*ORDER*/ LIMIT 5))"
             } else {
                 "json_array()"
             };
             let albums_expr = if need_albums {
-                "(SELECT json_group_array(json_object('id',id,'name',name,'subtitle',subtitle,'cover_url',cover_url,'plays',plays,'listened_ms',listened_ms,'actual_ms',actual_ms,'estimated_ms',estimated_ms,'unknown_durations',unknown_durations,'position',position)) FROM (SELECT *, RANK() OVER (ORDER BY /*PRIMARY*/ DESC) AS position FROM album_ranks ORDER BY /*ORDER*/ LIMIT 5))"
+                "(SELECT json_group_array(json_object('id',id,'name',name,'subtitle',subtitle,'album_id',NULL,'cover_url',cover_url,'plays',plays,'listened_ms',listened_ms,'actual_ms',actual_ms,'estimated_ms',estimated_ms,'unknown_durations',unknown_durations,'position',position)) FROM (SELECT *, RANK() OVER (ORDER BY /*PRIMARY*/ DESC) AS position FROM album_ranks ORDER BY /*ORDER*/ LIMIT 5))"
             } else {
                 "json_array()"
             };
             let tracks_expr = if need_tracks {
-                "(SELECT json_group_array(json_object('id',id,'name',name,'subtitle',subtitle,'cover_url',cover_url,'plays',plays,'listened_ms',listened_ms,'actual_ms',actual_ms,'estimated_ms',estimated_ms,'unknown_durations',unknown_durations,'position',position)) FROM (SELECT *, RANK() OVER (ORDER BY /*PRIMARY*/ DESC) AS position FROM track_ranks ORDER BY /*ORDER*/ LIMIT 5))"
+                "(SELECT json_group_array(json_object('id',id,'name',name,'subtitle',subtitle,'album_id',album_id,'cover_url',cover_url,'plays',plays,'listened_ms',listened_ms,'actual_ms',actual_ms,'estimated_ms',estimated_ms,'unknown_durations',unknown_durations,'position',position)) FROM (SELECT *, RANK() OVER (ORDER BY /*PRIMARY*/ DESC) AS position FROM track_ranks ORDER BY /*ORDER*/ LIMIT 5))"
             } else {
                 "json_array()"
             };

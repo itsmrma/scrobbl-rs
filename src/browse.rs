@@ -175,7 +175,7 @@ pub async fn ranking_page(
     let mut query = consultation::selection_at(conn, filters, false, now).await?;
     query.push(include_str!("ranking-aggregates.sql"));
     // Rank over the entire selection before applying the page boundary.
-    query.push(format!(", ranked AS (SELECT *, RANK() OVER(ORDER BY {primary} DESC) AS position FROM {table}) SELECT json_object('total',(SELECT COUNT(*) FROM ranked),'items',(SELECT json_group_array(json_object('id',id,'name',name,'subtitle',subtitle,'cover_url',cover_url,'plays',plays,'listened_ms',listened_ms,'position',position,'actual_ms',actual_ms,'estimated_ms',estimated_ms,'unknown_durations',unknown_durations)) FROM (SELECT * FROM ranked ORDER BY {primary} {direction},{secondary} {direction},name COLLATE NOCASE,id LIMIT "));
+    query.push(format!(", ranked AS (SELECT *, RANK() OVER(ORDER BY {primary} DESC) AS position FROM {table}) SELECT json_object('total',(SELECT COUNT(*) FROM ranked),'items',(SELECT json_group_array(json_object('id',id,'name',name,'subtitle',subtitle,'album_id',album_id,'cover_url',cover_url,'plays',plays,'listened_ms',listened_ms,'position',position,'actual_ms',actual_ms,'estimated_ms',estimated_ms,'unknown_durations',unknown_durations)) FROM (SELECT * FROM ranked ORDER BY {primary} {direction},{secondary} {direction},name COLLATE NOCASE,id LIMIT "));
     query
         .push_bind(size)
         .push(" OFFSET ")

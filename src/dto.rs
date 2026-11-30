@@ -86,6 +86,7 @@ pub struct Ranking {
     pub id: String,
     pub name: String,
     pub subtitle: Option<String>,
+    pub album_id: Option<String>,
     pub cover_url: Option<String>,
     pub plays: i64,
     pub listened_ms: i64,
