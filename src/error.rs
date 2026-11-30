@@ -13,6 +13,8 @@ pub enum AppError {
     BadRequest(String),
     #[error("Please sign in again.")]
     Unauthorized,
+    #[error("{0}")]
+    InvalidCredentials(String),
     #[error("This request is not allowed.")]
     Forbidden,
     #[error("{0}")]
@@ -36,7 +38,7 @@ impl IntoResponse for AppError {
         let status = match self {
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::BadRequest(_) => StatusCode::BAD_REQUEST,
-            Self::Unauthorized => StatusCode::UNAUTHORIZED,
+            Self::Unauthorized | Self::InvalidCredentials(_) => StatusCode::UNAUTHORIZED,
             Self::Forbidden => StatusCode::FORBIDDEN,
             Self::Conflict(_) => StatusCode::CONFLICT,
             Self::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,

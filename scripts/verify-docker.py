@@ -237,6 +237,20 @@ def main():
             docker("stop", full_container)
             docker("rm", full_container)
             full_container = None
+            # Verify backups succeed in a read-only container even when /tmp is smaller than archive.db.
+            tiny_tmp_container = f"scrobbl-tinytmp-{port}"
+            full_container = tiny_tmp_container
+            docker("run", "-d", "--name", tiny_tmp_container, "--read-only",
+                   "--volume", f"{data}:/data", "--tmpfs", "/tmp:rw,size=64k,mode=1777",
+                   "--publish", f"127.0.0.1:{port}:3210", "--env", f"SCROBBL_EXTERNAL_ORIGIN={origin}", args.image)
+            ready()
+            csrf = request("/api/login", {"username":"owner","password": restored_password})["csrf"]
+            tiny_backup_id = request("/api/v1/recovery", {"kind": "backup"})["id"]
+            wait_asset(tiny_backup_id)
+            assert not unexpected_diff_entries(docker("diff", tiny_tmp_container, capture=True).splitlines())
+            docker("stop", tiny_tmp_container)
+            docker("rm", tiny_tmp_container)
+            full_container = None
             stack("up", "-d", "--pull", "never")
             ready()
             assert hashlib.sha256(download(backup_id)).hexdigest() == package_hash

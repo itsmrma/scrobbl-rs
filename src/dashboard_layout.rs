@@ -88,6 +88,8 @@ impl LayoutTemplate {
                     | "now_playing"
                     | "listening_patterns"
                     | "discovery_ratio"
+                    | "listening_calendar"
+                    | "listening_milestones"
                     | "period_comparison"
             ),
             Self::Artist => matches!(
