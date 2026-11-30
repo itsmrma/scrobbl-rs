@@ -246,6 +246,53 @@ export function StateBadge({ job }: { job: Activity }) {
     </span>
   );
 }
+function progressText(
+  job: Activity,
+  family: ActivityFamily,
+  eta: string,
+): string {
+  const preparingSpotify =
+    job.kind === "spotify_import" &&
+    ["receiving", "inventory", "counting"].includes(job.phase);
+  if (preparingSpotify) {
+    return "Total available after all files are counted";
+  }
+  if (family === "artwork") {
+    return `${number.format(job.processed)} of ${number.format(job.expected_rows || 0)} images checked${eta}`;
+  }
+  if (family === "model_download") {
+    if (job.expected_rows !== null) {
+      return `${bytes(job.processed)} of ${bytes(job.expected_rows)} downloaded${eta}`;
+    }
+    return isActive(job)
+      ? `${bytes(job.processed)} downloaded · ${phaseLabel(job)}…`
+      : `${bytes(job.processed)} downloaded`;
+  }
+  if (family === "recovery") {
+    if (job.expected_rows !== null) {
+      return `${number.format(job.processed)} of ${number.format(job.expected_rows)} steps completed`;
+    }
+    return isActive(job) ? `${phaseLabel(job)}…` : phaseLabel(job);
+  }
+  if (family === "calendar") {
+    if (job.expected_rows !== null) {
+      return `${number.format(job.processed)} of ${number.format(job.expected_rows)} listens recalculated`;
+    }
+    return isActive(job)
+      ? `${phaseLabel(job)}…`
+      : `${number.format(job.processed)} listens recalculated`;
+  }
+  if (job.expected_rows !== null) {
+    return `${number.format(job.processed)} of ${number.format(job.expected_rows)} processed`;
+  }
+  if (job.kind === "spotify_import") {
+    return `${number.format(job.processed)} source rows processed · total unavailable: some files could not be counted`;
+  }
+  return isActive(job)
+    ? `${phaseLabel(job)}… (${number.format(job.processed)} processed)`
+    : `${number.format(job.processed)} source rows processed`;
+}
+
 export function Progress({ job }: { job: Activity }) {
   const sample = useRef({ processed: job.processed, at: Date.now(), rate: 0 });
   const [eta, setEta] = useState("");
@@ -282,35 +329,7 @@ export function Progress({ job }: { job: Activity }) {
     job.kind === "spotify_import" &&
     ["receiving", "inventory", "counting"].includes(job.phase);
   const hasKnownTotal = job.expected_rows !== null && !preparingSpotify;
-  const text = preparingSpotify
-    ? "Total available after all files are counted"
-    : family === "artwork"
-      ? `${number.format(job.processed)} of ${number.format(job.expected_rows || 0)} images checked${eta}`
-      : family === "model_download"
-        ? job.expected_rows !== null
-          ? `${bytes(job.processed)} of ${bytes(job.expected_rows)} downloaded${eta}`
-          : isActive(job)
-            ? `${bytes(job.processed)} downloaded · ${phaseLabel(job)}…`
-            : `${bytes(job.processed)} downloaded`
-        : family === "recovery"
-          ? job.expected_rows !== null
-            ? `${number.format(job.processed)} of ${number.format(job.expected_rows)} steps completed`
-            : isActive(job)
-              ? `${phaseLabel(job)}…`
-              : phaseLabel(job)
-          : family === "calendar"
-            ? job.expected_rows !== null
-              ? `${number.format(job.processed)} of ${number.format(job.expected_rows)} listens recalculated`
-              : isActive(job)
-                ? `${phaseLabel(job)}…`
-                : `${number.format(job.processed)} listens recalculated`
-            : job.expected_rows === null
-              ? job.kind === "spotify_import"
-                ? `${number.format(job.processed)} source rows processed · total unavailable: some files could not be counted`
-                : isActive(job)
-                  ? `${phaseLabel(job)}… (${number.format(job.processed)} processed)`
-                  : `${number.format(job.processed)} source rows processed`
-              : `${number.format(job.processed)} of ${number.format(job.expected_rows)} processed`;
+  const text = progressText(job, family, eta);
   return (
     <div className="activity-progress">
       {isActive(job) &&
