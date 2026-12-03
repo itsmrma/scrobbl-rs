@@ -120,6 +120,10 @@ fn extract_adr_ids(text: &str) -> Vec<String> {
     extract_prefixed_ids(text, &["ADR-"], 4)
 }
 
+fn extract_contract_ids(text: &str) -> Vec<String> {
+    extract_prefixed_ids(text, &["C-"], 2)
+}
+
 fn parse_adr_number(path: &Path) -> String {
     let file_name = path
         .file_name()
@@ -188,6 +192,37 @@ fn load_defined_requirement_ids() -> BTreeSet<String> {
         {
             let first = strip_markdown_code(&cells[0]);
             if is_valid_req_id(&first).is_some() {
+                defined_ids.insert(first);
+            }
+        }
+    }
+    defined_ids
+}
+
+fn load_defined_contract_ids() -> BTreeSet<String> {
+    let contracts_path = design_dir().join("03-communication-contracts.md");
+    let content = fs::read_to_string(&contracts_path).unwrap_or_else(|err| {
+        panic!(
+            "missing communication contracts catalog {}: {err}",
+            contracts_path.display()
+        );
+    });
+
+    let mut defined_ids = BTreeSet::new();
+    let mut in_fence = false;
+    for line in content.lines() {
+        if line.trim_start().starts_with("```") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        if let Some(cells) = parse_table_row(line)
+            && !is_separator_row(&cells)
+        {
+            let first = strip_markdown_code(&cells[0]);
+            if is_valid_contract_id(&first) {
                 defined_ids.insert(first);
             }
         }
@@ -788,6 +823,7 @@ fn communication_contracts_match_server_routes_and_ids_are_unique() {
 #[test]
 fn all_cross_references_in_design_suite_resolve() {
     let defined_ids = load_defined_requirement_ids();
+    let defined_contract_ids = load_defined_contract_ids();
     let defined_adr_nums: BTreeSet<String> = collect_adr_numbers(&collect_adr_markdown_files())
         .into_keys()
         .collect();
@@ -799,6 +835,13 @@ fn all_cross_references_in_design_suite_resolve() {
             assert!(
                 defined_ids.contains(&id),
                 "broken requirement cross-reference `{id}` in {}",
+                file.display()
+            );
+        }
+        for contract_id in extract_contract_ids(&content) {
+            assert!(
+                defined_contract_ids.contains(&contract_id),
+                "broken contract cross-reference `{contract_id}` in {}",
                 file.display()
             );
         }
@@ -1002,4 +1045,152 @@ fn adr_relative_markdown_links_and_fences_are_valid() {
     let adr_files = collect_adr_markdown_files();
     check_relative_links(&adr_files);
     check_balanced_fences(&adr_files);
+}
+
+async fn query_sqlite_user_tables(pool: &sqlx::SqlitePool, label: &str) -> BTreeSet<String> {
+    let rows: Vec<(String,)> = sqlx::query_as(
+        "SELECT name FROM sqlite_master \
+         WHERE type = 'table' \
+           AND name NOT LIKE 'sqlite_%' \
+           AND name != '_sqlx_migrations' \
+         ORDER BY name",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_else(|err| panic!("failed to query sqlite_master for {label}: {err}"));
+
+    rows.into_iter().map(|(name,)| name).collect()
+}
+
+#[tokio::test]
+async fn architecture_design_data_dictionary_matches_real_sqlite_migrations() {
+    let dir = tempfile::tempdir().unwrap_or_else(|err| panic!("tempdir failed: {err}"));
+    let store = scrobbl_rs::storage::open(dir.path())
+        .await
+        .unwrap_or_else(|err| panic!("storage::open failed on temp dir: {err}"));
+
+    let archive_tables = query_sqlite_user_tables(&store.readers, "archive.db").await;
+    let private_tables = query_sqlite_user_tables(&store.private, "private/auth.db").await;
+    assert!(
+        !archive_tables.is_empty(),
+        "expected non-empty archive.db schema after migrations"
+    );
+    assert!(
+        !private_tables.is_empty(),
+        "expected non-empty private/auth.db schema after migrations"
+    );
+
+    let design_path = design_dir().join("02-architecture-and-design.md");
+    let content = fs::read_to_string(&design_path).unwrap_or_else(|err| {
+        panic!(
+            "missing architecture & design document {}: {err}",
+            design_path.display()
+        );
+    });
+    assert!(
+        !content.trim().is_empty(),
+        "architecture & design document {} must not be empty",
+        design_path.display()
+    );
+
+    #[derive(Copy, Clone, Eq, PartialEq)]
+    enum DictSection {
+        None,
+        Archive,
+        Private,
+    }
+
+    let mut section = DictSection::None;
+    let mut doc_archive_tables = BTreeSet::new();
+    let mut doc_private_tables = BTreeSet::new();
+    let mut in_fence = false;
+
+    for (line_idx, line) in content.lines().enumerate() {
+        let line_no = line_idx + 1;
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        if trimmed.starts_with("## ") || trimmed.starts_with("### ") {
+            let lower = trimmed.to_ascii_lowercase();
+            if lower.contains("data dictionary") && lower.contains("archive") {
+                section = DictSection::Archive;
+            } else if lower.contains("data dictionary") && lower.contains("private") {
+                section = DictSection::Private;
+            } else if trimmed.starts_with("## ")
+                || lower.contains("filesystem")
+                || lower.contains("ask projection")
+            {
+                section = DictSection::None;
+            }
+            continue;
+        }
+        if section == DictSection::None {
+            continue;
+        }
+        let Some(cells) = parse_table_row(line) else {
+            continue;
+        };
+        if is_separator_row(&cells) {
+            continue;
+        }
+        let first = strip_markdown_code(&cells[0]);
+        if first.eq_ignore_ascii_case("Table") || first.is_empty() {
+            continue;
+        }
+        assert!(
+            cells.len() >= 6,
+            "Data Dictionary row for `{first}` at {}:{} must have at least 6 columns (Table, Key Attributes & Types, Units & Formats, Constraints, Ownership, Compact Retention / Lifecycle)",
+            design_path.display(),
+            line_no
+        );
+        assert!(
+            cells.iter().all(|c| !c.trim().is_empty()),
+            "Data Dictionary row for `{first}` at {}:{} must have non-empty cells",
+            design_path.display(),
+            line_no
+        );
+
+        match section {
+            DictSection::Archive => {
+                assert!(
+                    doc_archive_tables.insert(first.clone()),
+                    "duplicate archive.db table `{first}` in Data Dictionary at line {line_no}"
+                );
+            }
+            DictSection::Private => {
+                assert!(
+                    doc_private_tables.insert(first.clone()),
+                    "duplicate private/auth.db table `{first}` in Data Dictionary at line {line_no}"
+                );
+            }
+            DictSection::None => unreachable!(),
+        }
+    }
+
+    let missing_archive: Vec<_> = archive_tables.difference(&doc_archive_tables).collect();
+    assert!(
+        missing_archive.is_empty(),
+        "archive.db tables missing from Data Dictionary in 02-architecture-and-design.md: {missing_archive:?}"
+    );
+    let extra_archive: Vec<_> = doc_archive_tables.difference(&archive_tables).collect();
+    assert!(
+        extra_archive.is_empty(),
+        "Data Dictionary lists archive.db tables that do not exist in migrations: {extra_archive:?}"
+    );
+
+    let missing_private: Vec<_> = private_tables.difference(&doc_private_tables).collect();
+    assert!(
+        missing_private.is_empty(),
+        "private/auth.db tables missing from Data Dictionary in 02-architecture-and-design.md: {missing_private:?}"
+    );
+    let extra_private: Vec<_> = doc_private_tables.difference(&private_tables).collect();
+    assert!(
+        extra_private.is_empty(),
+        "Data Dictionary lists private/auth.db tables that do not exist in migrations: {extra_private:?}"
+    );
 }
