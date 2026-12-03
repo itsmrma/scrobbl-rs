@@ -25,6 +25,21 @@ Before handoff, verify the native link appears on the ticket.
 Use the five default triage labels.
 Before triaging, read `docs/agents/triage-labels.md`.
 
+### Language & living documentation
+
+Write **all** documentation, GitHub issues, pull requests, and specifications in
+**English**, matching the UI and code.
+
+- `GLOSSARY.md` at the repo root remains the authoritative domain vocabulary
+  (currently written in Italian). When referencing a glossary concept in English
+  prose, use its clear English equivalent and cite the exact `GLOSSARY.md` term
+  in parentheses or italics on first mention (for example, *compact retention*
+  (*conservazione compatta*) or *listen reconciliation* (*riconciliazione di
+  ascolti*)), following the glossary's `_Avoid_` rules.
+- Treat `docs/design/` (starting at `docs/design/README.md`) as binding project
+  context alongside `GLOSSARY.md` and `docs/adr/`. Keep `cargo test --locked
+  --all-targets` passing, including `tests/doc_consistency.rs`.
+
 ### Domain docs
 
 Use a single-context layout: root `GLOSSARY.md` and `docs/adr/`.
