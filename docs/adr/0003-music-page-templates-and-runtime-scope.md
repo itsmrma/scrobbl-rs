@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-10-30
-- **Related:** `FR-17`, `FR-20`, `FR-22`, `QR-14`, `ADR-0002`, `ADR-0004`, `ADR-0006`
+- **Related:** `FR-17`, `FR-20`, `FR-22`, `QR-14`, `C-22`, `C-25`, `C-26`, `C-27`, `C-31`, `ADR-0002`, `ADR-0004`, `ADR-0006`
 
 ## Context
 

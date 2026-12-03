@@ -36,9 +36,17 @@ Write **all** documentation, GitHub issues, pull requests, and specifications in
   in parentheses or italics on first mention (for example, *compact retention*
   (*conservazione compatta*) or *listen reconciliation* (*riconciliazione di
   ascolti*)), following the glossary's `_Avoid_` rules.
-- Treat `docs/design/` (starting at `docs/design/README.md`) as binding project
-  context alongside `GLOSSARY.md` and `docs/adr/`. Keep `cargo test --locked
-  --all-targets` passing, including `tests/doc_consistency.rs`.
+- Treat `docs/design/` (starting at [`docs/design/README.md`](docs/design/README.md)) as binding project
+  context alongside [`GLOSSARY.md`](GLOSSARY.md) and [`docs/adr/`](docs/adr/).
+
+### Two-Way Loop (Living Documentation)
+
+Design documents and code stay synchronized through a strict two-way loop:
+
+1. **Read before changing:** Consult the relevant requirements (`FR-xx`/`QR-xx`), architecture & data model, communication contracts (`C-xx`), and ADRs in `docs/design/` and `docs/adr/` before planning or editing behavior.
+2. **Never silently guess on gaps:** When an ambiguity, missing contract, or undocumented edge case surfaces, do not invent behavior silently—record an open question on the issue or update the requirement, contract, or ADR **before** writing code.
+3. **Update docs in the same PR:** Any PR that changes HTTP routes, SQLite schemas, state machines, or architectural decisions must update the corresponding `docs/design/` files (including `04-traceability.md`) and `docs/adr/` records in the same PR.
+4. **Verify locally:** Run `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, and `cargo test --locked --all-targets` (which enforces `tests/doc_consistency.rs`) before handoff.
 
 ### Domain docs
 

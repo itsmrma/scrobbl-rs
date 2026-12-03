@@ -144,6 +144,16 @@ Building with `--no-default-features` skips the llama.cpp runtime for faster bui
 
 Before changing routes, SQLite access, Ask, outbound HTTP or frontend code, read the [security and anti-slop guardrails](docs/agents/security.md). The [development map](https://github.com/itsmrma/scrobbl-rs/issues/1) records release scope and future work.
 
+## Documentation
+
+- [**Living Design Suite**](docs/design/README.md) — entry point and reading order for the project design docs:
+  1. [**Requirements Catalog**](docs/design/01-requirements.md) (`FR-xx`, `QR-xx`, `CON-xx`, `ASM-xx`, `OUT-xx`)
+  2. [**Architecture, Data Model & Behavioral Views**](docs/design/02-architecture-and-design.md)
+  3. [**Communication Contracts**](docs/design/03-communication-contracts.md) (`C-xx`)
+  4. [**Traceability Matrix & Incremental Workflow**](docs/design/04-traceability.md)
+- [**Architecture Decision Records**](docs/adr/) — structured `NNNN-title.md` architectural decisions.
+- [**Domain Glossary**](GLOSSARY.md) — authoritative domain vocabulary and `_Avoid_` rules.
+
 ## Scope
 
 Live Spotify collection needs an owner-created Spotify app and a private server. Spotify's API exposes only recent history, so the extended-history import reconstructs the past. Maloja/Last.fm imports, scheduled backups and public hosting are future work. Podcasts, audiobooks and multiple owners per installation are outside the current design.
