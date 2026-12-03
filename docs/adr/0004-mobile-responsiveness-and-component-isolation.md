@@ -1,16 +1,28 @@
-# Responsività mobile e isolamento a container dei componenti
+# ADR-0004: Mobile Responsiveness and Widget Container Isolation
 
-L'adozione della dashboard modulare (ADR 0002) e dei template per le pagine musicali (ADR 0003) ha introdotto widget ricomponibili e dinamici. Per garantire che la consultazione sia fruibile, coerente ed ergonomica su qualsiasi formato di schermo e dispositivo touch, vengono formalizzati i principi di "Baseline mobile" e "Isolamento a container del widget", eliminando fragili media query globali in conflitto e definendo comportamenti deterministici per il cassetto di navigazione, i widget e la modalità di modifica.
+- **Status:** Accepted (partially superseded by ADR-0006)
+- **Date:** 2026-11-01
+- **Related:** `FR-13`, `FR-17`, `QR-13`, `QR-14`, `ADR-0002`, `ADR-0003`, `ADR-0006`
 
-L'adattamento responsive interno dei widget deve avvenire unicamente attraverso container queries (`@container`), sfruttando `container-type: inline-size` dichiarato sui pannelli della griglia. La disposizione degli elementi interni (metriche statistiche, grafici, griglie secondarie) risponde allo spazio effettivo assegnato al widget nel layout e non alla dimensione complessiva della finestra del browser. Vengono rimosse le media query globali della viewport che interferivano con i widget containerizzati o imponevano disposizioni rigide e disallineate.
+## Context
 
-Su schermi stretti (≤ 600px), l'interfaccia applica i requisiti vincolanti della "Baseline mobile":
-- **Flusso a colonna singola:** La griglia della dashboard e le sezioni dei widget collassano a colonna singola (`grid-template-columns: 1fr;`), azzerando qualsiasi scroll orizzontale della pagina.
-- **Allineamento naturale a sinistra:** I widget statistici (in particolare Totals) abbandonano disposizioni orizzontali forzate o allineamenti numerici a destra; il valore metrico (`> strong`, dimensione 28px su mobile) siede direttamente sotto l'etichetta (`> span`) e sopra le note descrittive (`> small`), con allineamento naturale a sinistra per garantire una scansione visiva immediata.
-- **Ergonomia touch:** Tutti i pulsanti, i controlli interattivi e i trigger dei menu a tendina rispettano il target minimo di tocco di 44px (`min-width: 44px; min-height: 44px;`), espandendosi all'intera larghezza (100%) quando collocati nelle intestazioni o nelle barre dei filtri.
+Modular dashboards (`ADR-0002`) and music page templates (`ADR-0003`) introduced composable widgets whose rendered width depends on both grid span and viewport size. Conflicting global viewport media queries caused layout breakage, horizontal overflow, and undersized touch controls on mobile devices ([Spec #133](https://github.com/itsmrma/scrobbl-rs/issues/133), Tickets `#135`–`#138`).
 
-Per viewport inferiori a 900px, la barra laterale di navigazione diventa un drawer modale a comparsa. Il drawer garantisce uno scorrimento verticale continuo (`overflow-y: auto; -webkit-overflow-scrolling: touch;`), con sezioni di navigazione e piè di pagina non comprimibili (`flex-shrink: 0;`), prevenendo il troncamento dei contenuti sui display verticalmente ridotti. Nella sezione Now Playing, il pulsante per espandere l'artwork in miniatura (`.now-expand-toggle`) rimane pienamente accessibile, visibile (`opacity: 1`) e dimensionato per il tocco (44px), permettendo l'apertura e la chiusura della copertina espansa all'interno del cassetto scorrevole.
+## Alternatives
 
-Nella modalità di modifica della dashboard su schermi mobili (≤ 600px), i selettori di ampiezza a colonna multipla (`.widget-span-button`, `.span-control`) vengono nascosti (`display: none !important;`), poiché l'intera griglia è già vincolata a colonna singola e l'impostazione di span multipli risulterebbe inefficace e ingannevole. La toolbar di modifica e i pulsanti di azione si dispongono verticalmente a piena larghezza, mentre i controlli interni al widget riordinano il pulsante di rimozione e collocano il selettore di periodo dedicato su una riga al 100% della larghezza.
+- **Global viewport media queries per widget:** Maintain window-width breakpoints for every widget and span combination. Rejected because widgets inside narrow desktop spans (`span 2`) cannot adapt using window width alone.
+- **Desktop-only grid with horizontal scrolling on mobile:** Rejected as incompatible with mobile usability.
 
-Riferimento: [Spec #133](https://github.com/itsmrma/scrobbl-rs/issues/133), [Ticket #135](https://github.com/itsmrma/scrobbl-rs/issues/135), [Ticket #136](https://github.com/itsmrma/scrobbl-rs/issues/136), [Ticket #137](https://github.com/itsmrma/scrobbl-rs/issues/137), [Ticket #138](https://github.com/itsmrma/scrobbl-rs/issues/138).
+## Decision
+
+Formalize *widget container isolation* (*isolamento a container del widget*) and the *mobile baseline* (*baseline mobile*):
+
+1. **Container-query widget adaptation:** Adapt internal widget layouts exclusively via CSS container queries (`@container`) using `container-type: inline-size` on grid panels, removing conflicting global viewport media queries.
+2. **Mobile baseline (`<= 600px`):** Collapse grids to a single column (`grid-template-columns: 1fr;`) with zero horizontal overflow; align metric values naturally to the left directly under labels and above notes (`> strong` at `28px`, `> span`, `> small`); enforce `44px` minimum touch targets (`min-width: 44px; min-height: 44px;`), originally expanding header/filter buttons to `100%` width. *(Note: the `100%` width header button expansion and `28px` single-column Totals stacking were subsequently superseded by `ADR-0006`.)*
+3. **Navigation drawer (`< 900px`):** Render the sidebar as a modal drawer with continuous vertical scrolling (`overflow-y: auto; -webkit-overflow-scrolling: touch;`), non-shrinking navigation/footer sections (`flex-shrink: 0;`), and a visible `44px` `.now-expand-toggle` button for Now Playing artwork.
+4. **Mobile dashboard edit mode (`<= 600px`):** Hide multi-column span selectors (`.widget-span-button`, `.span-control`) and arrange edit toolbars and dedicated period selectors cleanly at full width.
+
+## Consequences
+
+- **Positive:** Deterministic widget responsiveness across both narrow desktop spans and mobile screens, ergonomic `44px` touch targets, and zero horizontal overflow.
+- **Negative:** Every widget must maintain `@container` layout rules; two mobile rules (full-width header buttons and stacked `28px` Totals metrics) consumed excessive vertical space and were refined in `ADR-0006`.

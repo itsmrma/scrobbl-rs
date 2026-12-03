@@ -1,5 +1,27 @@
-# Layout modulare della dashboard e persistenza su SQLite
+# ADR-0002: Modular Dashboard Layout and SQLite Persistence
 
-La pagina principale di consultazione (Overview) evolve da una vista fissa e monolitica a una griglia a 6 colonne di widget modulari e componibili. Il layout configurato dall'utente (visibilità, ordinamento, dimensione tra span 2, 3, 4, 6 e blocco opzionale del periodo) viene salvato centralmente nella tabella `settings` del database SQLite dell'archivio (chiave `dashboard_layout`), anziché nel solo `localStorage` del browser. Questa scelta garantisce che la consultazione sia sincronizzata e identica su tutti i dispositivi dell'utente (desktop, tablet, mobile), pur mantenendo un layout di fabbrica deterministico come fallback.
+- **Status:** Accepted (refined by ADR-0006)
+- **Date:** 2026-10-30
+- **Related:** `FR-13`, `FR-14`, `QR-13`, `QR-14`, `ADR-0003`, `ADR-0004`, `ADR-0006`
 
-L'endpoint `/api/dashboard` viene esteso per accettare una query parametrizzata dei widget visibili, eseguendo solo le sotto-query SQL necessarie e riducendo il tempo di scansione del database. Ciascun widget dichiara `container-type: inline-size` per adattare la propria tipografia interna alla larghezza assegnata, collassando a colonna singola su schermi stretti (< 600px). I widget, i grafici e la modalità di modifica mantengono rigorosamente i token visivi, il tinting OKLab e i componenti documentati in `DESIGN.md`. Riferimento: [Spec #116](https://github.com/itsmrma/scrobbl-rs/issues/116).
+## Context
+
+The primary consultation page (**Overview**) evolved from a fixed, monolithic view into a customizable analytics surface. To keep the layout synchronized across desktop, tablet, and mobile devices while minimizing unnecessary database scans, the dashboard needed a modular grid persisted centrally ([Spec #116](https://github.com/itsmrma/scrobbl-rs/issues/116)).
+
+## Alternatives
+
+- **Fixed monolithic dashboard:** Keep a hardcoded layout. Rejected because owners cannot hide, reorder, or resize widgets to match their consultation habits.
+- **Browser `localStorage` persistence:** Store widget layout only in client browser storage. Rejected because layout preferences would diverge across devices for the single owner (`CON-01`).
+
+## Decision
+
+Implement **Overview** as a 6-column modular grid of composable widgets persisted in SQLite:
+
+1. Store the user-configured layout (widget visibility, ordering, column span among `2`, `3`, `4`, `6`, and optional period lock) in the `settings` table (`dashboard_layout` key) of `archive.db`, with a deterministic factory layout fallback (refined by `ADR-0006` to exclude Now Playing from the default factory layout).
+2. Extend `/api/dashboard` to accept a parameterized query of visible widgets, executing only the required SQL sub-queries and reducing database scan time.
+3. Declare `container-type: inline-size` on each widget so internal typography adapts to its assigned width, collapsing to a single column on narrow screens (`<= 600px`), while preserving the visual tokens, OKLab tinting, and components documented in [`DESIGN.md`](../../DESIGN.md).
+
+## Consequences
+
+- **Positive:** Synchronized Overview layout across all owner devices, lower query cost when widgets are hidden, and a reusable grid foundation extended by `ADR-0003`.
+- **Negative:** Requires optimistic concurrency revision checks on layout saves and container-aware CSS for every widget.
