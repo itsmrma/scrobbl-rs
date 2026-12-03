@@ -1194,3 +1194,216 @@ async fn architecture_design_data_dictionary_matches_real_sqlite_migrations() {
         "Data Dictionary lists private/auth.db tables that do not exist in migrations: {extra_private:?}"
     );
 }
+
+#[test]
+fn behavioral_views_in_architecture_design_are_complete_and_valid() {
+    let design_path = design_dir().join("02-architecture-and-design.md");
+    let content = fs::read_to_string(&design_path).unwrap_or_else(|err| {
+        panic!(
+            "missing architecture & design document {}: {err}",
+            design_path.display()
+        );
+    });
+
+    let behavioral_start = content
+        .find("\n## 5. Behavioral Views")
+        .or_else(|| content.find("\n## Behavioral Views"))
+        .unwrap_or_else(|| {
+            panic!(
+                "{} must contain a `## 5. Behavioral Views` section",
+                design_path.display()
+            );
+        });
+    let behavioral_section = &content[behavioral_start..];
+
+    // Parse mermaid blocks and markdown tables within `## 5. Behavioral Views`,
+    // grouped by `###` subsections.
+    let mut state_diagrams = Vec::new();
+    let mut sequence_diagrams = Vec::new();
+    let mut flowcharts = Vec::new();
+    let mut current_subsection = String::new();
+    let mut subsection_tables: BTreeMap<String, Vec<Vec<Vec<String>>>> = BTreeMap::new();
+    let mut subsection_text: BTreeMap<String, String> = BTreeMap::new();
+
+    let mut in_mermaid = false;
+    let mut in_other_fence = false;
+    let mut current_mermaid = String::new();
+    let mut current_table: Vec<Vec<String>> = Vec::new();
+
+    let flush_table =
+        |current_table: &mut Vec<Vec<String>>,
+         current_subsection: &str,
+         subsection_tables: &mut BTreeMap<String, Vec<Vec<Vec<String>>>>| {
+            if !current_table.is_empty() {
+                subsection_tables
+                    .entry(current_subsection.to_owned())
+                    .or_default()
+                    .push(std::mem::take(current_table));
+            }
+        };
+
+    for line in behavioral_section.lines() {
+        let trimmed = line.trim_start();
+        if !in_mermaid && !in_other_fence && trimmed.starts_with("```mermaid") {
+            flush_table(
+                &mut current_table,
+                &current_subsection,
+                &mut subsection_tables,
+            );
+            in_mermaid = true;
+            current_mermaid.clear();
+            continue;
+        }
+        if in_mermaid {
+            if trimmed.starts_with("```") {
+                in_mermaid = false;
+                let block = std::mem::take(&mut current_mermaid);
+                let first_non_empty = block
+                    .lines()
+                    .map(str::trim)
+                    .find(|l| !l.is_empty())
+                    .unwrap_or("");
+                assert!(
+                    !first_non_empty.is_empty(),
+                    "empty mermaid block in {} under `{current_subsection}`",
+                    design_path.display()
+                );
+                if first_non_empty.starts_with("stateDiagram-v2") {
+                    state_diagrams.push((current_subsection.clone(), block));
+                } else if first_non_empty.starts_with("sequenceDiagram") {
+                    sequence_diagrams.push((current_subsection.clone(), block));
+                } else if first_non_empty.starts_with("flowchart") {
+                    flowcharts.push((current_subsection.clone(), block));
+                }
+            } else {
+                current_mermaid.push_str(line);
+                current_mermaid.push('\n');
+            }
+            continue;
+        }
+
+        if trimmed.starts_with("```") {
+            in_other_fence = !in_other_fence;
+            continue;
+        }
+        if in_other_fence {
+            continue;
+        }
+
+        if trimmed.starts_with("### ") {
+            flush_table(
+                &mut current_table,
+                &current_subsection,
+                &mut subsection_tables,
+            );
+            current_subsection = trimmed.trim_start_matches("### ").trim().to_owned();
+            continue;
+        }
+
+        if !current_subsection.is_empty() {
+            let entry = subsection_text
+                .entry(current_subsection.clone())
+                .or_default();
+            entry.push_str(line);
+            entry.push('\n');
+        }
+
+        if let Some(cells) = parse_table_row(line) {
+            if !is_separator_row(&cells) {
+                current_table.push(cells);
+            }
+        } else {
+            flush_table(
+                &mut current_table,
+                &current_subsection,
+                &mut subsection_tables,
+            );
+        }
+    }
+    flush_table(
+        &mut current_table,
+        &current_subsection,
+        &mut subsection_tables,
+    );
+
+    assert!(
+        state_diagrams.len() >= 3,
+        "expected at least 3 `stateDiagram-v2` blocks in Behavioral Views, found {}",
+        state_diagrams.len()
+    );
+    for (subsec, _) in &state_diagrams {
+        let tables = subsection_tables.get(subsec).unwrap_or_else(|| {
+            panic!("state machine `{subsec}` must include a (State, Event) transition table");
+        });
+        let has_transition_table = tables.iter().any(|rows| {
+            let Some(header) = rows.first() else {
+                return false;
+            };
+            let header_lower: Vec<String> = header.iter().map(|c| c.to_ascii_lowercase()).collect();
+            let has_state = header_lower.iter().any(|c| c.contains("state"));
+            let has_event = header_lower.iter().any(|c| c.contains("event"));
+            let has_rejected_or_ignored = rows.iter().skip(1).any(|row| {
+                let joined = row.join(" ").to_ascii_lowercase();
+                joined.contains("ignored")
+                    || joined.contains("rejected")
+                    || joined.contains("no-op")
+            });
+            has_state && has_event && rows.len() >= 5 && has_rejected_or_ignored
+        });
+        assert!(
+            has_transition_table,
+            "state machine `{subsec}` must have an exhaustive `(State, Event)` transition table explicitly documenting ignored or rejected events"
+        );
+    }
+
+    assert!(
+        sequence_diagrams.len() >= 4,
+        "expected at least 4 `sequenceDiagram` blocks in Behavioral Views, found {}",
+        sequence_diagrams.len()
+    );
+    for (subsec, block) in &sequence_diagrams {
+        let has_error_branch = block
+            .lines()
+            .map(str::trim_start)
+            .any(|l| l.starts_with("alt ") || l.starts_with("opt "));
+        assert!(
+            has_error_branch,
+            "sequence diagram `{subsec}` must include at least one `alt` or `opt` failure/alternative branch"
+        );
+        let text = subsection_text
+            .get(subsec)
+            .map(String::as_str)
+            .unwrap_or("");
+        assert!(
+            !extract_concrete_req_ids(text).is_empty() && !extract_contract_ids(text).is_empty(),
+            "sequence diagram `{subsec}` must reference requirement IDs (`FR-xx`/`QR-xx`) and contract IDs (`C-xx`)"
+        );
+    }
+
+    assert!(
+        !flowcharts.is_empty(),
+        "expected at least 1 `flowchart` block for the counting & reconciliation algorithm in Behavioral Views"
+    );
+
+    let lower = behavioral_section.to_ascii_lowercase();
+    for required in [
+        "bootstatus",
+        "queued",
+        "running",
+        "waiting",
+        "completed",
+        "failed",
+        "cancelled",
+        "30",
+        "actual",
+        "estimated",
+        "unknown",
+        "assigned calendar",
+        "trash",
+    ] {
+        assert!(
+            lower.contains(required),
+            "Behavioral Views section must document `{required}`"
+        );
+    }
+}
