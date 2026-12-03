@@ -435,3 +435,280 @@ fn all_mermaid_fences_in_design_suite_are_balanced() {
         assert!(!in_fence, "unclosed code fence in {}", file.display());
     }
 }
+
+fn is_valid_contract_id(id: &str) -> bool {
+    let Some(num) = id.strip_prefix("C-") else {
+        return false;
+    };
+    num.len() >= 2 && num.chars().all(|ch| ch.is_ascii_digit())
+}
+
+fn skip_ws_and_comments(bytes: &[u8], mut idx: usize) -> usize {
+    while idx < bytes.len() {
+        if bytes[idx].is_ascii_whitespace() {
+            idx += 1;
+        } else if bytes[idx..].starts_with(b"//") {
+            while idx < bytes.len() && bytes[idx] != b'\n' {
+                idx += 1;
+            }
+        } else {
+            break;
+        }
+    }
+    idx
+}
+
+fn extract_methods_from_handler_expr(expr: &str) -> BTreeSet<String> {
+    let mut methods = BTreeSet::new();
+    for (needle, method) in [
+        ("get(", "GET"),
+        ("post(", "POST"),
+        ("put(", "PUT"),
+        ("patch(", "PATCH"),
+        ("delete(", "DELETE"),
+    ] {
+        let mut search_from = 0;
+        while let Some(rel) = expr[search_from..].find(needle) {
+            let start = search_from + rel;
+            let before_ok = start == 0
+                || !expr[..start]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == ':');
+            if before_ok {
+                methods.insert(method.to_owned());
+            }
+            search_from = start + needle.len();
+        }
+    }
+    methods
+}
+
+fn extract_routes_from_source(source: &str) -> BTreeSet<(String, String)> {
+    let mut routes = BTreeSet::new();
+    let bytes = source.as_bytes();
+    let mut cursor = 0;
+
+    while let Some(rel) = source[cursor..].find(".route(") {
+        let call_start = cursor + rel + ".route(".len();
+        let mut idx = skip_ws_and_comments(bytes, call_start);
+        if idx >= bytes.len() || bytes[idx] != b'"' {
+            cursor = call_start;
+            continue;
+        }
+        idx += 1;
+        let path_start = idx;
+        while idx < bytes.len() && bytes[idx] != b'"' {
+            if bytes[idx] == b'\\' {
+                idx += 2;
+            } else {
+                idx += 1;
+            }
+        }
+        let path = &source[path_start..idx];
+        idx += 1; // closing quote
+        idx = skip_ws_and_comments(bytes, idx);
+        if idx < bytes.len() && bytes[idx] == b',' {
+            idx += 1;
+        }
+
+        // Balance parentheses to find the end of `.route(...)`.
+        let expr_start = idx;
+        let mut depth = 1usize;
+        let mut in_string = false;
+        while idx < bytes.len() && depth > 0 {
+            let b = bytes[idx];
+            if in_string {
+                if b == b'\\' {
+                    idx += 2;
+                    continue;
+                }
+                if b == b'"' {
+                    in_string = false;
+                }
+                idx += 1;
+                continue;
+            }
+            if b == b'"' {
+                in_string = true;
+            } else if bytes[idx..].starts_with(b"//") {
+                while idx < bytes.len() && bytes[idx] != b'\n' {
+                    idx += 1;
+                }
+                continue;
+            } else if b == b'(' {
+                depth += 1;
+            } else if b == b')' {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            idx += 1;
+        }
+
+        let handler_expr = &source[expr_start..idx];
+        if path.starts_with("/api/") || path.starts_with("/auth/") {
+            let methods = extract_methods_from_handler_expr(handler_expr);
+            assert!(
+                !methods.is_empty(),
+                "could not determine HTTP methods for route `{path}` in handler `{handler_expr}`"
+            );
+            for method in methods {
+                routes.insert((method, path.to_owned()));
+            }
+        }
+        cursor = idx;
+    }
+
+    routes
+}
+
+fn extract_server_api_routes() -> BTreeSet<(String, String)> {
+    let root = repo_root();
+    let mut routes = BTreeSet::new();
+    for rel in ["src/boot.rs", "src/web.rs"] {
+        let path = root.join(rel);
+        let content = fs::read_to_string(&path)
+            .unwrap_or_else(|err| panic!("failed to read {}: {err}", path.display()));
+        routes.extend(extract_routes_from_source(&content));
+    }
+    routes
+}
+
+#[test]
+fn communication_contracts_match_server_routes_and_ids_are_unique() {
+    let contracts_path = design_dir().join("03-communication-contracts.md");
+    let content = fs::read_to_string(&contracts_path).unwrap_or_else(|err| {
+        panic!(
+            "missing communication contracts document {}: {err}",
+            contracts_path.display()
+        );
+    });
+    assert!(
+        !content.trim().is_empty(),
+        "communication contracts document {} must not be empty",
+        contracts_path.display()
+    );
+
+    let server_routes = extract_server_api_routes();
+    assert!(
+        !server_routes.is_empty(),
+        "expected non-empty /api/ and /auth/ routes from src/boot.rs and src/web.rs"
+    );
+
+    let mut seen_ids = BTreeSet::new();
+    let mut documented_http_routes = BTreeSet::new();
+    let mut in_fence = false;
+    let mut in_outbound_section = false;
+
+    for (line_idx, line) in content.lines().enumerate() {
+        let line_no = line_idx + 1;
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        if trimmed.starts_with("## ") {
+            in_outbound_section = trimmed.to_ascii_lowercase().contains("outbound");
+            continue;
+        }
+
+        let Some(cells) = parse_table_row(line) else {
+            continue;
+        };
+        if is_separator_row(&cells) {
+            continue;
+        }
+        let first = strip_markdown_code(&cells[0]);
+        if !is_valid_contract_id(&first) {
+            continue;
+        }
+
+        assert!(
+            seen_ids.insert(first.clone()),
+            "duplicate contract ID {first} at {}:{}",
+            contracts_path.display(),
+            line_no
+        );
+
+        if in_outbound_section {
+            assert!(
+                cells.len() >= 6,
+                "{first} at line {line_no} in outbound contracts must have at least 6 columns"
+            );
+            assert!(
+                cells.iter().all(|c| !c.trim().is_empty()),
+                "{first} at line {line_no} must have non-empty cells"
+            );
+            let req_refs = extract_concrete_req_ids(cells.last().map_or("", String::as_str));
+            assert!(
+                req_refs
+                    .iter()
+                    .any(|id| id.starts_with("FR-") || id.starts_with("QR-")),
+                "{first} at line {line_no} must reference at least one FR-xx or QR-xx"
+            );
+            continue;
+        }
+
+        assert!(
+            cells.len() >= 7,
+            "{first} at line {line_no} must have at least 7 columns (ID, Method(s), Path, Caller & Auth / CSRF, DTO, Error Codes, Requirements)"
+        );
+        assert!(
+            cells.iter().all(|c| !c.trim().is_empty()),
+            "{first} at line {line_no} must have non-empty cells"
+        );
+
+        let methods_cell = strip_markdown_code(&cells[1]);
+        let path_cell = strip_markdown_code(&cells[2]);
+        assert!(
+            path_cell.starts_with("/api/") || path_cell.starts_with("/auth/"),
+            "{first} at line {line_no} has invalid HTTP contract path `{path_cell}`"
+        );
+
+        let req_refs = extract_concrete_req_ids(&cells[6]);
+        assert!(
+            req_refs
+                .iter()
+                .any(|id| id.starts_with("FR-") || id.starts_with("QR-")),
+            "{first} at line {line_no} must reference at least one FR-xx or QR-xx"
+        );
+
+        let mut method_count = 0usize;
+        for raw_method in methods_cell.split(',') {
+            let method = strip_markdown_code(raw_method).to_ascii_uppercase();
+            if method.is_empty() {
+                continue;
+            }
+            method_count += 1;
+            let pair = (method.clone(), path_cell.clone());
+            assert!(
+                server_routes.contains(&pair),
+                "contract {first} at line {line_no} references nonexistent server route `{method} {path_cell}`"
+            );
+            documented_http_routes.insert(pair);
+        }
+        assert!(
+            method_count > 0,
+            "{first} at line {line_no} must declare at least one HTTP method"
+        );
+    }
+
+    assert!(
+        !seen_ids.is_empty(),
+        "communication contracts document must define at least one C-xx contract"
+    );
+
+    let missing_routes: Vec<String> = server_routes
+        .difference(&documented_http_routes)
+        .map(|(method, path)| format!("{method} {path}"))
+        .collect();
+    assert!(
+        missing_routes.is_empty(),
+        "server routes missing from 03-communication-contracts.md: {missing_routes:#?}"
+    );
+}
