@@ -37,6 +37,11 @@ fn collect_adr_markdown_files() -> Vec<PathBuf> {
     collect_markdown_files(&adr_dir(), "ADR")
 }
 
+fn read_doc(path: &Path) -> String {
+    fs::read_to_string(path)
+        .unwrap_or_else(|err| panic!("failed to read {}: {err}", path.display()))
+}
+
 fn parse_table_row(line: &str) -> Option<Vec<String>> {
     let trimmed = line.trim();
     if !trimmed.starts_with('|') || !trimmed.ends_with('|') {
@@ -58,6 +63,26 @@ fn is_separator_row(cells: &[String]) -> bool {
                 .chars()
                 .all(|ch| ch == '-' || ch == ':' || ch == ' ')
     })
+}
+
+fn markdown_table_rows(content: &str) -> Vec<(usize, Vec<String>)> {
+    let mut rows = Vec::new();
+    let mut in_fence = false;
+    for (line_idx, line) in content.lines().enumerate() {
+        if line.trim_start().starts_with("```") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        if let Some(cells) = parse_table_row(line)
+            && !is_separator_row(&cells)
+        {
+            rows.push((line_idx + 1, cells));
+        }
+    }
+    rows
 }
 
 fn strip_markdown_code(cell: &str) -> String {
@@ -145,7 +170,7 @@ fn parse_adr_number(path: &Path) -> String {
 
 fn is_valid_iso_date(date: &str) -> bool {
     let bytes = date.as_bytes();
-    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+    if !date.is_ascii() || bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
         return false;
     }
     let year_ok = date[0..4].chars().all(|c| c.is_ascii_digit());
@@ -181,19 +206,13 @@ fn parse_adr_metadata(content: &str) -> BTreeMap<String, String> {
 
 fn load_defined_requirement_ids() -> BTreeSet<String> {
     let req_path = design_dir().join("01-requirements.md");
-    let req_content = fs::read_to_string(&req_path).unwrap_or_else(|err| {
-        panic!("missing requirements catalog {}: {err}", req_path.display());
-    });
+    let req_content = read_doc(&req_path);
 
     let mut defined_ids = BTreeSet::new();
-    for line in req_content.lines() {
-        if let Some(cells) = parse_table_row(line)
-            && !is_separator_row(&cells)
-        {
-            let first = strip_markdown_code(&cells[0]);
-            if is_valid_req_id(&first).is_some() {
-                defined_ids.insert(first);
-            }
+    for (_, cells) in markdown_table_rows(&req_content) {
+        let first = strip_markdown_code(&cells[0]);
+        if is_valid_req_id(&first).is_some() {
+            defined_ids.insert(first);
         }
     }
     defined_ids
@@ -201,30 +220,13 @@ fn load_defined_requirement_ids() -> BTreeSet<String> {
 
 fn load_defined_contract_ids() -> BTreeSet<String> {
     let contracts_path = design_dir().join("03-communication-contracts.md");
-    let content = fs::read_to_string(&contracts_path).unwrap_or_else(|err| {
-        panic!(
-            "missing communication contracts catalog {}: {err}",
-            contracts_path.display()
-        );
-    });
+    let content = read_doc(&contracts_path);
 
     let mut defined_ids = BTreeSet::new();
-    let mut in_fence = false;
-    for line in content.lines() {
-        if line.trim_start().starts_with("```") {
-            in_fence = !in_fence;
-            continue;
-        }
-        if in_fence {
-            continue;
-        }
-        if let Some(cells) = parse_table_row(line)
-            && !is_separator_row(&cells)
-        {
-            let first = strip_markdown_code(&cells[0]);
-            if is_valid_contract_id(&first) {
-                defined_ids.insert(first);
-            }
+    for (_, cells) in markdown_table_rows(&content) {
+        let first = strip_markdown_code(&cells[0]);
+        if is_valid_contract_id(&first) {
+            defined_ids.insert(first);
         }
     }
     defined_ids
@@ -271,9 +273,7 @@ fn extract_markdown_links(content: &str) -> Vec<String> {
 #[test]
 fn design_suite_index_exists_and_documents_policy_and_order() {
     let index_path = design_dir().join("README.md");
-    let content = fs::read_to_string(&index_path).unwrap_or_else(|err| {
-        panic!("missing design suite index {}: {err}", index_path.display());
-    });
+    let content = read_doc(&index_path);
     assert!(
         !content.trim().is_empty(),
         "design suite index {} must not be empty",
@@ -300,30 +300,13 @@ fn design_suite_index_exists_and_documents_policy_and_order() {
 #[test]
 fn requirements_catalog_tables_ids_and_fields_are_valid() {
     let req_path = design_dir().join("01-requirements.md");
-    let content = fs::read_to_string(&req_path).unwrap_or_else(|err| {
-        panic!("missing requirements catalog {}: {err}", req_path.display());
-    });
+    let content = read_doc(&req_path);
 
     let mut seen_ids = BTreeSet::new();
     let mut counts_by_prefix: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut asm_rows: Vec<(String, String)> = Vec::new();
-    let mut in_fence = false;
 
-    for (line_idx, line) in content.lines().enumerate() {
-        let line_no = line_idx + 1;
-        if line.trim_start().starts_with("```") {
-            in_fence = !in_fence;
-            continue;
-        }
-        if in_fence {
-            continue;
-        }
-        let Some(cells) = parse_table_row(line) else {
-            continue;
-        };
-        if is_separator_row(&cells) {
-            continue;
-        }
+    for (line_no, cells) in markdown_table_rows(&content) {
         let first = strip_markdown_code(&cells[0]);
         let Some(prefix) = is_valid_req_id(&first) else {
             continue;
@@ -476,8 +459,7 @@ fn collect_adr_numbers(files: &[PathBuf]) -> BTreeMap<String, PathBuf> {
 
 fn check_relative_links(files: &[PathBuf]) {
     for file in files {
-        let content = fs::read_to_string(file)
-            .unwrap_or_else(|err| panic!("failed to read {}: {err}", file.display()));
+        let content = read_doc(file);
         let parent = file.parent().unwrap_or_else(|| Path::new("."));
         for target in extract_markdown_links(&content) {
             if target.starts_with("http://")
@@ -504,8 +486,7 @@ fn check_relative_links(files: &[PathBuf]) {
 
 fn check_balanced_fences(files: &[PathBuf]) {
     for file in files {
-        let content = fs::read_to_string(file)
-            .unwrap_or_else(|err| panic!("failed to read {}: {err}", file.display()));
+        let content = read_doc(file);
         let mut in_fence = false;
         let mut in_mermaid = false;
         let mut mermaid_start_line = 0usize;
@@ -676,8 +657,7 @@ fn extract_server_api_routes() -> BTreeSet<(String, String)> {
     let mut routes = BTreeSet::new();
     for rel in ["src/boot.rs", "src/web.rs"] {
         let path = root.join(rel);
-        let content = fs::read_to_string(&path)
-            .unwrap_or_else(|err| panic!("failed to read {}: {err}", path.display()));
+        let content = read_doc(&path);
         routes.extend(extract_routes_from_source(&content));
     }
     routes
@@ -686,12 +666,7 @@ fn extract_server_api_routes() -> BTreeSet<(String, String)> {
 #[test]
 fn communication_contracts_match_server_routes_and_ids_are_unique() {
     let contracts_path = design_dir().join("03-communication-contracts.md");
-    let content = fs::read_to_string(&contracts_path).unwrap_or_else(|err| {
-        panic!(
-            "missing communication contracts document {}: {err}",
-            contracts_path.display()
-        );
-    });
+    let content = read_doc(&contracts_path);
     assert!(
         !content.trim().is_empty(),
         "communication contracts document {} must not be empty",
@@ -829,8 +804,7 @@ fn all_cross_references_in_design_suite_resolve() {
         .collect();
 
     for file in collect_design_markdown_files() {
-        let content = fs::read_to_string(&file)
-            .unwrap_or_else(|err| panic!("failed to read {}: {err}", file.display()));
+        let content = read_doc(&file);
         for id in extract_concrete_req_ids(&content) {
             assert!(
                 defined_ids.contains(&id),
@@ -895,8 +869,7 @@ fn adr_files_follow_naming_metadata_and_canonical_sections() {
     ];
 
     for file in &adr_files {
-        let content = fs::read_to_string(file)
-            .unwrap_or_else(|err| panic!("failed to read {}: {err}", file.display()));
+        let content = read_doc(file);
 
         let has_title = content
             .lines()
@@ -979,8 +952,7 @@ fn adr_cross_references_and_superseding_links_resolve() {
     let adr_map = collect_adr_numbers(&adr_files);
 
     for file in &adr_files {
-        let content = fs::read_to_string(file)
-            .unwrap_or_else(|err| panic!("failed to read {}: {err}", file.display()));
+        let content = read_doc(file);
 
         for id in extract_concrete_req_ids(&content) {
             assert!(
@@ -1029,8 +1001,7 @@ fn adr_cross_references_and_superseding_links_resolve() {
     }
 
     // Verify bidirectional partial supersession between ADR-0004 and ADR-0006.
-    let adr_0004_content = fs::read_to_string(&adr_map["0004"])
-        .unwrap_or_else(|err| panic!("failed to read ADR-0004: {err}"));
+    let adr_0004_content = read_doc(&adr_map["0004"]);
     let meta_0004 = parse_adr_metadata(&adr_0004_content);
     let status_0004 = meta_0004.get("status").map(String::as_str).unwrap_or("");
     assert!(
@@ -1041,8 +1012,7 @@ fn adr_cross_references_and_superseding_links_resolve() {
         "ADR-0004 Status must declare partial supersession by ADR-0006 (found `{status_0004}`)"
     );
 
-    let adr_0006_content = fs::read_to_string(&adr_map["0006"])
-        .unwrap_or_else(|err| panic!("failed to read ADR-0006: {err}"));
+    let adr_0006_content = read_doc(&adr_map["0006"]);
     assert!(
         adr_0006_content.contains("ADR-0004"),
         "ADR-0006 must reference ADR-0004 to maintain bidirectional supersession link"
@@ -1090,12 +1060,7 @@ async fn architecture_design_data_dictionary_matches_real_sqlite_migrations() {
     );
 
     let design_path = design_dir().join("02-architecture-and-design.md");
-    let content = fs::read_to_string(&design_path).unwrap_or_else(|err| {
-        panic!(
-            "missing architecture & design document {}: {err}",
-            design_path.display()
-        );
-    });
+    let content = read_doc(&design_path);
     assert!(
         !content.trim().is_empty(),
         "architecture & design document {} must not be empty",
@@ -1207,12 +1172,7 @@ async fn architecture_design_data_dictionary_matches_real_sqlite_migrations() {
 #[test]
 fn behavioral_views_in_architecture_design_are_complete_and_valid() {
     let design_path = design_dir().join("02-architecture-and-design.md");
-    let content = fs::read_to_string(&design_path).unwrap_or_else(|err| {
-        panic!(
-            "missing architecture & design document {}: {err}",
-            design_path.display()
-        );
-    });
+    let content = read_doc(&design_path);
 
     let behavioral_start = content
         .find("\n## 5. Behavioral Views")
@@ -1419,26 +1379,10 @@ fn behavioral_views_in_architecture_design_are_complete_and_valid() {
 
 fn load_defined_fr_and_qr_with_verification() -> BTreeMap<String, String> {
     let req_path = design_dir().join("01-requirements.md");
-    let content = fs::read_to_string(&req_path).unwrap_or_else(|err| {
-        panic!("missing requirements catalog {}: {err}", req_path.display());
-    });
+    let content = read_doc(&req_path);
 
     let mut reqs = BTreeMap::new();
-    let mut in_fence = false;
-    for line in content.lines() {
-        if line.trim_start().starts_with("```") {
-            in_fence = !in_fence;
-            continue;
-        }
-        if in_fence {
-            continue;
-        }
-        let Some(cells) = parse_table_row(line) else {
-            continue;
-        };
-        if is_separator_row(&cells) {
-            continue;
-        }
+    for (_, cells) in markdown_table_rows(&content) {
         let first = strip_markdown_code(&cells[0]);
         match is_valid_req_id(&first) {
             Some("FR") => {
@@ -1458,9 +1402,7 @@ fn load_defined_fr_and_qr_with_verification() -> BTreeMap<String, String> {
 #[test]
 fn traceability_matrix_covers_all_requirements_and_links_valid() {
     let index_path = design_dir().join("README.md");
-    let index_content = fs::read_to_string(&index_path).unwrap_or_else(|err| {
-        panic!("missing design suite index {}: {err}", index_path.display());
-    });
+    let index_content = read_doc(&index_path);
     assert!(
         index_content.contains("(04-traceability.md)"),
         "docs/design/README.md must link to 04-traceability.md"
@@ -1471,12 +1413,7 @@ fn traceability_matrix_covers_all_requirements_and_links_valid() {
     );
 
     let trace_path = design_dir().join("04-traceability.md");
-    let content = fs::read_to_string(&trace_path).unwrap_or_else(|err| {
-        panic!(
-            "missing traceability matrix {}: {err}",
-            trace_path.display()
-        );
-    });
+    let content = read_doc(&trace_path);
     assert!(
         !content.trim().is_empty(),
         "traceability document {} must not be empty",
@@ -1490,23 +1427,8 @@ fn traceability_matrix_covers_all_requirements_and_links_valid() {
     );
 
     let mut covered_reqs = BTreeSet::new();
-    let mut in_fence = false;
 
-    for (line_idx, line) in content.lines().enumerate() {
-        let line_no = line_idx + 1;
-        if line.trim_start().starts_with("```") {
-            in_fence = !in_fence;
-            continue;
-        }
-        if in_fence {
-            continue;
-        }
-        let Some(cells) = parse_table_row(line) else {
-            continue;
-        };
-        if is_separator_row(&cells) {
-            continue;
-        }
+    for (line_no, cells) in markdown_table_rows(&content) {
         let first = strip_markdown_code(&cells[0]);
         let Some(prefix) = is_valid_req_id(&first) else {
             continue;
@@ -1592,8 +1514,7 @@ fn all_relative_markdown_links_across_repo_docs_resolve() {
 fn readme_and_agent_docs_enforce_navigation_and_two_way_loop() {
     let root = repo_root();
 
-    let readme = fs::read_to_string(root.join("README.md"))
-        .unwrap_or_else(|err| panic!("failed to read README.md: {err}"));
+    let readme = read_doc(&root.join("README.md"));
     for expected_link in [
         "docs/design/README.md",
         "docs/design/01-requirements.md",
@@ -1610,8 +1531,7 @@ fn readme_and_agent_docs_enforce_navigation_and_two_way_loop() {
     }
 
     for rel in ["AGENTS.md", "docs/agents/domain.md"] {
-        let content = fs::read_to_string(root.join(rel))
-            .unwrap_or_else(|err| panic!("failed to read {rel}: {err}"));
+        let content = read_doc(&root.join(rel));
         let lower = content.to_ascii_lowercase();
         assert!(
             lower.contains("two-way loop"),
