@@ -1,11 +1,29 @@
-# Template delle pagine musicali e ambito dei dati a runtime
+# ADR-0003: Music Page Templates and Runtime Data Scope
 
-La modularità della Home descritta nell'ADR 0002 viene estesa alle pagine artista, album e brano attraverso un unico motore di griglia e configurazione. Ogni tipo di pagina musicale ha un template condiviso: la disposizione e le opzioni dei widget appartengono al template, mentre l'identità dell'entità visualizzata appartiene al contesto runtime (`Global`, `Artist(id)`, `Album(id)`, `Track(id)`) e non viene salvata nel template. Si evita così di duplicare la griglia o di introdurre configurazioni per singola identità musicale.
+- **Status:** Accepted
+- **Date:** 2026-10-30
+- **Related:** `FR-17`, `FR-20`, `FR-22`, `QR-14`, `ADR-0002`, `ADR-0004`, `ADR-0006`
 
-Un registro dei widget esplicita gli ambiti compatibili, il supporto ai periodi e i dati necessari. Le richieste riutilizzano la selezione condivisa dell'archivio, preservando raggruppamenti, correzioni locali e regole di consultazione esistenti. L'header dell'entità rimane esterno alla griglia personalizzabile; i contenuti analitici appartengono alla griglia. Questa separazione conserva identità, navigazione e azioni anche quando l'utente nasconde o riordina i widget.
+## Context
 
-La configurazione usa un solo editor contestuale, accessibile dalla pagina musicale e dalle impostazioni. L'entità aperta fornisce l'anteprima; l'editor rende esplicito che il salvataggio aggiorna tutte le pagine di quel tipo e mantiene salvataggio, annullamento e ripristino coerenti con la Home.
+Extending the modular grid from Overview (`ADR-0002`) to artist, album, and track pages risked duplicating layout engines or storing per-entity configurations across thousands of library records ([Spec #127](https://github.com/itsmrma/scrobbl-rs/issues/127), confirmed by the owner on 2026-10-30).
 
-La Home e i tre template sono configurazioni indipendenti su SQLite, ciascuna con revisione e controllo ottimistico dei conflitti. La configurazione Home già salvata viene preservata. Il contesto di consultazione e i filtri temporanei non modificano il template: il salvataggio resta esplicito e un conflitto non deve cancellare la bozza. Le altre sessioni rileggono la configurazione all'apertura della pagina o al ritorno in primo piano.
+## Alternatives
 
-Confermato dal proprietario il 30 ottobre 2026, inclusa la sintesi finale della sessione. La decisione estende l'ADR 0002. Cataloghi, indicatori, default e criteri di verifica sono definiti nella [specifica #127](https://github.com/itsmrma/scrobbl-rs/issues/127), pronta per l'implementazione.
+- **Per-entity saved layouts:** Store a separate widget layout per artist, album, or track ID. Rejected due to unbounded configuration growth and inconsistent navigation.
+- **Non-customizable music pages:** Keep artist, album, and track pages fixed. Rejected because owners expect consistent widget customization across all consultation views.
+
+## Decision
+
+Extend the single modular grid and configuration engine from `ADR-0002` to artist, album, and track pages using shared *music page templates* (*template di pagina musicale*):
+
+1. Each music page type (artist, album, track) has one shared template stored independently in SQLite with its own revision and optimistic conflict control, preserving the existing Home layout.
+2. Widget arrangement and options belong to the template; the displayed entity identity belongs strictly to the runtime context (`Global`, `Artist(id)`, `Album(id)`, `Track(id)`) and is never persisted into the template.
+3. A widget registry declares compatible scopes, period support, and required data, reusing shared archive selection rules (groupings, *local corrections* (*correzione locale*), and consultation rules).
+4. The entity header remains outside the customizable grid, while analytical widgets live inside the grid, preserving identity, navigation, and actions even when widgets are hidden or reordered.
+5. Configuration uses one contextual editor (accessible from any music page or Settings) using the currently open entity as preview, clarifying that saving updates all pages of that type, preserving unsaved drafts on conflict, and keeping temporary consultation filters separate from the template.
+
+## Consequences
+
+- **Positive:** Zero per-entity configuration bloat, unified grid engine across Home and music pages, and guaranteed visibility of entity identity and actions.
+- **Negative:** Individual artists, albums, or tracks cannot diverge from their entity type's shared template.

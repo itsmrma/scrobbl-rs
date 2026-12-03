@@ -12,10 +12,13 @@ fn design_dir() -> PathBuf {
     repo_root().join("docs").join("design")
 }
 
-fn collect_design_markdown_files() -> Vec<PathBuf> {
-    let dir = design_dir();
-    let Ok(entries) = fs::read_dir(&dir) else {
-        panic!("design directory should exist at {}", dir.display());
+fn adr_dir() -> PathBuf {
+    repo_root().join("docs").join("adr")
+}
+
+fn collect_markdown_files(dir: &Path, label: &str) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        panic!("{label} directory should exist at {}", dir.display());
     };
     let mut files: Vec<PathBuf> = entries
         .filter_map(Result::ok)
@@ -24,6 +27,14 @@ fn collect_design_markdown_files() -> Vec<PathBuf> {
         .collect();
     files.sort();
     files
+}
+
+fn collect_design_markdown_files() -> Vec<PathBuf> {
+    collect_markdown_files(&design_dir(), "design")
+}
+
+fn collect_adr_markdown_files() -> Vec<PathBuf> {
+    collect_markdown_files(&adr_dir(), "ADR")
 }
 
 fn parse_table_row(line: &str) -> Option<Vec<String>> {
@@ -70,9 +81,8 @@ fn is_valid_req_id(id: &str) -> Option<&'static str> {
     }
 }
 
-fn extract_concrete_req_ids(text: &str) -> Vec<String> {
+fn extract_prefixed_ids(text: &str, prefixes: &[&str], min_digits: usize) -> Vec<String> {
     let mut found = Vec::new();
-    let prefixes = ["FR-", "QR-", "CON-", "ASM-", "OUT-"];
     for prefix in prefixes {
         let mut search_from = 0;
         while let Some(rel_idx) = text[search_from..].find(prefix) {
@@ -93,13 +103,96 @@ fn extract_concrete_req_ids(text: &str) -> Vec<String> {
                     .chars()
                     .next()
                     .is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_');
-            if before_ok && after_ok && digits.len() >= 2 {
+            if before_ok && after_ok && digits.len() >= min_digits {
                 found.push(format!("{prefix}{digits}"));
             }
             search_from = after_prefix;
         }
     }
     found
+}
+
+fn extract_concrete_req_ids(text: &str) -> Vec<String> {
+    extract_prefixed_ids(text, &["FR-", "QR-", "CON-", "ASM-", "OUT-"], 2)
+}
+
+fn extract_adr_ids(text: &str) -> Vec<String> {
+    extract_prefixed_ids(text, &["ADR-"], 4)
+}
+
+fn parse_adr_number(path: &Path) -> String {
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_else(|| panic!("invalid ADR path {}", path.display()));
+    let Some((prefix, rest)) = file_name.split_once('-') else {
+        panic!("ADR filename `{file_name}` must follow NNNN-title.md convention");
+    };
+    assert!(
+        prefix.len() == 4 && prefix.chars().all(|ch| ch.is_ascii_digit()),
+        "ADR filename `{file_name}` must start with a 4-digit number"
+    );
+    assert!(
+        !rest.trim_end_matches(".md").is_empty(),
+        "ADR filename `{file_name}` must include a descriptive title"
+    );
+    prefix.to_owned()
+}
+
+fn is_valid_iso_date(date: &str) -> bool {
+    let bytes = date.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return false;
+    }
+    let year_ok = date[0..4].chars().all(|c| c.is_ascii_digit());
+    let month: u8 = date[5..7].parse().unwrap_or(0);
+    let day: u8 = date[8..10].parse().unwrap_or(0);
+    year_ok && (1..=12).contains(&month) && (1..=31).contains(&day)
+}
+
+fn parse_adr_metadata(content: &str) -> BTreeMap<String, String> {
+    let mut metadata = BTreeMap::new();
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("## ") {
+            break;
+        }
+        let stripped = trimmed.strip_prefix("- ").unwrap_or(trimmed).trim();
+        if let Some(rest) = stripped.strip_prefix("**")
+            && let Some((key, value)) = rest.split_once(":**")
+        {
+            metadata.insert(key.trim().to_ascii_lowercase(), value.trim().to_owned());
+        } else if let Some((key, value)) = stripped.split_once(':')
+            && !stripped.starts_with('#')
+            && matches!(
+                key.trim().to_ascii_lowercase().as_str(),
+                "status" | "date" | "related" | "superseded by" | "supersedes"
+            )
+        {
+            metadata.insert(key.trim().to_ascii_lowercase(), value.trim().to_owned());
+        }
+    }
+    metadata
+}
+
+fn load_defined_requirement_ids() -> BTreeSet<String> {
+    let req_path = design_dir().join("01-requirements.md");
+    let req_content = fs::read_to_string(&req_path).unwrap_or_else(|err| {
+        panic!("missing requirements catalog {}: {err}", req_path.display());
+    });
+
+    let mut defined_ids = BTreeSet::new();
+    for line in req_content.lines() {
+        if let Some(cells) = parse_table_row(line)
+            && !is_separator_row(&cells)
+        {
+            let first = strip_markdown_code(&cells[0]);
+            if is_valid_req_id(&first).is_some() {
+                defined_ids.insert(first);
+            }
+        }
+    }
+    defined_ids
 }
 
 fn extract_markdown_links(content: &str) -> Vec<String> {
@@ -333,42 +426,22 @@ fn requirements_catalog_tables_ids_and_fields_are_valid() {
     );
 }
 
-#[test]
-fn all_cross_references_in_design_suite_resolve() {
-    let req_path = design_dir().join("01-requirements.md");
-    let req_content = fs::read_to_string(&req_path).unwrap_or_else(|err| {
-        panic!("missing requirements catalog {}: {err}", req_path.display());
-    });
-
-    let mut defined_ids = BTreeSet::new();
-    for line in req_content.lines() {
-        if let Some(cells) = parse_table_row(line)
-            && !is_separator_row(&cells)
-        {
-            let first = strip_markdown_code(&cells[0]);
-            if is_valid_req_id(&first).is_some() {
-                defined_ids.insert(first);
-            }
-        }
+fn collect_adr_numbers(files: &[PathBuf]) -> BTreeMap<String, PathBuf> {
+    let mut map = BTreeMap::new();
+    for file in files {
+        let num = parse_adr_number(file);
+        assert!(
+            map.insert(num.clone(), file.clone()).is_none(),
+            "duplicate ADR number {num} at {}",
+            file.display()
+        );
     }
-
-    for file in collect_design_markdown_files() {
-        let content = fs::read_to_string(&file)
-            .unwrap_or_else(|err| panic!("failed to read {}: {err}", file.display()));
-        for id in extract_concrete_req_ids(&content) {
-            assert!(
-                defined_ids.contains(&id),
-                "broken requirement cross-reference `{id}` in {}",
-                file.display()
-            );
-        }
-    }
+    map
 }
 
-#[test]
-fn all_relative_markdown_links_in_design_suite_resolve() {
-    for file in collect_design_markdown_files() {
-        let content = fs::read_to_string(&file)
+fn check_relative_links(files: &[PathBuf]) {
+    for file in files {
+        let content = fs::read_to_string(file)
             .unwrap_or_else(|err| panic!("failed to read {}: {err}", file.display()));
         let parent = file.parent().unwrap_or_else(|| Path::new("."));
         for target in extract_markdown_links(&content) {
@@ -394,10 +467,9 @@ fn all_relative_markdown_links_in_design_suite_resolve() {
     }
 }
 
-#[test]
-fn all_mermaid_fences_in_design_suite_are_balanced() {
-    for file in collect_design_markdown_files() {
-        let content = fs::read_to_string(&file)
+fn check_balanced_fences(files: &[PathBuf]) {
+    for file in files {
+        let content = fs::read_to_string(file)
             .unwrap_or_else(|err| panic!("failed to read {}: {err}", file.display()));
         let mut in_fence = false;
         let mut in_mermaid = false;
@@ -711,4 +783,223 @@ fn communication_contracts_match_server_routes_and_ids_are_unique() {
         missing_routes.is_empty(),
         "server routes missing from 03-communication-contracts.md: {missing_routes:#?}"
     );
+}
+
+#[test]
+fn all_cross_references_in_design_suite_resolve() {
+    let defined_ids = load_defined_requirement_ids();
+    let defined_adr_nums: BTreeSet<String> = collect_adr_numbers(&collect_adr_markdown_files())
+        .into_keys()
+        .collect();
+
+    for file in collect_design_markdown_files() {
+        let content = fs::read_to_string(&file)
+            .unwrap_or_else(|err| panic!("failed to read {}: {err}", file.display()));
+        for id in extract_concrete_req_ids(&content) {
+            assert!(
+                defined_ids.contains(&id),
+                "broken requirement cross-reference `{id}` in {}",
+                file.display()
+            );
+        }
+        for adr_id in extract_adr_ids(&content) {
+            let num = adr_id.trim_start_matches("ADR-");
+            assert!(
+                defined_adr_nums.contains(num),
+                "broken ADR cross-reference `{adr_id}` in {}",
+                file.display()
+            );
+        }
+    }
+}
+
+#[test]
+fn all_relative_markdown_links_in_design_suite_resolve() {
+    check_relative_links(&collect_design_markdown_files());
+}
+
+#[test]
+fn all_mermaid_fences_in_design_suite_are_balanced() {
+    check_balanced_fences(&collect_design_markdown_files());
+}
+
+#[test]
+fn adr_files_follow_naming_metadata_and_canonical_sections() {
+    let adr_files = collect_adr_markdown_files();
+    let adr_map = collect_adr_numbers(&adr_files);
+
+    for expected in 1..=10 {
+        let num = format!("{expected:04}");
+        assert!(
+            adr_map.contains_key(&num),
+            "expected ADR-{num} to exist in {}",
+            adr_dir().display()
+        );
+    }
+
+    let valid_statuses = [
+        "accepted",
+        "proposed",
+        "deprecated",
+        "superseded",
+        "partially superseded",
+    ];
+    let canonical_sections = [
+        "## Context",
+        "## Alternatives",
+        "## Decision",
+        "## Consequences",
+    ];
+
+    for file in &adr_files {
+        let content = fs::read_to_string(file)
+            .unwrap_or_else(|err| panic!("failed to read {}: {err}", file.display()));
+
+        let has_title = content
+            .lines()
+            .any(|l| l.trim_start().starts_with("# ") && l.trim().len() > 2);
+        assert!(
+            has_title,
+            "ADR {} must start with a `# Title` heading",
+            file.display()
+        );
+
+        let metadata = parse_adr_metadata(&content);
+
+        let status = metadata.get("status").unwrap_or_else(|| {
+            panic!("ADR {} is missing `Status` metadata", file.display());
+        });
+        let status_lower = status.to_ascii_lowercase();
+        assert!(
+            valid_statuses.iter().any(|s| status_lower.starts_with(s)),
+            "ADR {} has invalid Status `{status}`",
+            file.display()
+        );
+
+        let date = metadata.get("date").unwrap_or_else(|| {
+            panic!("ADR {} is missing `Date` metadata", file.display());
+        });
+        assert!(
+            is_valid_iso_date(date.trim_matches('`').trim()),
+            "ADR {} has invalid Date `{date}` (expected YYYY-MM-DD)",
+            file.display()
+        );
+
+        let related = metadata.get("related").unwrap_or_else(|| {
+            panic!("ADR {} is missing `Related` metadata", file.display());
+        });
+        assert!(
+            !extract_concrete_req_ids(related).is_empty() || !extract_adr_ids(related).is_empty(),
+            "ADR {} `Related` metadata (`{related}`) must reference at least one FR/QR/CON/ASM/OUT or ADR-xxxx ID",
+            file.display()
+        );
+
+        let mut last_pos = 0usize;
+        for (idx, heading) in canonical_sections.iter().enumerate() {
+            let needle = format!("\n{heading}");
+            let pos = content
+                .find(&needle)
+                .map(|p| p + 1)
+                .or_else(|| content.starts_with(heading).then_some(0))
+                .unwrap_or_else(|| {
+                    panic!(
+                        "ADR {} is missing canonical section `{heading}`",
+                        file.display()
+                    );
+                });
+            assert!(
+                pos >= last_pos,
+                "ADR {} canonical section `{heading}` is out of order",
+                file.display()
+            );
+            let after_heading = pos + heading.len();
+            let next_heading = content[after_heading..]
+                .find("\n## ")
+                .map(|rel| after_heading + rel)
+                .unwrap_or(content.len());
+            let body = content[after_heading..next_heading].trim();
+            assert!(
+                !body.is_empty(),
+                "ADR {} section `{heading}` (index {idx}) must not be empty",
+                file.display()
+            );
+            last_pos = after_heading;
+        }
+    }
+}
+
+#[test]
+fn adr_cross_references_and_superseding_links_resolve() {
+    let defined_req_ids = load_defined_requirement_ids();
+    let adr_files = collect_adr_markdown_files();
+    let adr_map = collect_adr_numbers(&adr_files);
+
+    for file in &adr_files {
+        let content = fs::read_to_string(file)
+            .unwrap_or_else(|err| panic!("failed to read {}: {err}", file.display()));
+
+        for id in extract_concrete_req_ids(&content) {
+            assert!(
+                defined_req_ids.contains(&id),
+                "broken requirement cross-reference `{id}` in {}",
+                file.display()
+            );
+        }
+
+        for adr_id in extract_adr_ids(&content) {
+            let num = adr_id.trim_start_matches("ADR-");
+            assert!(
+                adr_map.contains_key(num),
+                "broken ADR cross-reference `{adr_id}` in {}",
+                file.display()
+            );
+        }
+
+        let metadata = parse_adr_metadata(&content);
+        if let Some(status) = metadata.get("status")
+            && status.to_ascii_lowercase().contains("superseded by")
+        {
+            let refs = extract_adr_ids(status);
+            assert!(
+                !refs.is_empty(),
+                "ADR {} Status `{status}` mentions `superseded by` without an ADR-xxxx reference",
+                file.display()
+            );
+        }
+        if let Some(superseded_by) = metadata.get("superseded by") {
+            let refs = extract_adr_ids(superseded_by);
+            assert!(
+                !refs.is_empty(),
+                "ADR {} `Superseded by` metadata `{superseded_by}` must reference at least one ADR-xxxx",
+                file.display()
+            );
+        }
+    }
+
+    // Verify bidirectional partial supersession between ADR-0004 and ADR-0006.
+    let adr_0004_content = fs::read_to_string(&adr_map["0004"])
+        .unwrap_or_else(|err| panic!("failed to read ADR-0004: {err}"));
+    let meta_0004 = parse_adr_metadata(&adr_0004_content);
+    let status_0004 = meta_0004.get("status").map(String::as_str).unwrap_or("");
+    assert!(
+        status_0004
+            .to_ascii_lowercase()
+            .contains("partially superseded by")
+            && status_0004.contains("ADR-0006"),
+        "ADR-0004 Status must declare partial supersession by ADR-0006 (found `{status_0004}`)"
+    );
+
+    let adr_0006_content = fs::read_to_string(&adr_map["0006"])
+        .unwrap_or_else(|err| panic!("failed to read ADR-0006: {err}"));
+    assert!(
+        adr_0006_content.contains("ADR-0004"),
+        "ADR-0006 must reference ADR-0004 to maintain bidirectional supersession link"
+    );
+}
+
+#[test]
+fn adr_relative_markdown_links_and_fences_are_valid() {
+    let adr_files = collect_adr_markdown_files();
+    check_relative_links(&adr_files);
+    check_balanced_fences(&adr_files);
 }
