@@ -974,6 +974,7 @@ fn adr_files_follow_naming_metadata_and_canonical_sections() {
 #[test]
 fn adr_cross_references_and_superseding_links_resolve() {
     let defined_req_ids = load_defined_requirement_ids();
+    let defined_contract_ids = load_defined_contract_ids();
     let adr_files = collect_adr_markdown_files();
     let adr_map = collect_adr_numbers(&adr_files);
 
@@ -985,6 +986,14 @@ fn adr_cross_references_and_superseding_links_resolve() {
             assert!(
                 defined_req_ids.contains(&id),
                 "broken requirement cross-reference `{id}` in {}",
+                file.display()
+            );
+        }
+
+        for contract_id in extract_contract_ids(&content) {
+            assert!(
+                defined_contract_ids.contains(&contract_id),
+                "broken contract cross-reference `{contract_id}` in {}",
                 file.display()
             );
         }
@@ -1404,6 +1413,217 @@ fn behavioral_views_in_architecture_design_are_complete_and_valid() {
         assert!(
             lower.contains(required),
             "Behavioral Views section must document `{required}`"
+        );
+    }
+}
+
+fn load_defined_fr_and_qr_with_verification() -> BTreeMap<String, String> {
+    let req_path = design_dir().join("01-requirements.md");
+    let content = fs::read_to_string(&req_path).unwrap_or_else(|err| {
+        panic!("missing requirements catalog {}: {err}", req_path.display());
+    });
+
+    let mut reqs = BTreeMap::new();
+    let mut in_fence = false;
+    for line in content.lines() {
+        if line.trim_start().starts_with("```") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        let Some(cells) = parse_table_row(line) else {
+            continue;
+        };
+        if is_separator_row(&cells) {
+            continue;
+        }
+        let first = strip_markdown_code(&cells[0]);
+        match is_valid_req_id(&first) {
+            Some("FR") => {
+                let verification = strip_markdown_code(&cells[4]);
+                reqs.insert(first, verification);
+            }
+            Some("QR") => {
+                let verification = strip_markdown_code(&cells[5]);
+                reqs.insert(first, verification);
+            }
+            _ => {}
+        }
+    }
+    reqs
+}
+
+#[test]
+fn traceability_matrix_covers_all_requirements_and_links_valid() {
+    let index_path = design_dir().join("README.md");
+    let index_content = fs::read_to_string(&index_path).unwrap_or_else(|err| {
+        panic!("missing design suite index {}: {err}", index_path.display());
+    });
+    assert!(
+        index_content.contains("(04-traceability.md)"),
+        "docs/design/README.md must link to 04-traceability.md"
+    );
+    assert!(
+        !index_content.contains("04-traceability.md` *(planned)*"),
+        "docs/design/README.md must no longer mark 04-traceability.md as planned"
+    );
+
+    let trace_path = design_dir().join("04-traceability.md");
+    let content = fs::read_to_string(&trace_path).unwrap_or_else(|err| {
+        panic!(
+            "missing traceability matrix {}: {err}",
+            trace_path.display()
+        );
+    });
+    assert!(
+        !content.trim().is_empty(),
+        "traceability document {} must not be empty",
+        trace_path.display()
+    );
+
+    let expected_reqs = load_defined_fr_and_qr_with_verification();
+    assert!(
+        !expected_reqs.is_empty(),
+        "expected non-empty FR-xx and QR-xx catalog"
+    );
+
+    let mut covered_reqs = BTreeSet::new();
+    let mut in_fence = false;
+
+    for (line_idx, line) in content.lines().enumerate() {
+        let line_no = line_idx + 1;
+        if line.trim_start().starts_with("```") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        let Some(cells) = parse_table_row(line) else {
+            continue;
+        };
+        if is_separator_row(&cells) {
+            continue;
+        }
+        let first = strip_markdown_code(&cells[0]);
+        let Some(prefix) = is_valid_req_id(&first) else {
+            continue;
+        };
+        if !matches!(prefix, "FR" | "QR") {
+            continue;
+        }
+
+        assert!(
+            expected_reqs.contains_key(&first),
+            "traceability matrix references unknown requirement `{first}` at {}:{}",
+            trace_path.display(),
+            line_no
+        );
+        assert!(
+            covered_reqs.insert(first.clone()),
+            "duplicate traceability row for `{first}` at {}:{}",
+            trace_path.display(),
+            line_no
+        );
+        assert!(
+            cells.len() >= 6,
+            "{first} at line {line_no} in 04-traceability.md must have at least 6 columns (ID, Realizing Component(s), Contracts (C-xx), ADRs, Verification, Verification Target)"
+        );
+
+        let components = cells[1].trim();
+        let contracts = cells[2].trim();
+        let adrs = cells[3].trim();
+        let verification = strip_markdown_code(&cells[4]);
+        let target = cells[5].trim();
+
+        assert!(
+            !components.is_empty(),
+            "{first} at line {line_no} must name at least one realizing component"
+        );
+        assert!(
+            !contracts.is_empty(),
+            "{first} at line {line_no} must fill Contracts column (use `—` if non-HTTP)"
+        );
+        assert!(
+            !extract_adr_ids(adrs).is_empty(),
+            "{first} at line {line_no} must reference at least one relevant ADR-xxxx"
+        );
+        let expected_verification = &expected_reqs[&first];
+        assert_eq!(
+            &verification, expected_verification,
+            "{first} verification method `{verification}` in 04-traceability.md must match `{expected_verification}` in 01-requirements.md"
+        );
+        assert!(
+            !target.is_empty(),
+            "{first} at line {line_no} must declare a concrete verification target"
+        );
+    }
+
+    let expected_ids: BTreeSet<String> = expected_reqs.keys().cloned().collect();
+    let missing: Vec<&String> = expected_ids.difference(&covered_reqs).collect();
+    assert!(
+        missing.is_empty(),
+        "04-traceability.md is missing 100% coverage for requirements: {missing:?}"
+    );
+
+    let lower = content.to_ascii_lowercase();
+    assert!(
+        lower.contains("github issues") && lower.contains("pr"),
+        "04-traceability.md must document lightweight rules for linking GitHub Issues and PRs to stable IDs"
+    );
+}
+
+#[test]
+fn all_relative_markdown_links_across_repo_docs_resolve() {
+    let root = repo_root();
+    let mut files = vec![root.join("README.md"), root.join("AGENTS.md")];
+    files.extend(collect_markdown_files(
+        &root.join("docs").join("agents"),
+        "agents",
+    ));
+    files.extend(collect_design_markdown_files());
+    files.extend(collect_adr_markdown_files());
+    check_relative_links(&files);
+}
+
+#[test]
+fn readme_and_agent_docs_enforce_navigation_and_two_way_loop() {
+    let root = repo_root();
+
+    let readme = fs::read_to_string(root.join("README.md"))
+        .unwrap_or_else(|err| panic!("failed to read README.md: {err}"));
+    for expected_link in [
+        "docs/design/README.md",
+        "docs/design/01-requirements.md",
+        "docs/design/02-architecture-and-design.md",
+        "docs/design/03-communication-contracts.md",
+        "docs/design/04-traceability.md",
+        "docs/adr/",
+        "GLOSSARY.md",
+    ] {
+        assert!(
+            readme.contains(expected_link),
+            "README.md documentation navigation must link `{expected_link}`"
+        );
+    }
+
+    for rel in ["AGENTS.md", "docs/agents/domain.md"] {
+        let content = fs::read_to_string(root.join(rel))
+            .unwrap_or_else(|err| panic!("failed to read {rel}: {err}"));
+        let lower = content.to_ascii_lowercase();
+        assert!(
+            lower.contains("two-way loop"),
+            "{rel} must document the Two-Way Loop"
+        );
+        assert!(
+            lower.contains("docs/design/"),
+            "{rel} must reference `docs/design/` as binding project context"
+        );
+        assert!(
+            lower.contains("cargo test --locked --all-targets"),
+            "{rel} must require running `cargo test --locked --all-targets`"
         );
     }
 }

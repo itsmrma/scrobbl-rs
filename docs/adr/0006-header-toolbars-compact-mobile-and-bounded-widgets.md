@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (partially supersedes ADR-0004; refines ADR-0002)
 - **Date:** 2026-11-14
-- **Related:** `FR-13`, `FR-17`, `QR-13`, `QR-14`, `ADR-0002`, `ADR-0004`
+- **Related:** `FR-13`, `FR-17`, `QR-13`, `QR-14`, `C-14`, `C-15`, `C-16`, `C-22`, `ADR-0002`, `ADR-0004`
 
 ## Context
 
