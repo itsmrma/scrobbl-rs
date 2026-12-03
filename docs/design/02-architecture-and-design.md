@@ -4,7 +4,7 @@ This document defines the system architecture, component responsibilities, commu
 
 - Domain concepts follow [`GLOSSARY.md`](../../GLOSSARY.md), with exact glossary terms cited in parentheses on first mention.
 - All cross-references (`FR-xx`, `QR-xx`, `CON-xx`, `ASM-xx`, `OUT-xx`, `C-xx`, `ADR-xxxx`) and every table produced by the real SQLite migrations for `archive.db` and `private/auth.db` are verified deterministically by [`tests/doc_consistency.rs`](../../tests/doc_consistency.rs).
-- Behavioral state machines, sequence diagrams, and counting/reconciliation flowcharts are tracked separately from this structural baseline.
+- Behavioral state machines, sequence diagrams, and counting/reconciliation flowcharts are specified in [Section 5 (Behavioral Views)](#5-behavioral-views) and verified by [`tests/doc_consistency.rs`](../../tests/doc_consistency.rs).
 
 ---
 
@@ -259,3 +259,338 @@ The **Ask projection** (*proiezione per Ask*) schema (`projection::TABLES`) is g
 | `models/` | Curated SHA-256-verified `.gguf` model files and resumable `.gguf.part` downloads (`QR-10`). | Local filesystem | **Excluded** from backups (`FR-31`); host-specific paths cleared on restore (`FR-32`). |
 | `tmp/` | Ephemeral scratch files; cleaned on startup (`storage::cleanup_temp_dir`). | Local filesystem | Cleared on process start; never persisted across restarts. |
 | `recovery.pending`, `recovery.incomplete`, `recovery-<id>/` | Atomic restore staging markers and rollback directory (`src/recovery.rs`). | Local filesystem | Created during verified restore (`C-84`) and removed upon completion or rollback (`FR-32`). |
+
+---
+
+## 5. Behavioral Views
+
+This section specifies the binding behavioral models for the most critical lifecycles, cross-component flows, and counting rules of **scrobbl.rs**, grounded directly in the Rust implementation (`src/boot.rs`, `src/main.rs`, `src/jobs.rs`, `src/ingest.rs`, `src/review.rs`, `src/ask/`, `src/spotify.rs`, `src/recovery.rs`).
+
+### 5.1 Application Boot, Ready, Maintenance, Transition & Error Lifecycle
+
+Manages process startup, *startup loading screen* (*schermata di caricamento di avvio*), maintenance barrier, *application transition screen* (*schermata di transizione dell'applicazione*) for restart/shutdown, and fatal startup failure (`FR-34`, `QR-06`, `ADR-0005`, `C-01`, `C-02`).
+
+```mermaid
+stateDiagram-v2
+    [*] --> Starting : Process binds TCP listener (src/main.rs::run)
+    Starting --> OpeningDatabase : boot.set_stage("opening_database")
+    OpeningDatabase --> StartingWorkers : db::open() & migrations succeed
+    OpeningDatabase --> FatalError : db::open() fails (instance.lock, recovery.incomplete, maintenance=1, or SQL error)
+    StartingWorkers --> Ready : boot.set_ready(web::router) (stage="ready", ready=true)
+    Ready --> Maintenance : archive_state.maintenance=1 (restore publication barrier or storage::maintenance)
+    Maintenance --> Ready : storage::maintenance(false)
+    Maintenance --> Transitioning : Action::Restart / Action::Stop or SIGINT/SIGTERM
+    Ready --> Transitioning : POST /api/v1/application (Action::Restart | Action::Stop) or SIGINT/SIGTERM
+    Transitioning --> OpeningDatabase : Action::Restart (drop runtime, re-enter start())
+    Transitioning --> [*] : Action::Stop or OS signal (storage.close(), exit 0)
+    FatalError --> [*] : shutdown_tx_action.send(true) (process exits with Err)
+```
+
+| State | Event | Next State | Guard / Action | Ignored / Rejected Behavior |
+| --- | --- | --- | --- | --- |
+| `Starting` | `boot_task` starts `db::open()` | `OpeningDatabase` | `boot.set_stage("opening_database")` | `GET /api/boot-status` returns `ready: false`; `/api/*` and `/healthz` return `503` (`Retry-After: 1`); HTML routes serve `standalone_splash_html`. |
+| `Starting` | Wrong `Host` header | `Starting` | `check_boot_host` fails | **Rejected** with `403 Forbidden`. |
+| `OpeningDatabase` | `db::open()` succeeds (`instance.lock`, `activate_pending`, `maintenance=0`, `ARCHIVE_MIGRATOR`, `PRIVATE_MIGRATOR`) | `StartingWorkers` | `boot.set_stage("starting_workers")`; spawns 9 Tokio workers | `/api/*` and `/healthz` continue returning `503` (`Retry-After: 1`). |
+| `OpeningDatabase` | `db::open()` fails | `FatalError` | `boot.set_error(...)` (`stage="error"`); signals shutdown | Subsequent `/api/*` return `503` with error stage until process exits. |
+| `StartingWorkers` | `boot.set_ready(web::router)` | `Ready` | `ready=true`, `stage="ready"`, `ready_router=Some(...)` | Pre-boot `503` gate lifts immediately (`dispatch_handler` delegates via `oneshot`). |
+| `Ready` | `GET /api/boot-status` | `Ready` | Returns `BootStatus { ready: true, stage: "ready", error: None }` | No state change (**ignored** as a transition). |
+| `Ready` | `prepare_restore_job` reaches publication barrier | `Maintenance` | Writes `recovery.pending`, sets `archive_state.maintenance=1` | New mutations (`enqueue`, `claim`, `ingest`, `retry`) are **rejected** (`409 Conflict`: `"Archive is in maintenance."`). |
+| `Ready` | `POST /api/v1/application` (`restart` or `stop`) | `Transitioning` | `state.application.action` updated; triggers graceful shutdown | Concurrent `POST /api/v1/application` while action != `Running` is **rejected** (`409 Conflict`). |
+| `Maintenance` | `storage::maintenance(false)` | `Ready` | Clears `archive_state.maintenance=0` | Normal write/job processing resumes. |
+| `Maintenance` | `Action::Restart` / `Action::Stop` / `SIGINT` / `SIGTERM` | `Transitioning` | Graceful Axum shutdown, abort workers, `storage.close()` | In-flight HTTP requests drain; `Action::Restart` re-enters `start()` and runs `activate_pending` in `OpeningDatabase`. |
+| `Transitioning` | Any new `/api/*` mutation | `Transitioning` | Listener closing / runtime dropping | **Rejected** or connection refused; SPA *application transition screen* polls `/api/boot-status` until `boot_id` changes and `ready=true`. |
+| `FatalError` | Any non-boot `/api/*` request | `FatalError` | Returns `503` with `stage="error"` before exit | Startup transitions are **ignored**; process exits with `Err`. |
+
+---
+
+### 5.2 Durable Background Jobs & Activities Lifecycle
+
+Models durable job execution across restarts, atomic attempt fencing (`attempt = attempt + 1`), backoff waits, user-paused artwork jobs, partial outcomes, cancellation, and Activities acknowledgement (`FR-03`, `FR-04`, `FR-05`, `FR-24`, `C-45`..`C-49`).
+
+```mermaid
+stateDiagram-v2
+    [*] --> queued : Storage::enqueue() (maintenance=0)
+    queued --> running : Storage::claim() (attempt += 1)
+    queued --> cancelled : Storage::cancel() (cancel_requested=1)
+    running --> waiting : Storage::pause(..., Some(retry_at_ms), code) or pause_artwork()
+    waiting --> running : Storage::claim() (retry_at_ms <= now, not artwork_paused)
+    waiting --> cancelled : Storage::cancel() (cancel_requested=1)
+    running --> completed : Worker finishes (outcome='complete' | 'partial')
+    running --> failed : Storage::pause(..., None, code) or unrecoverable error
+    running --> cancelled : Storage::cancel() (cancel_requested=1)
+    completed --> queued : Storage::retry() (only when outcome='partial')
+    failed --> queued : Storage::retry() (retained=1, maintenance=0)
+    cancelled --> queued : Storage::retry() (phase != 'receiving', retained=1)
+```
+
+| State | Event | Next State | Guard / Action | Ignored / Rejected Behavior |
+| --- | --- | --- | --- | --- |
+| `queued` | `Storage::claim(kind)` | `running` | `maintenance=0`, no `recovery.pending`, `cancel_requested=0`; increments `attempt` | If `recovery_paused='true'` (non-recovery job) or `maintenance=1`, claim returns `None` (**ignored**). |
+| `queued` | `Storage::cancel(id)` | `cancelled` | Sets `cancel_requested=1`, `state='cancelled'`, marks pending `recovery_assets` `'failed'` | — |
+| `queued` | `Storage::retry(id)` | `queued` | — | **Ignored** (`UPDATE ... WHERE state IN ('failed','cancelled') OR outcome='partial'` matches 0 rows). |
+| `running` | `commit_source_batch` / `pause` with stale `attempt` | `running` (unchanged) | `WHERE id=? AND attempt=? AND state='running' AND cancel_requested=0` | **Rejected** with `stale()` (fencing prevents zombie worker commits). |
+| `running` | `Storage::pause(lease, Some(retry_at_ms), code)` | `waiting` | Persists `retry_at_ms`, `error_code`, and checkpoint | — |
+| `running` | `Storage::pause_artwork(id)` | `waiting` | Sets `error_code='artwork_paused'`, increments `attempt` | Excluded from automatic `claim()` until `resume_artwork()`. |
+| `running` | Worker completes (`outcome='complete'` or `'partial'`) | `completed` | Sets `phase='finished'`, `outcome` | `outcome='partial'` remains eligible for `Storage::retry()`. |
+| `running` | `Storage::pause(lease, None, code)` or fatal worker error | `failed` | Clears `acknowledged_at_ms=NULL`, sets `error_code` | — |
+| `running` | `Storage::cancel(id)` | `cancelled` | Sets `cancel_requested=1, state='cancelled'` | Next fenced worker commit/pause fails with `stale()` and aborts. |
+| `waiting` | `Storage::claim(kind)` when `retry_at_ms <= now` and `error_code != 'artwork_paused'` | `running` | Increments `attempt` | If `retry_at_ms > now` or `error_code == 'artwork_paused'`, **ignored** by `claim()`. |
+| `waiting` | `Storage::resume_artwork(id)` | `waiting` | Changes `error_code='artwork_pacing'`, wakes workers | If not `artwork_paused`, **ignored**. |
+| `waiting` | `Storage::cancel(id)` | `cancelled` | Sets `cancel_requested=1, state='cancelled'` | — |
+| `completed` | `Storage::retry(id)` when `outcome='partial'` and `retained=1` | `queued` | Resets `cancel_requested=0, error_code=NULL, outcome=NULL, acknowledged_at_ms=NULL` | When `outcome='complete'`, `retry()` is **ignored** (0 rows updated). |
+| `completed` / `failed` / `cancelled` | `activities::acknowledge(id)` | Same terminal state | Sets `acknowledged_at_ms=now` | **Ignored** for non-terminal states (`queued`/`running`/`waiting`). |
+| `failed` / `cancelled` | `Storage::retry(id)` | `queued` | Checks `maintenance=0`, `source_files.retained=1`, no concurrent `calendar` job, `phase != 'receiving'` | **Rejected** (`409 Conflict`) if `maintenance=1`, spool file released, or another calendar job is active. |
+
+---
+
+### 5.3 Listen Reconciliation, Possible Duplicate Listen & Trash Lifecycle
+
+Models *listen* (*ascolto*) states across *listen reconciliation* (*riconciliazione di ascolti*), *possible duplicate listen* (*possibile duplicato di ascolto*) review, and *trash* (*cestino*) (`FR-10`, `FR-11`, `FR-12`, `C-41`..`C-44`).
+
+```mermaid
+stateDiagram-v2
+    [*] --> ActiveClean : ingest() unique listen (needs_review=0, trashed_at_ms=NULL)
+    [*] --> NeedsReview : ingest() ambiguous match or uncertain identity (needs_review=1)
+    ActiveClean --> ActiveClean : ingest() exact source_key or unique cross-source match (canonicalize)
+    ActiveClean --> NeedsReview : ingest() competing event in +/-2000ms, same-sec LB, or >1 actual duration
+    NeedsReview --> ActiveClean : review::decide(keep_id=Some(keeper) | None) or automatic_execute() (keeper)
+    NeedsReview --> Trashed : review::decide(keep_id=Some(other)) or automatic_execute() (duplicate)
+    ActiveClean --> Trashed : db::set_trashed(ids, Some(now))
+    Trashed --> NeedsReview : review::undo(decision_id) (restores prior needs_review=1, trashed_at_ms=NULL)
+    Trashed --> ActiveClean : db::set_trashed(ids, None)
+    Trashed --> Purged : Explicit permanent removal (see Open Question OQ-01)
+    Purged --> [*]
+```
+
+| State | Event | Next State | Guard / Action | Ignored / Rejected Behavior |
+| --- | --- | --- | --- | --- |
+| *(none)* | `ingest()` with unique track/time (`±2000ms`) | `ActiveClean` | Inserts `listens` (`needs_review=0`), `observations`, `observation_variants`, publishes `changes('upsert')` | Rejected (`409 Conflict`) if `archive_state.maintenance=1`. |
+| *(none)* | `ingest()` with ambiguous `candidates.len() > 1`, `reverse_ambiguous`, or `uncertain` | `NeedsReview` | Inserts new `listen` (`needs_review=1`, provisional separation) and flags competing listens (`needs_review=1`) | — |
+| `ActiveClean` | `ingest()` exact `source_key` or unique cross-source match without conflicts | `ActiveClean` | Attaches `observation` / `observation_variant`, runs `canonicalize()` | Duplicate `observation_variant` fingerprint is **ignored** (`ON CONFLICT DO NOTHING` / idempotent). |
+| `ActiveClean` | `ingest()` triggers competing match, `actual_duration` conflict, or `review_spotify_imports` flag | `NeedsReview` | Sets `needs_review=1` and inserts/updates `conflicts` | — |
+| `ActiveClean` | `review::decide(...)` | `ActiveClean` | — | **Rejected** (`409 Conflict`: `"These records changed. Refresh the comparison before deciding."`). |
+| `NeedsReview` | `review::decide(keep_id=Some(k))` or `automatic_execute` | `ActiveClean` (for `k`) / `Trashed` (for others) | Sets `needs_review=0`, `trashed_at_ms=now` on non-keepers, resolves `conflicts`, records `identity_decisions('listen_review')`, publishes `changes` | **Rejected** (`409 Conflict`) if `revision` mismatches or >100 IDs (`400 Bad Request`). |
+| `NeedsReview` | `review::decide(keep_id=None)` (keep all separate) | `ActiveClean` | Sets `needs_review=0` with `trashed_at_ms=NULL` for all selected IDs; resolves `conflicts` | — |
+| `NeedsReview` | `review::undo(decision_id)` | `NeedsReview` | — | **Rejected** (`409 Conflict`) if decision was already undone or `evidence_fingerprint` changed. |
+| `Trashed` | `review::undo(decision_id)` | `NeedsReview` | Restores `needs_review=1, trashed_at_ms=NULL`, reopens `conflicts`, records `'listen_review_undo'`, publishes `changes('upsert')` | **Rejected** (`409 Conflict`) if new source evidence arrived after the decision (`evidence_fingerprint` mismatch). |
+| `Trashed` | `review::decide(...)` | `Trashed` | — | **Rejected** (`409 Conflict`: record already has `trashed_at_ms IS NOT NULL`). |
+| `Trashed` | Consultation / counting / Read API / Ask projection rebuild | `Trashed` | Filtered out by `WHERE trashed_at_ms IS NULL` | **Ignored** in all counts, rankings, calendars, and Ask projection. |
+
+> [!NOTE]
+> **Open Question (`OQ-01`)**: `FR-12` specifies explicit permanent emptying of *trash* (*cestino*). In the current codebase, `listens` are soft-deleted via `trashed_at_ms` (`review::decide`, `review::automatic_execute`, `db::set_trashed`) and restored via `review::undo`, while `DELETE FROM listens` only executes in `imports_admin` (import deletion) and `recovery_http` tests; no dedicated `POST /api/v1/review/trash/empty` route exists yet in `src/web.rs`.
+
+---
+
+### 5.4 Sequence Diagrams with Failure Flows
+
+#### 5.4.1 Historical Import & Live Ingestion with Validation, Spool & Reconciliation
+
+- **Preconditions**: Owner is authenticated (`scrobbl_session` + CSRF); `archive_state.maintenance = 0`; `SCROBBL_DATA_DIR/spool/` is writable.
+- **Trigger**: Owner uploads Spotify Extended Streaming History (`C-50`, `C-51`) or ListenBrainz file/remote sync (`C-55`, `C-57`), or `spotify::worker` polls live listens (`FR-01`..`FR-06`, `FR-10`, `QR-04`).
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Owner
+    participant Web as WebRouter (src/imports.rs)
+    participant Spool as Storage::receive & jobs (src/jobs.rs)
+    participant Worker as import_worker / listenbrainz
+    participant Ingest as ingest::ingest (src/ingest.rs)
+    participant DB as archive.db (SQLite WAL)
+
+    Owner->>Web: POST /api/v1/import/spotify (multipart ZIP/JSON)
+    Web->>Spool: receive_locked(stream, max_bytes) -> spool/incoming -> SHA-256 hard link
+    alt Upload exceeds spool limit or maintenance=1
+        Spool-->>Web: Err(Upload exceeds configured spool limit / Archive is in maintenance)
+        Web-->>Owner: 413 Payload Too Large or 409 Conflict (recovery/maintenance)
+    else Spool fsync + source_files(retained=1) committed
+        Spool->>DB: enqueue_locked(kind, file_id, state='queued')
+        Web-->>Owner: 200 OK { job_id }
+    end
+
+    Worker->>DB: Storage::claim(kind) -> state='running', attempt += 1
+    Worker->>Worker: Stream & parse bounded rows outside writer lock
+    alt Malformed JSON/ZIP member or oversized row
+        Worker->>DB: Storage::pause(lease, None, error_code) -> state='failed'
+        Note over DB: Checkpoint preserved; retryable while source_files.retained=1
+    else Validated batch ready
+        Worker->>Ingest: commit_source_batch(lease, member, first_row, rows, complete)
+        Ingest->>DB: Check maintenance=0, resolve tracks/artists, reconcile observations (+/-2000ms)
+        alt Stale attempt or cancel_requested=1
+            Ingest-->>Worker: Err(stale()) -> abort batch without advancing checkpoint
+        else Batch committed
+            Ingest->>DB: Update checkpoint, source_occurrences, changes('upsert')
+            Ingest-->>Worker: Ok(IngestReport { added, reconciled, ambiguous, invalid })
+        end
+    end
+```
+
+#### 5.4.2 Ask (SQL Local) Execution through the SQL Sandbox
+
+- **Preconditions**: AI/Ask is enabled (`FR-25`), `ask_projection.db` is built from canonical consultation rules, and local GGUF runtime or opt-in OpenAI-compatible endpoint is configured (`FR-26`, `FR-27`, `QR-01`, `QR-02`, `QR-11`, `C-70`..`C-73`, `C-97`, `ADR-0008`).
+- **Trigger**: Owner submits a natural-language question to `POST /api/v1/ask` (or cancels via `POST /api/v1/ask/cancel`).
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Owner
+    participant Web as WebRouter (src/ask/mod.rs)
+    participant Parser as AskParser (GGUF / OpenAI)
+    participant Sandbox as SQL Sandbox (src/ask/sandbox.rs)
+    participant Proj as ask_projection.db (SQLITE_OPEN_READ_ONLY)
+
+    Owner->>Web: POST /api/v1/ask { question, request_id }
+    Web->>Web: Register AskCancel token (timeout + interrupt handle)
+    Web->>Parser: parse_with_cancel(question, schema_markdown)
+    Parser-->>Web: ParsedQuestion::Sql(output)
+
+    loop round in 0..=MAX_SQL_REPAIR_ROUNDS (2)
+        Web->>Sandbox: execute_sql_once(output.sql, ask_cancel)
+        Sandbox->>Proj: Open SQLITE_OPEN_READ_ONLY + authorizer + progress_handler
+        alt Cancelled by user (POST /api/v1/ask/cancel)
+            Sandbox-->>Web: SqlAttempt::Cancelled
+            Web-->>Owner: 200 OK { status: "cancelled" }
+        else Timeout or max_instructions exceeded
+            Sandbox-->>Web: SqlAttempt::Rejected { rule: Timeout | InstructionLimit }
+            Web-->>Owner: 200 OK { status: "failed", message (sanitized) }
+        else Repairable SQL/schema error & round < 2
+            Sandbox-->>Web: SqlAttempt::Rejected { rule, model_error (sanitized) }
+            Web->>Parser: repair_sql(question, failed_attempts, cancel_token)
+            Parser-->>Web: Next ParsedQuestion::Sql (or Unsupported)
+        else Read-only query succeeds (<= max_rows)
+            Proj-->>Sandbox: Result rows
+            Sandbox-->>Web: SqlAttempt::Done(exec)
+            Web-->>Owner: 200 OK { status: "ok", sql, columns, rows }
+        end
+    end
+```
+
+#### 5.4.3 Spotify OAuth & Collection (Rate Limits, Token Expiry & Now Playing)
+
+- **Preconditions**: Owner configured Spotify Client ID/Secret in `private/auth.db` (`FR-01`, `FR-02`, `CON-03`, `C-60`..`C-69`, `C-93`).
+- **Trigger**: Owner initiates OAuth connect (`C-62`), Spotify redirects to `/auth/spotify/callback` (`C-69`), or `spotify::worker` polls Recently Played and Now Playing.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Owner
+    participant Web as WebRouter (src/spotify.rs)
+    participant AuthDB as private/auth.db
+    participant Spotify as Spotify Accounts / Web API
+    participant Worker as spotify::worker
+    participant ArchiveDB as archive.db
+
+    Owner->>Web: POST /api/v1/spotify/connect
+    Web->>AuthDB: Insert oauth_states (digest, session_digest, expires_at_ms)
+    Web-->>Owner: 200 OK { authorize_url }
+    Owner->>Spotify: Authorize app
+    Spotify-->>Web: GET /auth/spotify/callback?code=...&state=...
+    alt Invalid/expired OAuth state or mismatched session
+        Web->>AuthDB: Update oauth_states outcome='error'
+        Web-->>Owner: Redirect /spotify/connect-result/{attempt} (error)
+    else Valid state
+        Web->>Spotify: POST /api/token (exchange authorization_code)
+        Spotify-->>Web: access_token, refresh_token, expires_at_ms
+        Web->>AuthDB: Upsert spotify_tokens(id=1) & oauth_states(outcome='connected')
+        Web-->>Owner: Redirect /spotify/connect-result/{attempt} (connected)
+    end
+
+    loop Periodic Collection & Now Playing Poll
+        Worker->>AuthDB: Load spotify_tokens(id=1)
+        opt access_token expired or near expiry
+            Worker->>Spotify: POST /api/token (grant_type=refresh_token)
+            Spotify-->>Worker: Fresh access_token (or invalid_grant -> spotify_action_required)
+            Worker->>AuthDB: Update spotify_tokens
+        end
+        Worker->>Spotify: GET /v1/me/player/recently-played & /currently-playing
+        alt HTTP 429 Too Many Requests (Retry-After)
+            Spotify-->>Worker: 429 + Retry-After header
+            Worker->>ArchiveDB: Persist retry_at_ms / now_playing_retry_at_ms + separate error keys
+        else HTTP 200 OK
+            Spotify-->>Worker: Recently played tracks / Now Playing state
+            Worker->>ArchiveDB: ingest::ingest() (collection) / update Now Playing state
+        end
+    end
+```
+
+#### 5.4.4 Portable Backup & Verified Restore with Rollback
+
+- **Preconditions**: Owner is authenticated (`FR-30`, `FR-31`, `FR-32`, `QR-05`, `QR-08`, `QR-20`, `C-81`..`C-86`); `SCROBBL_DATA_DIR` supports atomic same-filesystem renames (`CON-05`).
+- **Trigger**: Owner creates a `scrobbl-backup` v1 (`C-82`) or confirms restore (`C-84`) with owner password.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Owner
+    participant Web as WebRouter (src/recovery_http.rs)
+    participant Rec as recovery::worker / prepare_restore
+    participant FS as SCROBBL_DATA_DIR
+    participant ArchiveDB as archive.db
+    participant AuthDB as private/auth.db
+
+    Owner->>Web: POST /api/v1/recovery/backup
+    Web->>ArchiveDB: Enqueue recovery_backup job
+    Rec->>ArchiveDB: VACUUM INTO work/archive.db + copy referenced spool/
+    Rec->>FS: Write manifest.json (SHA-256) + scrobbl-backup v1 ZIP (excludes private/auth.db & models/)
+    Rec->>ArchiveDB: Mark recovery_assets state='ready', job='completed'
+
+    Owner->>Web: POST /api/v1/recovery/restore { asset_id, password }
+    Web->>Rec: prepare_restore(store, asset_id, password)
+    Rec->>AuthDB: auth::validate_password(password)
+    alt Invalid password or backup verification fails (trial_restore)
+        Rec-->>Web: Err(...) (Drop RestorePreparation removes recovery-<stage_id>/; live DBs untouched)
+        Web-->>Owner: 401/400/409 Error
+    else Trial restore & manifest SHA-256 verified
+        Rec->>FS: Stage recovery-<stage_id>/new/ (new generation, clear changes, clear local AI paths, fresh private/auth.db)
+        Rec->>FS: Atomic rename ready -> recovery.pending
+        Rec->>ArchiveDB: Set archive_state.maintenance=1, mark job finished
+        Web-->>Owner: 200 OK (trigger controlled restart)
+    end
+
+    Note over FS,ArchiveDB: On restart in db::open() -> recovery::activate_pending()
+    Rec->>FS: Move active archive.db, private/, spool/, snapshots/ -> previous/, move new/ -> active
+    alt Activation rename fails partway
+        Rec->>FS: Rollback / retain recovery-<stage_id>/previous/ & recovery.pending for offline recovery
+    else Activation succeeds
+        Rec->>FS: Remove recovery.pending & recovery-<stage_id>/ (old sessions & Read API keys invalidated)
+    end
+```
+
+---
+
+### 5.5 Listening Counting & Reconciliation Algorithm
+
+Documents the canonical rules for *listen* (*ascolto*) counting, 30-second threshold (`FR-08`), *actual listened time* (*tempo ascoltato effettivo*) / *estimated listened time* (*tempo ascoltato stimato*) / *unknown listened time* (*tempo ascoltato sconosciuto*) (`FR-07`), duration conflicts (`ingest::canonicalize`), *assigned calendar* (*calendario assegnato*, `FR-09`), and *trash* (*cestino*) exclusion (`FR-12`).
+
+```mermaid
+flowchart TD
+    Start(["Incoming Event (source, track, played_at_ms, listened_ms, duration_kind)"]) --> CheckTrash{"Is listen trashed?<br/>(trashed_at_ms IS NOT NULL)"}
+    CheckTrash -- Yes --> Excluded["Excluded from all counts, rankings,<br/>listening calendar, and Ask projection"]
+    CheckTrash -- No --> SourceThreshold{"Evaluate source-level counted flag<br/>(30,000 ms threshold)"}
+
+    SourceThreshold -->|"spotify_import"| ImpRule["counted = (listened_ms >= 30_000)"]
+    SourceThreshold -->|"listenbrainz"| LBRule["counted = actual.is_none_or(|ms| ms >= 30_000)"]
+    SourceThreshold -->|"spotify_api"| ApiRule["counted = true<br/>(Spotify Recently Played only emits >=30s)"]
+
+    ImpRule --> Reconcile{"Reconcile observations<br/>(+/- 2000ms window)"}
+    LBRule --> Reconcile
+    ApiRule --> Reconcile
+
+    Reconcile -->|"Exact source_key or unique cross-source match"| Attach["Attach observation_variant & run canonicalize()"]
+    Reconcile -->|"Ambiguous (>1 candidate or same-sec uncertain)"| SplitFlag["Provisional separation:<br/>insert new listen + set needs_review=1"]
+
+    Attach --> DistinctActual{"Count distinct 'actual'<br/>durations across variants"}
+    DistinctActual -->|"> 1 distinct actual ms"| Conflict["duration_kind = 'unknown'<br/>listened_ms = NULL<br/>needs_review = 1 + conflicts('actual_duration')"]
+    DistinctActual -->|"Exactly 1 actual ms"| Actual["duration_kind = 'actual'<br/>listened_ms = actual_ms<br/>counted = all actual variants counted"]
+    DistinctActual -->|"0 actual ms, >= 1 estimated ms"| Estimated["duration_kind = 'estimated'<br/>listened_ms = first estimated ms<br/>counted = all variants counted"]
+    DistinctActual -->|"0 actual & 0 estimated ms"| Unknown["duration_kind = 'unknown'<br/>listened_ms = NULL<br/>counted = all variants counted"]
+
+    SplitFlag --> AssignCal
+    Conflict --> AssignCal
+    Actual --> AssignCal
+    Estimated --> AssignCal
+    Unknown --> AssignCal
+
+    AssignCal["Apply assigned calendar (calendar_id timezone + week_start)<br/>-> compute local_date & week_date"] --> Publish["Publish changes('upsert') & revision"]
+```
+
