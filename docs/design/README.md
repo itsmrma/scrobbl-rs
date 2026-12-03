@@ -13,7 +13,7 @@ Because the domain vocabulary in [`GLOSSARY.md`](../../GLOSSARY.md) is written i
 ## Reading Order (4 Core Project Documents)
 
 1. [**01 — Requirements Catalog**](01-requirements.md) (`FR-xx`, `QR-xx`, `CON-xx`, `ASM-xx`, `OUT-xx`): Functional expectations, ISO/IEC 25010 quality targets, external constraints, environmental assumptions, and explicit scope exclusions.
-2. `02-architecture-and-design.md` *(planned)*: System architecture, component responsibilities, communication matrix, unified data model (archive & private auth databases), and critical state machines / sequence flows.
+2. [**02 — Architecture & Unified Data Model**](02-architecture-and-design.md): System architecture, component responsibilities, communication matrix, unified data model (archive & private auth databases), and filesystem layout.
 3. [**03 — Communication Contracts**](03-communication-contracts.md) (`C-xx`): Shared HTTP protocol rules, exhaustive server route contracts (`C-xx`), and outbound integration contracts.
 4. `04-traceability.md` *(planned)*: End-to-end traceability matrix (`FR/QR -> Components -> Contracts -> ADRs -> Verification`) and incremental GitHub Issues workflow.
 
