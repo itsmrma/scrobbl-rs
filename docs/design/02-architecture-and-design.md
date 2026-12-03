@@ -398,7 +398,7 @@ sequenceDiagram
     participant Ingest as ingest::ingest (src/ingest.rs)
     participant DB as archive.db (SQLite WAL)
 
-    Owner->>Web: POST /api/v1/import/spotify (multipart ZIP/JSON)
+    Owner->>Web: POST /api/import/spotify (multipart ZIP/JSON)
     Web->>Spool: receive_locked(stream, max_bytes) -> spool/incoming -> SHA-256 hard link
     alt Upload exceeds spool limit or maintenance=1
         Spool-->>Web: Err(Upload exceeds configured spool limit / Archive is in maintenance)
@@ -468,7 +468,7 @@ sequenceDiagram
 #### 5.4.3 Spotify OAuth & Collection (Rate Limits, Token Expiry & Now Playing)
 
 - **Preconditions**: Owner configured Spotify Client ID/Secret in `private/auth.db` (`FR-01`, `FR-02`, `CON-03`, `C-60`..`C-69`, `C-93`).
-- **Trigger**: Owner initiates OAuth connect (`C-62`), Spotify redirects to `/auth/spotify/callback` (`C-69`), or `spotify::worker` polls Recently Played and Now Playing.
+- **Trigger**: Owner initiates OAuth connect (`C-63`), Spotify redirects to `/auth/spotify/callback` (`C-69`), or `spotify::worker` polls Recently Played and Now Playing.
 
 ```mermaid
 sequenceDiagram
@@ -480,7 +480,7 @@ sequenceDiagram
     participant Worker as spotify::worker
     participant ArchiveDB as archive.db
 
-    Owner->>Web: POST /api/v1/spotify/connect
+    Owner->>Web: POST /api/spotify/connect
     Web->>AuthDB: Insert oauth_states (digest, session_digest, expires_at_ms)
     Web-->>Owner: 200 OK { authorize_url }
     Owner->>Spotify: Authorize app
@@ -516,7 +516,7 @@ sequenceDiagram
 #### 5.4.4 Portable Backup & Verified Restore with Rollback
 
 - **Preconditions**: Owner is authenticated (`FR-30`, `FR-31`, `FR-32`, `QR-05`, `QR-08`, `QR-20`, `C-81`..`C-86`); `SCROBBL_DATA_DIR` supports atomic same-filesystem renames (`CON-05`).
-- **Trigger**: Owner creates a `scrobbl-backup` v1 (`C-82`) or confirms restore (`C-84`) with owner password.
+- **Trigger**: Owner creates a `scrobbl-backup` v1 (`C-81`) or confirms restore (`C-84`) with owner password.
 
 ```mermaid
 sequenceDiagram
@@ -528,7 +528,7 @@ sequenceDiagram
     participant ArchiveDB as archive.db
     participant AuthDB as private/auth.db
 
-    Owner->>Web: POST /api/v1/recovery/backup
+    Owner->>Web: POST /api/v1/recovery
     Web->>ArchiveDB: Enqueue recovery_backup job
     Rec->>ArchiveDB: VACUUM INTO work/archive.db + copy referenced spool/
     Rec->>FS: Write manifest.json (SHA-256) + scrobbl-backup v1 ZIP (excludes private/auth.db & models/)
