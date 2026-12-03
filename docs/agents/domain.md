@@ -17,10 +17,14 @@ them when terms or decisions are resolved.
 - `GLOSSARY.md`: shared domain vocabulary.
 - `docs/adr/NNNN-decision-title.md`: architectural decision records.
 
-## Use the glossary's vocabulary
+## Use the glossary's vocabulary (English-only documents)
 
-Use defined terms in issue titles, proposals, hypotheses, and test names.
-Follow the glossary's guidance about synonyms.
+Write all new documentation, issue titles, proposals, hypotheses, specs, PRs,
+and test names in **English**. Because `GLOSSARY.md` is currently authored in
+Italian, translate concepts consistently into English and cite the exact
+`GLOSSARY.md` term on first mention when precision matters (for example,
+*assigned calendar* (*calendario assegnato*)), while still respecting every
+`_Avoid_` distinction in `GLOSSARY.md`.
 
 When a needed concept is missing, reconsider whether it belongs to the
 project's domain; record real vocabulary gaps for `/domain-modeling`.
