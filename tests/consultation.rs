@@ -3204,9 +3204,11 @@ async fn on_this_day_requires_auth_and_returns_prior_years_in_assigned_calendar(
         .unwrap();
     assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
 
-    // Build events on today's UTC month-day in current year (excluded) and prior years (included)
-    let now_dt = chrono::Utc::now();
-    let today = now_dt.date_naive();
+    // Build events on today's assigned-calendar month-day in current year (excluded) and prior years (included)
+    let (init_status, init_body) = get(&state, &token, "/api/v1/on-this-day").await;
+    assert_eq!(init_status, StatusCode::OK);
+    let today = chrono::NaiveDate::parse_from_str(init_body["today"].as_str().unwrap(), "%Y-%m-%d")
+        .unwrap();
     let cur_year = chrono::Datelike::year(&today);
     let month = chrono::Datelike::month(&today);
     let day = chrono::Datelike::day(&today);
