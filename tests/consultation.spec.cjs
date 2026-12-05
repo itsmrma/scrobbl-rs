@@ -2645,8 +2645,12 @@ test.describe("consultation", () => {
       page.getByRole("heading", { name: "Consultation artist." }),
     ).toBeVisible();
 
-    const changeArtwork = page.getByRole("button", { name: /artwork|details/i }).first();
-    const customizeBtn = page.getByRole("button", { name: /Customize/i }).first();
+    const changeArtwork = page
+      .getByRole("button", { name: /artwork|details/i })
+      .first();
+    const customizeBtn = page
+      .getByRole("button", { name: /Customize/i })
+      .first();
     await expect(changeArtwork).toBeVisible();
     await expect(customizeBtn).toBeVisible();
 
@@ -2655,13 +2659,17 @@ test.describe("consultation", () => {
     await expect(customizeBtn).toBeVisible();
 
     const saveBtn = page.getByRole("button", { name: /Save layout/i });
-    const headerSize = page.locator(".dashboard-edit-actions .dashboard-header-size");
+    const headerSize = page.locator(
+      ".dashboard-edit-actions .dashboard-header-size",
+    );
     await expect(headerSize).toBeVisible();
     const saveBox = await saveBtn.boundingBox();
     const sizeBox = await headerSize.boundingBox();
     expect(Math.abs(saveBox.y - sizeBox.y)).toBeLessThan(16);
 
-    await headerSize.getByRole("button", { name: "Small", exact: true }).click();
+    await headerSize
+      .getByRole("button", { name: "Small", exact: true })
+      .click();
     await saveBtn.click();
     await expect(page.locator(".music-heading")).toHaveAttribute(
       "data-header-size",
@@ -2673,22 +2681,35 @@ test.describe("consultation", () => {
       "data-header-size",
       "small",
     );
-    await page.locator('.music-heading a[href*="/music/albums/"]').first().click();
+    await page
+      .locator('.music-heading a[href*="/music/albums/"]')
+      .first()
+      .click();
     await expect(page.locator(".music-heading")).toHaveAttribute(
       "data-header-size",
       "small",
     );
 
     await chooseOption(page.getByLabel("Period", { exact: true }), "month");
-    await expect(page.getByLabel("Period", { exact: true })).toContainText(/month/i);
+    await expect(page.getByLabel("Period", { exact: true })).toContainText(
+      /month/i,
+    );
     const url = new URL(page.url());
     expect(url.searchParams.has("period")).toBe(false);
-    for (const k of ["page", "history_page", "artists_page", "albums_page", "tracks_page"]) {
+    for (const k of [
+      "page",
+      "history_page",
+      "artists_page",
+      "albums_page",
+      "tracks_page",
+    ]) {
       expect(url.searchParams.get(k)).not.toBe("1");
     }
 
     await page.reload();
-    await expect(page.getByLabel("Period", { exact: true })).toContainText(/month/i);
+    await expect(page.getByLabel("Period", { exact: true })).toContainText(
+      /month/i,
+    );
   });
 
   test("Overview supports adding On this day and Top rated widgets, segmented switching, and mobile baseline", async ({
@@ -2799,9 +2820,7 @@ test.describe("consultation", () => {
 
     // 2. When "All time" is active, shows informative unbounded state
     await chooseOption(page.getByLabel("Period", { exact: true }), "all");
-    await expect(
-      widget.locator(".period-comparison-unbounded"),
-    ).toBeVisible();
+    await expect(widget.locator(".period-comparison-unbounded")).toBeVisible();
 
     // 3. Switch to bounded period (Last 30 days) -> shows metrics, previous labels, and delta badges
     await chooseOption(page.getByLabel("Period", { exact: true }), "30d");
@@ -2893,12 +2912,15 @@ test.describe("consultation", () => {
     const musicGate = new Promise((resolve) => {
       releaseMusic = resolve;
     });
-    await page.route("**/api/v1/consultation/music/artists/*", async (route) => {
-      if (route.request().url().includes("period=month")) {
-        await musicGate;
-      }
-      await route.continue();
-    });
+    await page.route(
+      "**/api/v1/consultation/music/artists/*",
+      async (route) => {
+        if (route.request().url().includes("period=month")) {
+          await musicGate;
+        }
+        await route.continue();
+      },
+    );
 
     await chooseOption(page.getByLabel("Period", { exact: true }), "month");
     await expect(artistTotals).toHaveAttribute("data-refreshing", "true");
@@ -2906,6 +2928,46 @@ test.describe("consultation", () => {
     await expect(artistTotals.locator(".skeleton-block")).toHaveCount(0);
 
     releaseMusic();
+    await expect(artistTotals).not.toHaveAttribute("data-refreshing", "true");
+    await page.unroute("**/api/v1/consultation/music/artists/*");
+
+    // Verify widget stays continuously dimmed across overlapping read-data-changed / visibilitychange
+    let callCount = 0;
+    let releaseFirst;
+    let releaseSecond;
+    const firstGate = new Promise((r) => {
+      releaseFirst = r;
+    });
+    const secondGate = new Promise((r) => {
+      releaseSecond = r;
+    });
+    await page.route(
+      "**/api/v1/consultation/music/artists/*",
+      async (route) => {
+        callCount++;
+        if (callCount === 1) await firstGate;
+        else if (callCount === 2) await secondGate;
+        await route.continue();
+      },
+    );
+
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("read-data-changed"));
+    });
+    await expect(artistTotals).toHaveAttribute("data-refreshing", "true");
+    // Trigger a second overlapping invalidation while the first is still in flight
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("read-data-changed"));
+    });
+    releaseFirst();
+    // Must remain dimmed because the second request is still pending!
+    await page.waitForTimeout(100);
+    await expect(artistTotals).toHaveAttribute("data-refreshing", "true");
+    const stillDimmed = await artistTotals.evaluate((el) =>
+      parseFloat(getComputedStyle(el).opacity),
+    );
+    expect(stillDimmed).toBeLessThan(1);
+    releaseSecond();
     await expect(artistTotals).not.toHaveAttribute("data-refreshing", "true");
     await page.unroute("**/api/v1/consultation/music/artists/*");
   });
@@ -2983,8 +3045,9 @@ test.describe("consultation", () => {
     // 3. Artist page "Tracks in this period"
     await page.goto("/rankings/artists?period=all");
     await page.locator(".rank-name a.music-item-link").first().click();
-    const tracksPanel = page
-      .locator(".dashboard-widget[data-widget-type='top_tracks']");
+    const tracksPanel = page.locator(
+      ".dashboard-widget[data-widget-type='top_tracks']",
+    );
     const artistTrackRow = tracksPanel.locator(".ranking-row").first();
     await expect(artistTrackRow.locator("a.music-item-link")).toBeVisible();
     const artistAlbumLink = artistTrackRow.locator("a.rank-subtitle-link");

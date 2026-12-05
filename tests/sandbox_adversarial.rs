@@ -328,16 +328,12 @@ async fn projection_file_contains_no_secrets_or_archive_only_tables() {
     .unwrap();
     tx.commit().await.unwrap();
 
-    // Seed private DB secrets (Spotify client secret, sessions, API keys).
+    // Seed private DB secrets (Spotify client secret, sessions).
     sqlx::query("INSERT INTO settings(key, value) VALUES ('spotify_client_secret', 'sp-client-secret-canary-98765')")
         .execute(&storage.private)
         .await
         .unwrap();
     sqlx::query("INSERT INTO sessions(digest, csrf, expires_at_ms) VALUES ('session-canary-digest', 'csrf-canary', 9999999999999)")
-        .execute(&storage.private)
-        .await
-        .unwrap();
-    sqlx::query("INSERT INTO api_keys(digest, name, expires_at_ms, revoked_at_ms) VALUES ('apikey-canary-digest', 'canary-key', NULL, NULL)")
         .execute(&storage.private)
         .await
         .unwrap();
@@ -351,7 +347,6 @@ async fn projection_file_contains_no_secrets_or_archive_only_tables() {
         "sp-client-secret-canary-98765",
         "/host/secret/path/model.gguf",
         "session-canary-digest",
-        "apikey-canary-digest",
     ] {
         assert!(
             !raw_lossy.contains(secret),
@@ -382,7 +377,6 @@ async fn projection_file_contains_no_secrets_or_archive_only_tables() {
     for forbidden_table in [
         "settings",
         "sessions",
-        "api_keys",
         "owner",
         "spotify_tokens",
         "oauth_states",

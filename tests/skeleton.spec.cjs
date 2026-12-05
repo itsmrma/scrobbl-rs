@@ -87,7 +87,6 @@ const cases = [
     "Loading music page",
   ],
   ["account", "/settings/account", "**/api/v1/account", "Loading account"],
-  ["API keys", "/settings/api-keys", "**/api/v1/api-keys", "Loading API keys"],
   [
     "image providers",
     "/settings/images",
@@ -324,14 +323,21 @@ test("overview updates period and custom dates in-place without skeletons or emp
   });
 
   await page.route("**/api/v1/consultation/activity?*", (route) =>
-    route.fulfill({ json: { grain: "day", buckets: [], mixed_week_starts: false } }),
+    route.fulfill({
+      json: { grain: "day", buckets: [], mixed_week_starts: false },
+    }),
   );
   await page.route("**/api/v1/consultation/patterns?*", (route) =>
     route.fulfill({ json: { total: 0, series: {}, coverage: {} } }),
   );
   await page.route("**/api/v1/consultation/discovery-ratio?*", (route) =>
     route.fulfill({
-      json: { total_listens: 0, new_tracks: 0, repeat_listens: 0, discovery_pct: 0 },
+      json: {
+        total_listens: 0,
+        new_tracks: 0,
+        repeat_listens: 0,
+        discovery_pct: 0,
+      },
     }),
   );
 
@@ -441,7 +447,9 @@ test("music page keeps header and rating mounted on period change and shows skel
     }),
   );
   await page.route("**/api/v1/consultation/activity?*", (route) =>
-    route.fulfill({ json: { grain: "day", buckets: [], mixed_week_starts: false } }),
+    route.fulfill({
+      json: { grain: "day", buckets: [], mixed_week_starts: false },
+    }),
   );
   await page.route("**/api/v1/consultation/patterns?*", (route) =>
     route.fulfill({ json: { total: 0, series: {}, coverage: {} } }),

@@ -41,6 +41,7 @@ import type { Style, TopbarCustomizeAction } from "./ui";
 import "./style.css";
 import "./dashboard.css";
 import { Auth, UsernameSetup } from "./account";
+import { UnavailableArtworkPage } from "./unavailable-artwork";
 import { AccountMenu } from "./account-settings";
 import { SearchPage } from "./search";
 import { StartupScreen } from "./startup-screen";
@@ -270,26 +271,23 @@ function Shell({
   const settingsSection = SECTIONS.some(([id]) => id === path.split("/")[2])
     ? path.split("/")[2]
     : "general";
-  const title =
-    (
-      {
-        dashboard: "Overview",
-        search: "Search",
-        ask: "Ask",
-        history: "Listening history",
-        review: "Review duplicates",
-        import: "Import history",
-        settings:
-          settingsSection === "api-keys"
-            ? "API keys"
-            : settingsSection === "ai"
-              ? "AI"
-              : "Settings",
-        activities: "Activities",
-        rankings: "Rankings",
-        music: "Music",
-      } as Record<string, string>
-    )[page] || "Page not found";
+  const isUnavailableArtwork = path === "/activities/unavailable-artwork";
+  const title = isUnavailableArtwork
+    ? "Unavailable artwork"
+    : (
+        {
+          dashboard: "Overview",
+          search: "Search",
+          ask: "Ask",
+          history: "Listening history",
+          review: "Review duplicates",
+          import: "Import history",
+          settings: settingsSection === "ai" ? "AI" : "Settings",
+          activities: "Activities",
+          rankings: "Rankings",
+          music: "Music",
+        } as Record<string, string>
+      )[page] || "Page not found";
 
   const kindSegment = path.split("/")[2];
   const musicKind =
@@ -300,8 +298,11 @@ function Shell({
         : kindSegment === "tracks"
           ? "Track"
           : undefined;
-  const breadcrumb =
-    page === "music" && musicKind ? `Music / ${musicKind}` : title;
+  const breadcrumb = isUnavailableArtwork
+    ? "Activities / Unavailable artwork"
+    : page === "music" && musicKind
+      ? `Music / ${musicKind}`
+      : title;
 
   useEffect(() => {
     document.title = `${title} · ${preferences?.name || "scrobbl.rs"}`;
@@ -592,20 +593,29 @@ function Shell({
                   visible={page === "settings"}
                 />
               </section>
-              <section
-                className="page-container"
-                hidden={page !== "activities"}
-              >
-                <Activities
-                  loading={jobsLoading}
-                  jobs={jobs}
-                  artworkWork={artworkWork}
-                  error={jobsError}
-                  path={path}
-                  preferences={preferences}
-                  refresh={refresh}
-                />
-              </section>
+              {isUnavailableArtwork ? (
+                <section className="page-container">
+                  <UnavailableArtworkPage
+                    preferences={preferences}
+                    refresh={refresh}
+                  />
+                </section>
+              ) : (
+                <section
+                  className="page-container"
+                  hidden={page !== "activities"}
+                >
+                  <Activities
+                    loading={jobsLoading}
+                    jobs={jobs}
+                    artworkWork={artworkWork}
+                    error={jobsError}
+                    path={path}
+                    preferences={preferences}
+                    refresh={refresh}
+                  />
+                </section>
+              )}
               {page === "rankings" &&
                 kinds.includes(path.split("/")[2] as Kind) && (
                   <section className="page-container">

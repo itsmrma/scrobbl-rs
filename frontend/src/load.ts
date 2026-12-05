@@ -3,6 +3,7 @@ import {
   createElement,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -33,20 +34,37 @@ export function useLoad<T>(
 ) {
   const keepScope = keepPrevious === true ? "__keep__" : keepPrevious || null;
   const [data, setData] = useState<T | null>(() =>
-      remember ? previous<T>(key) : null,
-    ),
-    [error, setError] = useState("");
+    remember ? previous<T>(key) : null,
+  );
+  const [error, setError] = useState("");
+  const [loadedKey, setLoadedKey] = useState<string | null>(() =>
+    remember && previous<T>(key) !== null ? key : null,
+  );
+  const [fetching, setFetching] = useState<boolean>(enabled);
   const dataKey = useRef<string | null>(key);
   const scopeKey = useRef<string | null>(keepScope);
-  const [loading, setLoading] = useState(true);
+  const loadRef = useRef(load);
+  loadRef.current = load;
+  const refreshRef = useRef<(showLoading: boolean) => Promise<void>>(
+    async () => {},
+  );
+
   useEffect(() => {
-    if (!enabled) return;
-    setLoading(true);
+    if (!enabled) {
+      setFetching(true);
+      refreshRef.current = async () => {};
+      return;
+    }
+    setFetching(true);
     const sameScope = keepScope !== null && scopeKey.current === keepScope;
     if (dataKey.current !== key) {
       const cached = remember ? previous<T>(key) : null;
-      if (cached !== null || !sameScope) {
+      if (cached !== null) {
         setData(cached);
+        setLoadedKey(key);
+      } else if (!sameScope) {
+        setData(null);
+        setLoadedKey(null);
       }
       dataKey.current = key;
     }
@@ -56,13 +74,20 @@ export function useLoad<T>(
       busy = false,
       refreshAgain = false,
       revision = 0;
-    const refresh = async () => {
-      if (busy) return;
+    const refresh = async (showLoading: boolean) => {
+      if (showLoading && active) {
+        setFetching(true);
+      }
+      if (busy) {
+        if (showLoading) refreshAgain = true;
+        return;
+      }
       busy = true;
       const startedAtRevision = revision;
       const startedAtGeneration = cacheGeneration;
+      let chained = false;
       try {
-        const result = await load();
+        const result = await loadRef.current();
         if (active && startedAtRevision === revision) {
           if (remember && startedAtGeneration === cacheGeneration) {
             remembered.delete(key);
@@ -71,44 +96,54 @@ export function useLoad<T>(
               remembered.delete(remembered.keys().next().value!);
           }
           setData(result);
+          setLoadedKey(key);
           setError("");
         }
       } catch (e) {
-        if (active) setError(String(e instanceof Error ? e.message : e));
+        if (active && startedAtRevision === revision) {
+          setError(String(e instanceof Error ? e.message : e));
+          setLoadedKey(key);
+        }
       } finally {
         busy = false;
-        if (active) setLoading(false);
         if (active && refreshAgain) {
           refreshAgain = false;
-          void refresh();
+          chained = true;
+          void refresh(true);
+        } else if (active && !chained) {
+          setFetching(false);
         }
       }
     };
-    void refresh();
+    refreshRef.current = refresh;
+    void refresh(true);
     const wake = () => {
-      if (!document.hidden) void refresh();
+      if (!document.hidden) void refresh(true);
     };
     const invalidate = () => {
       revision++;
+      if (active) setFetching(true);
       if (busy) refreshAgain = true;
-      else void refresh();
+      else void refresh(true);
     };
     document.addEventListener("visibilitychange", wake);
     if (remember) window.addEventListener("read-data-changed", invalidate);
-    const timer = interval
-      ? setInterval(() => {
-          if (!document.hidden) void refresh();
-        }, interval)
-      : undefined;
     return () => {
       active = false;
-      clearInterval(timer);
+      refreshRef.current = async () => {};
       document.removeEventListener("visibilitychange", wake);
       window.removeEventListener("read-data-changed", invalidate);
     };
-    // The serialized key defines the request. Callers avoid request-function identity as a dependency.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, enabled, interval, remember, keepScope]);
+  }, [key, enabled, remember, keepScope]);
+
+  useEffect(() => {
+    if (!enabled || !interval) return;
+    const timer = setInterval(() => {
+      if (!document.hidden) void refreshRef.current(false);
+    }, interval);
+    return () => clearInterval(timer);
+  }, [enabled, interval]);
+
   const sameScope = keepScope !== null && scopeKey.current === keepScope;
   const cached = remember ? previous<T>(key) : null;
   return {
@@ -121,7 +156,7 @@ export function useLoad<T>(
             ? data
             : null,
     error,
-    loading: enabled && (dataKey.current !== key || loading),
+    loading: enabled && (fetching || loadedKey !== key),
   };
 }
 
@@ -147,8 +182,8 @@ export function useReportRefreshing(refreshing: boolean) {
   const report = useContext(WidgetRefreshingContext);
   const reportRef = useRef(report);
   reportRef.current = report;
-  useEffect(() => {
+  useLayoutEffect(() => {
     reportRef.current?.(refreshing);
   }, [refreshing]);
-  useEffect(() => () => reportRef.current?.(false), []);
+  useLayoutEffect(() => () => reportRef.current?.(false), []);
 }

@@ -41,7 +41,7 @@ from the projection.
   groups, local corrections, album/track grouping and the assigned calendar are
   applied exactly as in the rest of the app.
 - Content: only what the owner can already see in the GUI. No settings, no
-  Spotify client secret, no sessions, no API keys, no raw source payloads.
+  Spotify client secret, no sessions, no raw source payloads.
 - Rebuild: a background worker notices archive revision changes (debounced) and
   rebuilds the whole file. A first build happens when AI is enabled; nothing is
   built while AI is off, and disabling AI deletes the file. A calendar change

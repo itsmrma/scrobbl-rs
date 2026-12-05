@@ -22,7 +22,6 @@ import type { useAppearance } from "./preferences";
 import { Link, navigate } from "./navigation";
 import { Recovery } from "./recovery";
 import { ImportFiles } from "./import-files";
-import { ApiKeys } from "./api-keys";
 import { SkeletonCard } from "./skeleton";
 
 const TIMEZONES = Intl.supportedValuesOf("timeZone");
@@ -1545,7 +1544,6 @@ export const SECTIONS: [string, string, string][] = [
   ["ai", "AI", "forum"],
   ["imports", "Imported files", "upload_file"],
   ["data", "Data & recovery", "inventory_2"],
-  ["api-keys", "API keys", "key"],
 ];
 
 export function Settings({
@@ -1633,9 +1631,6 @@ export function Settings({
                 active={visible && section === "imports"}
               />
             )}
-          </div>
-          <div hidden={section !== "api-keys"}>
-            {section === "api-keys" && <ApiKeys preferences={preferences} />}
           </div>
         </div>
       </div>

@@ -49,6 +49,19 @@ pub async fn write(
     format: &str,
     selection: &ExportSelection,
 ) -> anyhow::Result<i64> {
+    write_with_progress(snapshot, destination, format, selection, |_, _| {}).await
+}
+
+pub async fn write_with_progress<F>(
+    snapshot: &Path,
+    destination: &Path,
+    format: &str,
+    selection: &ExportSelection,
+    mut on_progress: F,
+) -> anyhow::Result<i64>
+where
+    F: FnMut(i64, i64) + Send,
+{
     ensure!(matches!(format, "json" | "csv"), "Choose JSON or CSV");
     let mut conn = SqliteConnection::connect_with(
         &SqliteConnectOptions::new()
@@ -60,6 +73,13 @@ pub async fn write(
         sqlx::query_as("SELECT instance_id,generation,revision FROM archive_state")
             .fetch_one(&mut conn)
             .await?;
+    let mut count_query = crate::consultation::selection(&mut conn, &selection.filters()).await?;
+    count_query.push("SELECT COUNT(*) FROM selected");
+    let total: i64 = count_query
+        .build_query_scalar()
+        .fetch_one(&mut conn)
+        .await?;
+    on_progress(0, total);
     let mut query = crate::consultation::selection(&mut conn, &selection.filters()).await?;
     query.push(
         "SELECT s.*,c.timezone,c.week_start,c.rules_version,t.duration_ms AS track_duration_ms, (SELECT json_group_array(json_object('id',id,'name',name)) FROM (SELECT a.id,a.name FROM track_artists ta JOIN artists a ON a.id=ta.artist_id WHERE ta.track_id=s.track_id ORDER BY ta.ordinal)) AS artists",
@@ -86,6 +106,7 @@ pub async fn write(
         file.write_all(b"id,played_at_ms,title,album,artists_json,track_duration_ms,listened_ms,duration_kind,counted,calendar_id,timezone,week_start,local_date,week_date,first_acquired_at_ms,needs_review\r\n")?;
     }
     let mut count = 0;
+    let mut last_report = std::time::Instant::now();
     let mut rows = query.build().fetch(&mut conn);
     while let Some(row) = rows.try_next().await? {
         let artists_raw: String = row.get("artists");
@@ -123,7 +144,12 @@ pub async fn write(
             write!(file, "{}\r\n", fields.join(","))?;
         }
         count += 1;
+        if count % 500 == 0 || last_report.elapsed() >= std::time::Duration::from_millis(150) {
+            on_progress(count, total);
+            last_report = std::time::Instant::now();
+        }
     }
+    on_progress(count, total);
     drop(rows);
     if format == "json" {
         file.write_all(b"]}")?;

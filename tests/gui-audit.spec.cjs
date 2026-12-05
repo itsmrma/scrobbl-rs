@@ -354,11 +354,7 @@ test("mobile forms and history separators stay inside their panels", async ({
     data.total = 3;
     await route.fulfill({ json: data });
   });
-  for (const path of [
-    "/settings/data",
-    "/settings/api-keys",
-    "/history?period=all",
-  ]) {
+  for (const path of ["/settings/data", "/history?period=all"]) {
     await page.goto(path);
     await expect(page.locator("#main")).toBeVisible();
     for (const input of await page
@@ -2193,7 +2189,6 @@ test("release routes fit phone and tablet viewports in both orientations", async
     "/settings/connections",
     "/settings/images",
     "/settings/data",
-    "/settings/api-keys",
   ];
   const archive = await (
     await page.request.get("/api/dashboard?period=all")
@@ -2746,8 +2741,7 @@ test("visible artwork waits in the client while music data remains available", a
   let requests = 0;
   await page.route("**/api/v1/artwork/**", async (route) => {
     const url = new URL(route.request().url());
-    if (url.pathname === "/api/v1/artwork/unavailable")
-      return route.continue();
+    if (url.pathname === "/api/v1/artwork/unavailable") return route.continue();
     if (url.searchParams.has("cached"))
       return route.fulfill({ status: 404, body: "" });
     requests++;
@@ -3065,39 +3059,7 @@ test("copy actions show a nearby check without success toasts and report failure
       },
     }),
   );
-  await login(page, "/settings/api-keys");
-  const copy = page.getByRole("button", { name: "Copy API URL", exact: true });
-  await copy.click();
-  await expect(copy.locator("..").getByRole("status")).toHaveText(
-    "checkCopied",
-  );
-  await expect(page.locator(".toast")).toHaveCount(0);
-  expect(await page.evaluate(() => window.copiedText)).toContain("/api/v1");
-  await page.getByLabel("Key name", { exact: true }).fill("Copy feedback test");
-  await page
-    .getByRole("button", { name: "Create read-only key", exact: true })
-    .click();
-  const keyCopy = page.getByRole("button", { name: "Copy key", exact: true });
-  await keyCopy.click();
-  await expect(keyCopy.locator("..").getByRole("status")).toContainText(
-    "Copied",
-  );
-  await expect(
-    page.locator(".toast").filter({ hasText: "Key copied." }),
-  ).toHaveCount(0);
-  await page.evaluate(() => (window.failClipboard = true));
-  await keyCopy.click();
-  await expect(keyCopy.locator("..").getByRole("alert")).toContainText(
-    "Could not copy",
-  );
-  await page.evaluate(() => (window.failClipboard = false));
-  await page.screenshot({
-    path: `test-results/gui-${browserName}-api-spacing.png`,
-    mask: [page.getByLabel("New key secret", { exact: true })],
-    fullPage: true,
-    animations: "disabled",
-  });
-  await page.goto("/settings/connections");
+  await login(page, "/settings/connections");
   await page.locator(".spotify-card").evaluate((e) => {
     if ("open" in e) e.open = true;
   });
@@ -3113,6 +3075,12 @@ test("copy actions show a nearby check without success toasts and report failure
   await expect(redirect.locator("..").getByRole("status")).toContainText(
     "Copied",
   );
+  await page.evaluate(() => (window.failClipboard = true));
+  await redirect.click();
+  await expect(redirect.locator("..").getByRole("alert")).toContainText(
+    "Could not copy",
+  );
+  await page.evaluate(() => (window.failClipboard = false));
   await expect(page.locator(".toast")).toHaveCount(0);
 });
 
@@ -4010,8 +3978,7 @@ test("artwork downloads appear in activities and continue across navigation", as
     '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="300"><rect width="600" height="300" fill="#7c9bac"/><circle cx="300" cy="150" r="130" fill="#e8cb8b"/></svg>';
   await page.route("**/api/v1/artwork/**", async (route) => {
     const url = new URL(route.request().url());
-    if (url.pathname === "/api/v1/artwork/unavailable")
-      return route.continue();
+    if (url.pathname === "/api/v1/artwork/unavailable") return route.continue();
     if (url.pathname.endsWith("/credit")) return route.fulfill({ json: null });
     if (url.searchParams.has("cached"))
       return route.fulfill(
@@ -4081,8 +4048,7 @@ test("queued artwork survives leaving the requesting page", async ({
   );
   await page.route("**/api/v1/artwork/**", async (route) => {
     const url = new URL(route.request().url());
-    if (url.pathname === "/api/v1/artwork/unavailable")
-      return route.continue();
+    if (url.pathname === "/api/v1/artwork/unavailable") return route.continue();
     if (url.pathname.endsWith("/credit")) return route.fulfill({ json: null });
     if (url.searchParams.has("cached"))
       return route.fulfill({ status: 404, body: "" });
@@ -4910,24 +4876,6 @@ test("expanded connection steps and API help keep text and buttons within their 
           style: ".skip-link:not(:focus-visible) { visibility: hidden; }",
         });
     }
-    await page.goto("/settings/api-keys");
-    await expect(page.locator(".api-step-card")).toHaveCount(3);
-    await expectContentFits(
-      page.locator(".api-step-content > p"),
-      ".api-step-content",
-    );
-    await expectContentFits(
-      page.locator(".api-step-content button"),
-      ".api-step-content",
-    );
-    if (width === 320)
-      await page
-        .locator(".api-step-card")
-        .nth(1)
-        .screenshot({
-          path: `test-results/responsive-${browserName}-api-origins.png`,
-          animations: "disabled",
-        });
   }
 });
 
@@ -6311,9 +6259,7 @@ test("history active chips align above filters, period summary is human-readable
     trackChip.boundingBox(),
     segmentChip.boundingBox(),
   ]);
-  expect(chipsBox.y + chipsBox.height).toBeLessThanOrEqual(
-    disclosureBox.y + 1,
-  );
+  expect(chipsBox.y + chipsBox.height).toBeLessThanOrEqual(disclosureBox.y + 1);
   expect(Math.abs(trackBox.y - segmentBox.y)).toBeLessThanOrEqual(2);
   expect(Math.abs(trackBox.height - segmentBox.height)).toBeLessThanOrEqual(2);
   expect(segmentBox.height).toBeLessThanOrEqual(52);

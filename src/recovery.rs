@@ -146,6 +146,12 @@ pub struct Asset {
     pub verified_at_ms: Option<i64>,
     pub verification_error: Option<String>,
     pub error: Option<String>,
+    pub job_state: String,
+    pub job_phase: String,
+    pub job_processed: i64,
+    pub job_expected: Option<i64>,
+    pub job_detail: Option<String>,
+    pub job_percent: Option<i64>,
 }
 pub fn identifier(id: &str) -> anyhow::Result<()> {
     ensure!(
@@ -294,15 +300,22 @@ pub async fn validate_database(
     Ok(counts)
 }
 
-/// Holding the sole writer connection fixes the database point. Files are immutable and
-/// are copied from the inventory in that point, rather than a directory enumeration.
+/// Take a consistent WAL snapshot without acquiring `store.writer`, so concurrent
+/// reads and job enqueue writes remain responsive while `VACUUM INTO` runs.
 pub async fn freeze(store: &Storage, path: &Path) -> anyhow::Result<()> {
-    let mut writer = store.writer.acquire().await?;
-    sqlx::query("VACUUM INTO ?")
+    let archive_path = store.directory.join("archive.db");
+    let mut conn = SqliteConnection::connect_with(
+        &SqliteConnectOptions::new()
+            .filename(&archive_path)
+            .busy_timeout(std::time::Duration::from_secs(30)),
+    )
+    .await?;
+    let vacuum_result = sqlx::query("VACUUM INTO ?")
         .bind(path.to_str().context("Non-UTF8 recovery path")?)
-        .execute(&mut *writer)
-        .await?;
-    drop(writer);
+        .execute(&mut conn)
+        .await;
+    let _ = conn.close().await;
+    vacuum_result?;
     storage::sync_file(path)?;
     Ok(())
 }
@@ -414,11 +427,35 @@ pub async fn create_backup(
     work: &Path,
     output: &Path,
 ) -> anyhow::Result<Manifest> {
+    create_backup_with_progress(store, work, output, |_, _, _, _| {}).await
+}
+
+pub(crate) async fn create_backup_with_progress<F>(
+    store: &Storage,
+    work: &Path,
+    output: &Path,
+    mut on_progress: F,
+) -> anyhow::Result<Manifest>
+where
+    F: FnMut(&str, i64, i64, String) + Send + 'static,
+{
     // Pin the frozen database's file inventory through ZIP publication. Imports
     // can still commit while their completed source deletion waits for this copy.
     let _files = store.spool_operations.read().await;
     let snapshot = work.join("archive.db");
+    on_progress(
+        "freezing_archive",
+        0,
+        5,
+        "Copying a consistent WAL snapshot of archive.db…".into(),
+    );
     freeze(store, &snapshot).await?;
+    on_progress(
+        "sanitizing_backup",
+        1,
+        25,
+        "Sanitizing snapshot, verifying SQLite integrity, and building manifest…".into(),
+    );
     let (manifest, files) = sanitized_manifest(&snapshot).await?;
     let directory = store.directory.clone();
     let work = work.to_owned();
@@ -435,6 +472,16 @@ pub async fn create_backup(
                 Some((hash, size as u64)),
             ));
         }
+        let total_files = inputs.len().max(1);
+        on_progress(
+            "packaging_backup",
+            2,
+            40,
+            format!(
+                "Compressing archive.db and {} source file(s)…",
+                total_files - 1
+            ),
+        );
         let mut zip = zip::ZipWriter::new(
             std::fs::OpenOptions::new()
                 .write(true)
@@ -445,11 +492,26 @@ pub async fn create_backup(
             .compression_method(zip::CompressionMethod::Deflated)
             .unix_permissions(0o600);
         let mut buffer = [0u8; 65536];
-        for (name, path, expected) in inputs {
+        let mut last_report = std::time::Instant::now();
+        for (idx, (name, path, expected)) in inputs.into_iter().enumerate() {
+            let file_size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
             let mut input = File::open(path)?;
             let mut hasher = Sha256::new();
             let mut size_bytes = 0u64;
             zip.start_file(&name, options)?;
+            let base_pct = 40 + ((idx as i64) * 30) / (total_files as i64);
+            let span_pct = (30 / (total_files as i64)).max(1);
+            let label = if name == "archive.db" {
+                format!(
+                    "Compressing archive.db ({:.1} MiB) — file {} of {}…",
+                    file_size as f64 / 1_048_576.0,
+                    idx + 1,
+                    total_files
+                )
+            } else {
+                format!("Compressing source file {} of {}…", idx + 1, total_files)
+            };
+            on_progress("packaging_backup", 2, base_pct, label.clone());
             loop {
                 let n = input.read(&mut buffer)?;
                 if n == 0 {
@@ -458,6 +520,12 @@ pub async fn create_backup(
                 hasher.update(&buffer[..n]);
                 zip.write_all(&buffer[..n])?;
                 size_bytes += n as u64;
+                if last_report.elapsed() >= std::time::Duration::from_millis(200) && file_size > 0 {
+                    let file_pct =
+                        base_pct + ((size_bytes as i64 * span_pct) / (file_size as i64).max(1));
+                    on_progress("packaging_backup", 2, file_pct.min(70), label.clone());
+                    last_report = std::time::Instant::now();
+                }
             }
             let sha256 = crate::auth::encode_hex(&hasher.finalize());
             if let Some((hash, size)) = expected {
@@ -678,16 +746,25 @@ async fn check_package(
     Ok(manifest)
 }
 
+macro_rules! asset_select_sql {
+    ($suffix:literal) => {
+        concat!(
+            "SELECT a.*, j.error_code AS error, j.state AS job_state, j.phase AS job_phase, j.processed AS job_processed, jm.expected_rows AS job_expected, CASE WHEN json_valid(j.parameters_json) THEN json_extract(j.parameters_json, '$._progress.detail') END AS job_detail, CASE WHEN json_valid(j.parameters_json) THEN CAST(json_extract(j.parameters_json, '$._progress.percent') AS INTEGER) END AS job_percent FROM recovery_assets a JOIN jobs j ON j.id=a.job_id LEFT JOIN job_members jm ON jm.job_id=j.id AND jm.member='recovery' ",
+            $suffix
+        )
+    };
+}
+
 pub async fn assets(store: &Storage) -> anyhow::Result<Vec<Asset>> {
     Ok(
-        sqlx::query_as("SELECT a.*,j.error_code AS error FROM recovery_assets a JOIN jobs j ON j.id=a.job_id ORDER BY a.created_at_ms DESC,a.id DESC")
+        sqlx::query_as(asset_select_sql!("ORDER BY a.created_at_ms DESC,a.id DESC"))
             .fetch_all(&store.readers)
             .await?,
     )
 }
 pub async fn asset(store: &Storage, id: &str) -> anyhow::Result<Asset> {
     identifier(id)?;
-    Ok(sqlx::query_as("SELECT a.*,j.error_code AS error FROM recovery_assets a JOIN jobs j ON j.id=a.job_id WHERE a.id=?")
+    Ok(sqlx::query_as(asset_select_sql!("WHERE a.id=?"))
         .bind(id)
         .fetch_one(&store.readers)
         .await?)
@@ -732,7 +809,11 @@ async fn active_job<'a>(
     crate::jobs::validate_lease(&mut tx, job).await?;
     Ok(tx)
 }
-async fn finish_in(conn: &mut SqliteConnection, job: &crate::jobs::Job) -> anyhow::Result<()> {
+async fn finish_in(
+    conn: &mut SqliteConnection,
+    job: &crate::jobs::Job,
+    detail: Option<&str>,
+) -> anyhow::Result<()> {
     sqlx::query(
         "UPDATE job_members
          SET state='completed', processed=COALESCE(expected_rows, processed)
@@ -741,16 +822,23 @@ async fn finish_in(conn: &mut SqliteConnection, job: &crate::jobs::Job) -> anyho
     .bind(&job.id)
     .execute(&mut *conn)
     .await?;
+    let progress_json = json!({
+        "detail": detail.unwrap_or("Completed"),
+        "percent": 100
+    })
+    .to_string();
     sqlx::query(
         "UPDATE jobs
          SET state='completed',
              phase='finished',
              outcome='complete',
              processed=COALESCE((SELECT SUM(expected_rows) FROM job_members WHERE job_id=?), processed),
+             parameters_json=json_set(CASE WHEN json_valid(parameters_json) THEN parameters_json ELSE '{}' END, '$._progress', json(?)),
              updated_at_ms=?
          WHERE id=? AND state='running' AND cancel_requested=0 AND attempt=?",
     )
     .bind(&job.id)
+    .bind(progress_json)
     .bind(auth::now_ms())
     .bind(&job.id)
     .bind(job.attempt)
@@ -761,7 +849,16 @@ async fn finish_in(conn: &mut SqliteConnection, job: &crate::jobs::Job) -> anyho
 async fn run(store: &Storage, job: &crate::jobs::Job, work: &Path) -> anyhow::Result<()> {
     let parameters: serde_json::Value = serde_json::from_str(&job.parameters_json)?;
     if job.kind == "recovery_verify" {
-        set_progress(store, job, "isolated_restore", 0, 2).await?;
+        set_progress_with_detail(
+            store,
+            job,
+            "isolated_restore",
+            0,
+            2,
+            Some(20),
+            Some("Extracting backup and running isolated SQLite integrity and migration checks…"),
+        )
+        .await?;
         let id = parameters["asset_id"]
             .as_str()
             .context("Missing backup identifier")?;
@@ -771,6 +868,18 @@ async fn run(store: &Storage, job: &crate::jobs::Job, work: &Path) -> anyhow::Re
             "Backup is unavailable"
         );
         let result = trial_restore(&asset_path(store, &asset)?, work).await;
+        if result.is_ok() {
+            set_progress_with_detail(
+                store,
+                job,
+                "publishing",
+                1,
+                2,
+                Some(90),
+                Some("Recording restore verification result…"),
+            )
+            .await?;
+        }
         let mut tx = active_job(store, job).await?;
         sqlx::query("UPDATE recovery_assets SET verified_at_ms=?,verification_error=? WHERE id=?")
             .bind(if result.is_ok() {
@@ -787,13 +896,13 @@ async fn run(store: &Storage, job: &crate::jobs::Job, work: &Path) -> anyhow::Re
             .execute(&mut *tx)
             .await?;
         if result.is_ok() {
-            finish_in(&mut tx, job).await?;
+            finish_in(&mut tx, job, Some("Backup restore verified")).await?;
         }
         tx.commit().await?;
         result?;
         return Ok(());
     }
-    let asset: Asset = sqlx::query_as("SELECT a.*,j.error_code AS error FROM recovery_assets a JOIN jobs j ON j.id=a.job_id WHERE a.job_id=?")
+    let asset: Asset = sqlx::query_as(asset_select_sql!("WHERE a.job_id=?"))
         .bind(&job.id)
         .fetch_one(&store.readers)
         .await?;
@@ -801,43 +910,176 @@ async fn run(store: &Storage, job: &crate::jobs::Job, work: &Path) -> anyhow::Re
         return Ok(());
     }
     if job.kind == "recovery_inspect" {
-        set_progress(store, job, "inspecting_backup", 0, 2).await?;
+        set_progress_with_detail(
+            store,
+            job,
+            "inspecting_backup",
+            0,
+            2,
+            Some(20),
+            Some("Inspecting uploaded backup ZIP and verifying archive integrity…"),
+        )
+        .await?;
         let path = asset_path(store, &asset)?;
         let manifest = trial_restore(&path, work).await?;
+        set_progress_with_detail(
+            store,
+            job,
+            "publishing",
+            1,
+            2,
+            Some(90),
+            Some("Publishing uploaded backup metadata…"),
+        )
+        .await?;
         let mut tx = active_job(store, job).await?;
         sqlx::query("UPDATE recovery_assets SET state='ready',manifest_json=? WHERE id=?")
             .bind(serde_json::to_string(&manifest)?)
             .bind(&asset.id)
             .execute(&mut *tx)
             .await?;
-        finish_in(&mut tx, job).await?;
+        finish_in(&mut tx, job, Some("Uploaded backup ready")).await?;
         tx.commit().await?;
         return Ok(());
     }
     let output = work.join("output.partial");
-    let manifest = if job.kind == "recovery_backup" {
-        set_progress(store, job, "creating_backup", 1, 4).await?;
-        let manifest = create_backup(store, work, &output).await?;
+    let (manifest, finish_detail) = if job.kind == "recovery_backup" {
+        let (tx_prog, mut rx_prog) =
+            tokio::sync::mpsc::unbounded_channel::<(String, i64, i64, String)>();
+        let store_prog = store.clone();
+        let job_prog = job.clone();
+        let reporter = tokio::spawn(async move {
+            while let Some((phase, processed, percent, detail)) = rx_prog.recv().await {
+                let _ = set_progress_with_detail(
+                    &store_prog,
+                    &job_prog,
+                    &phase,
+                    processed,
+                    5,
+                    Some(percent),
+                    Some(&detail),
+                )
+                .await;
+            }
+        });
+        let backup_res =
+            create_backup_with_progress(store, work, &output, move |phase, p, pct, d| {
+                let _ = tx_prog.send((phase.to_owned(), p, pct, d));
+            })
+            .await;
+        let _ = reporter.await;
+        let manifest = backup_res?;
         // The package owns the frozen bytes now. Release this extra database before
         // extracting a complete trial, so two expanded databases do not overlap.
         std::fs::remove_file(work.join("archive.db"))?;
-        set_progress(store, job, "checking_backup", 2, 4).await?;
+        set_progress_with_detail(
+            store,
+            job,
+            "checking_backup",
+            3,
+            5,
+            Some(75),
+            Some("Verifying backup ZIP checksums, schema compatibility, and database integrity…"),
+        )
+        .await?;
         let check = work.join("creation-check");
         std::fs::create_dir(&check)?;
         check_backup(&output, &check).await?;
-        set_progress(store, job, "publishing", 3, 4).await?;
-        Some(serde_json::to_string(&manifest)?)
+        set_progress_with_detail(
+            store,
+            job,
+            "publishing",
+            4,
+            5,
+            Some(95),
+            Some("Finalizing backup package for download…"),
+        )
+        .await?;
+        (
+            Some(serde_json::to_string(&manifest)?),
+            "Backup ready for download".to_owned(),
+        )
     } else {
-        set_progress(store, job, "freezing_archive", 0, 3).await?;
+        set_progress_with_detail(
+            store,
+            job,
+            "freezing_archive",
+            0,
+            3,
+            Some(10),
+            Some("Copying a consistent snapshot of your listening archive…"),
+        )
+        .await?;
         let selection: crate::exports::ExportSelection = serde_json::from_value(parameters)?;
         let snapshot = work.join("archive.db");
         freeze(store, &snapshot).await?;
-        set_progress(store, job, "writing_export", 1, 3).await?;
-        let count = crate::exports::write(&snapshot, &output, &asset.format, &selection).await?;
-        set_progress(store, job, "publishing", 2, 3).await?;
-        Some(json!({"selection":selection,"listens":count,"format_version":crate::exports::FORMAT_VERSION}).to_string())
+        let format_label = asset.format.to_uppercase();
+        set_progress_with_detail(
+            store,
+            job,
+            "writing_export",
+            1,
+            3,
+            Some(20),
+            Some(&format!(
+                "Counting matching listens for {format_label} export…"
+            )),
+        )
+        .await?;
+        let (tx_prog, mut rx_prog) = tokio::sync::mpsc::unbounded_channel::<(i64, i64)>();
+        let store_prog = store.clone();
+        let job_prog = job.clone();
+        let format_prog = format_label.clone();
+        let reporter = tokio::spawn(async move {
+            while let Some((written, total)) = rx_prog.recv().await {
+                let pct = if total <= 0 {
+                    90
+                } else {
+                    20 + ((written * 70) / total).clamp(0, 70)
+                };
+                let detail = format!("Writing {written} of {total} listens to {format_prog}…");
+                let _ = set_progress_with_detail(
+                    &store_prog,
+                    &job_prog,
+                    "writing_export",
+                    1,
+                    3,
+                    Some(pct),
+                    Some(&detail),
+                )
+                .await;
+            }
+        });
+        let write_res = crate::exports::write_with_progress(
+            &snapshot,
+            &output,
+            &asset.format,
+            &selection,
+            move |written, total| {
+                let _ = tx_prog.send((written, total));
+            },
+        )
+        .await;
+        let _ = reporter.await;
+        let count = write_res?;
+        set_progress_with_detail(
+            store,
+            job,
+            "publishing",
+            2,
+            3,
+            Some(95),
+            Some(&format!(
+                "Finalizing {format_label} export ({count} listens) for download…"
+            )),
+        )
+        .await?;
+        (
+            Some(json!({"selection":selection,"listens":count,"format_version":crate::exports::FORMAT_VERSION}).to_string()),
+            format!("{format_label} export ready ({count} listens)"),
+        )
     };
-    publish_asset(store, job, &asset, &output, manifest).await
+    publish_asset(store, job, &asset, &output, manifest, &finish_detail).await
 }
 async fn publish_asset(
     store: &Storage,
@@ -845,6 +1087,7 @@ async fn publish_asset(
     asset: &Asset,
     output: &Path,
     manifest: Option<String>,
+    finish_detail: &str,
 ) -> anyhow::Result<()> {
     // Hold the writer reservation through the short publication: cancellation
     // either wins first, or sees an already-completed job and ready file.
@@ -861,25 +1104,50 @@ async fn publish_asset(
         .bind(&asset.id)
         .execute(&mut *tx)
         .await?;
-    finish_in(&mut tx, job).await?;
+    finish_in(&mut tx, job, Some(finish_detail)).await?;
     tx.commit().await?;
     Ok(())
 }
-async fn set_progress(
+async fn set_progress_with_detail(
     store: &Storage,
     job: &crate::jobs::Job,
     phase_name: &str,
     processed: i64,
     expected: i64,
+    percent: Option<i64>,
+    detail: Option<&str>,
 ) -> anyhow::Result<()> {
     let mut tx = active_job(store, job).await?;
-    sqlx::query("UPDATE jobs SET phase=?,processed=?,updated_at_ms=? WHERE id=?")
+    if let (Some(percent), Some(detail)) = (percent, detail) {
+        let progress_json = json!({
+            "detail": detail,
+            "percent": percent.clamp(0, 100)
+        })
+        .to_string();
+        sqlx::query(
+            "UPDATE jobs
+             SET phase=?,
+                 processed=?,
+                 parameters_json=json_set(CASE WHEN json_valid(parameters_json) THEN parameters_json ELSE '{}' END, '$._progress', json(?)),
+                 updated_at_ms=?
+             WHERE id=?",
+        )
         .bind(phase_name)
         .bind(processed)
+        .bind(progress_json)
         .bind(auth::now_ms())
         .bind(&job.id)
         .execute(&mut *tx)
         .await?;
+    } else {
+        sqlx::query("UPDATE jobs SET phase=?,processed=?,updated_at_ms=? WHERE id=?")
+            .bind(phase_name)
+            .bind(processed)
+            .bind(auth::now_ms())
+            .bind(&job.id)
+            .execute(&mut *tx)
+            .await?;
+    }
     sqlx::query(
         "INSERT INTO job_members(job_id,member,kind,state,expected_rows,processed)
          VALUES(?,'recovery',?,?,?,?)
@@ -929,11 +1197,20 @@ pub async fn worker(store: Storage) {
                 let result = async {
                     std::fs::create_dir(&work)?;
                     let expected = match job.kind.as_str() {
-                        "recovery_backup" => 4,
+                        "recovery_backup" => 5,
                         "recovery_export" => 3,
                         _ => 2,
                     };
-                    set_progress(&store, &job, "preparing", 0, expected).await?;
+                    set_progress_with_detail(
+                        &store,
+                        &job,
+                        "preparing",
+                        0,
+                        expected,
+                        Some(2),
+                        Some("Preparing workspace…"),
+                    )
+                    .await?;
                     run(&store, &job, &work).await
                 }
                 .await;
@@ -1020,7 +1297,16 @@ async fn prepare_restore_job(
     job: &crate::jobs::Job,
 ) -> anyhow::Result<()> {
     let _operation = store.recovery_operations.lock().await;
-    set_progress(store, job, "validating_backup", 0, 3).await?;
+    set_progress_with_detail(
+        store,
+        job,
+        "validating_backup",
+        0,
+        3,
+        Some(15),
+        Some("Validating backup package and preparing isolated restore…"),
+    )
+    .await?;
     ensure!(
         !store.directory.join("recovery.pending").exists(),
         "A restore is already awaiting restart"
@@ -1052,7 +1338,16 @@ async fn prepare_restore_job(
     // Until journal publication, failure or cancellation releases this attempt's staging.
     // The live databases remain untouched.
     trial_restore(&asset_path(store, &asset)?, &new).await?;
-    set_progress(store, job, "preparing_access", 1, 3).await?;
+    set_progress_with_detail(
+        store,
+        job,
+        "preparing_access",
+        1,
+        3,
+        Some(60),
+        Some("Preparing owner access credentials…"),
+    )
+    .await?;
     let mut conn = connect(&new.join("archive.db"), false).await?;
     sqlx::query("UPDATE archive_state SET maintenance=0,generation=?,retained_from=revision")
         .bind(db::new_id())
@@ -1127,7 +1422,16 @@ async fn prepare_restore_job(
     }
     conn.close().await?;
     storage::sync_file(&new.join("archive.db"))?;
-    set_progress(store, job, "publishing", 2, 3).await?;
+    set_progress_with_detail(
+        store,
+        job,
+        "publishing",
+        2,
+        3,
+        Some(90),
+        Some("Staging restore activation marker…"),
+    )
+    .await?;
     let mut publication = active_job(store, job).await?;
     let marker = stage.join("ready");
     let mut file = std::fs::OpenOptions::new()
@@ -1144,7 +1448,12 @@ async fn prepare_restore_job(
     storage::sync_directory(&store.directory)?;
     // The job finishes atomically with the publication barrier; it is no longer
     // an in-progress activity once startup owns the durable activation journal.
-    finish_in(&mut publication, job).await?;
+    finish_in(
+        &mut publication,
+        job,
+        Some("Restore prepared — restart required"),
+    )
+    .await?;
     sqlx::query("UPDATE archive_state SET maintenance=1")
         .execute(&mut *publication)
         .await?;
@@ -1350,7 +1659,7 @@ mod cancellation_tests {
         std::fs::write(&output, b"unfinished").unwrap();
         store.cancel(&lease.id).await.unwrap();
         assert!(
-            publish_asset(&store, &lease, &asset, &output, None)
+            publish_asset(&store, &lease, &asset, &output, None, "Export ready")
                 .await
                 .is_err()
         );

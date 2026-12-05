@@ -121,4 +121,4 @@ Remove-Item Env:SCROBBL_TEST_MODEL
 - `POST /api/v1/ask/sql` — runs owner-edited SQL directly through the same sandbox.
 - `POST /api/v1/ask/cancel` — cancels an in-flight Ask inference or SQL query.
 
-Every Ask and AI route requires owner session + CSRF (`auth::require_write` for mutations). Read API bearer keys are always denied (`403`).
+Every Ask and AI route requires owner session + CSRF (`auth::require_write` for mutations). Requests carrying `Authorization` headers are always denied (`403`).

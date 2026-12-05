@@ -4,7 +4,7 @@ This document defines the shared HTTP protocol rules, the exhaustive catalog of 
 
 - Contract identifiers (`C-xx`) are permanent and never reused.
 - Every `/api/...` and `/auth/...` route registered in [`src/boot.rs`](../../src/boot.rs) and [`src/web.rs`](../../src/web.rs) is mapped to a `C-xx` contract and verified deterministically by [`tests/doc_consistency.rs`](../../tests/doc_consistency.rs).
-- Browser DTO schemas are owned by Rust ([`src/dto.rs`](../../src/dto.rs) and domain modules) and verified against [`frontend/src/generated.ts`](../../frontend/src/generated.ts); external Read API schemas are defined in [Read API & Application Keys](../read-api.md). This catalog references those sources without duplicating their schemas.
+- Browser DTO schemas are owned by Rust ([`src/dto.rs`](../../src/dto.rs) and domain modules) and verified against [`frontend/src/generated.ts`](../../frontend/src/generated.ts). This catalog references those sources without duplicating their schemas.
 - Domain terms follow [`GLOSSARY.md`](../../GLOSSARY.md), with exact glossary terms cited in parentheses on first mention.
 
 ---
@@ -16,28 +16,23 @@ This document defines the shared HTTP protocol rules, the exhaustive catalog of 
 - **Transport:** HTTP/1.1 (and HTTP/2 when terminated by a reverse proxy) served by a single Axum/Hyper binary (`CON-02`). Non-loopback deployments require TLS termination at a trusted reverse proxy (`ASM-03`, `CON-03`).
 - **API Versioning:**
   - Owner/SPA endpoints live under `/api/...` and `/api/v1/...` and evolve alongside the embedded SPA (`CON-02`).
-  - External Read API endpoints (`GET /api/v1/info`, `/api/v1/listens`, `/api/v1/changes`) declare `api_version: 1` in every payload; clients must reject unsupported versions (`FR-28`, `QR-12`).
 
 ### 1.2 Security Middleware Ordering (`src/web.rs::security` & `src/boot.rs`)
 
 Requests pass through strict ordered checks before any handler executes (`QR-07`):
 
 1. **Pre-boot Gate (`src/boot.rs`):** While `BootManager::ready_router()` is `None`, `/api/boot-status` returns `200 OK` (`BootStatus`), `/healthz` and `/api/*` return `503 Service Unavailable` with `Retry-After: 1`, and all other paths return `200 OK` *startup loading screen* (*schermata di caricamento di avvio*) HTML (`FR-34`, `QR-06`).
-2. **Authorization Header Isolation:** Any request to an internal route (`!read_api::is_external(path)`) carrying an `Authorization` header is immediately rejected with `403 Forbidden`, even if a valid owner cookie is present (`FR-28`, `QR-07`).
+2. **Authorization Header Isolation:** Any request carrying an `Authorization` header is immediately rejected with `403 Forbidden`, even if a valid owner cookie is present (`QR-07`).
 3. **Host Validation:** The `Host` header must match `Config::host()` exactly; otherwise the server returns `403 Forbidden` (`QR-07`).
-4. **External Read API Branch (`read_api::is_external`):**
-   - Acquires a read lock on `storage.requests`, rejects non-`GET`/`HEAD` if `recovery.pending` exists, and delegates to `read_api::security`.
-   - Enforces exact owner-configured CORS origins (`origin_not_allowed`), `OPTIONS` preflight rules, `GET`/`HEAD` only (`read_only`), `Authorization: Bearer <64-hex-char-secret>` SHA-256 digest lookup in `private/auth.db`, and persistent `120` requests/minute/key rate limiting (`FR-28`, `FR-29`).
-5. **Internal Mutation Origin, Session & CSRF (Before Global Locks):** For internal routes with `method != GET && method != HEAD`:
+4. **Mutation Origin, Session & CSRF (Before Global Locks):** For routes with `method != GET && method != HEAD`:
    - `Origin` header must match `Config::origin()` (`403 Forbidden`).
    - Except for `/api/login` and `/api/setup`, `auth::require_write` validates the `scrobbl_session` cookie and constant-time `X-CSRF-Token` header **before** acquiring `storage.requests` (`FR-33`, `QR-07`).
-6. **Recovery Request Gate:** Acquires `storage.requests` (`write` lock for `POST /api/v1/recovery/restore`, bypassed for `/api/v1/activities*` read/cancel control, `read` lock for all other routes). If `recovery.pending` exists, mutations and `/auth/spotify/callback` return `409 Conflict` (`FR-32`).
+5. **Recovery Request Gate:** Acquires `storage.requests` (`write` lock for `POST /api/v1/recovery/restore`, bypassed for `/api/v1/activities*` read/cancel control, `read` lock for all other routes). If `recovery.pending` exists, mutations and `/auth/spotify/callback` return `409 Conflict` (`FR-32`).
 
 ### 1.3 Authentication Boundary Isolation & Security Headers
 
 - **Owner Session (`private/auth.db`):** `scrobbl_session` cookie (`HttpOnly; SameSite=Lax; Path=/; Max-Age=604800`, plus `Secure` when `secure_cookies` is enabled) paired with `X-CSRF-Token` on mutations. Active sessions are capped at `64` per owner (`FR-33`, `QR-08`).
-- **Read API Keys (`private/auth.db`):** `Authorization: Bearer <secret>` (64 hex chars). Owner cookies alone never authorize `/api/v1/info`, `/api/v1/listens`, or `/api/v1/changes` (`FR-28`, `QR-08`).
-- **Security Headers (`apply_security_headers` / `boot_security_headers`):** Every HTTP response (including errors, Read API responses, and pre-boot pages) sets `Content-Security-Policy` (`object-src 'none'; frame-ancestors 'none'; base-uri 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Permissions-Policy`, `Cross-Origin-Resource-Policy: same-origin`, `Cache-Control: no-store` (unless overridden for static assets), and `Strict-Transport-Security` when `secure_cookies` is enabled (`QR-09`).
+- **Security Headers (`apply_security_headers` / `boot_security_headers`):** Every HTTP response (including errors and pre-boot pages) sets `Content-Security-Policy` (`object-src 'none'; frame-ancestors 'none'; base-uri 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Permissions-Policy`, `Cross-Origin-Resource-Policy: same-origin`, `Cache-Control: no-store` (unless overridden for static assets), and `Strict-Transport-Security` when `secure_cookies` is enabled (`QR-09`).
 
 ### 1.4 Body Size Limits & Rate Limiting
 
@@ -49,13 +44,11 @@ Requests pass through strict ordered checks before any handler executes (`QR-07`
   - `POST /api/v1/listenbrainz/upload`: streaming upload (`DefaultBodyLimit::disable()`, validated in handler).
 - **Rate Limits:**
   - `POST /api/login`, `POST /api/setup`, and `POST /api/v1/account/password`: independent 60-second sliding-window buckets (`login_attempts`, `password_attempts` in `AppState`, returning `429 Too Many Requests`) (`FR-33`).
-  - External Read API: `120` authenticated requests per minute per key in `api_rate_limits` (`429 rate_limited`, `Retry-After: 60`) (`FR-28`).
 
 ### 1.5 Error Envelopes, Time Units & Optimistic Concurrency
 
 - **Owner / Internal Error Envelope (`src/error.rs::AppError`):** `{"error": "<message>"}` with status `400`, `401`, `403`, `404`, `409`, `429`, `500`, or `502`.
 - **Pre-Boot Error Envelope (`src/boot.rs`):** `{"error": "Server is starting up", "ready": false, "stage": "<stage>", "details": <nullable>}` with `503` and `Retry-After: 1`.
-- **External Read API Error Envelope (`src/read_api.rs::ApiError`):** `{"error": {"code": "<code>", "message": "<message>"}}` with `Retry-After: 60` on `429` / `503`.
 - **Time & Duration Conventions:** Instants are signed `i64` UTC Unix milliseconds (`unix_ms_utc`); durations are `i64` milliseconds (`ms`). Listen (*ascolto*) durations preserve `duration_kind` (`actual` / *tempo ascoltato effettivo*, `estimated` / *tempo ascoltato stimato*, `unknown` / *tempo ascoltato sconosciuto* with `listened_ms: null`) (`FR-07`, `QR-12`).
 - **Optimistic Concurrency (`version`):** `Preferences` (`src/preferences.rs`) and `DashboardLayout` (`src/dashboard_layout.rs`) carry a monotonic `version: i64`; stale writes fail with `409 Conflict`.
 
@@ -193,17 +186,6 @@ Requests pass through strict ordered checks before any handler executes (`QR-07`
 | `C-84` | `POST` | `/api/v1/recovery/restore` | Owner SPA; Session cookie + CSRF (exclusive `requests` write lock) | Stages verified restore + `recovery.pending` marker (`recovery_http.rs`) | `400`, `401`, `403`, `409`, `500` | `FR-32`, `QR-05`, `QR-20` |
 | `C-85` | `POST` | `/api/v1/recovery/resume` | Owner SPA; Session cookie + CSRF | Resumes interrupted recovery job (`recovery_http.rs`) | `400`, `401`, `403`, `409`, `500` | `FR-32`, `FR-05` |
 | `C-86` | `POST` | `/api/v1/recovery/reset` | Owner SPA; Session cookie + CSRF | Resets archive state (`recovery_http.rs`) | `400`, `401`, `403`, `409`, `500` | `FR-32`, `QR-05` |
-
-### 2.10 Read API & API Keys
-
-| ID | Method(s) | Path | Caller & Auth / CSRF | Request / Response DTO | Error Codes | Requirements |
-| --- | --- | --- | --- | --- | --- | --- |
-| `C-87` | `GET` | `/api/v1/info` | External Read API client; `Authorization: Bearer <secret>` + CORS allowlist (no owner cookie) | `Info` (`read_api.rs`, [Read API](../read-api.md)) | `401 invalid_key`, `403 origin_not_allowed`, `405 read_only`, `429 rate_limited`, `500 server_error` | `FR-28`, `QR-12`, `OUT-07` |
-| `C-88` | `GET` | `/api/v1/listens` | External Read API client; `Authorization: Bearer <secret>` + CORS allowlist | Query (`from_ms`, `until_ms`, `counted_only`, `limit`, `cursor`) -> `Page` (`read_api.rs`, [Read API](../read-api.md)) | `400 invalid_request`, `401 invalid_key`, `403`, `405`, `409 cursor_invalid`, `429`, `503 snapshot_unavailable`, `500` | `FR-28`, `FR-07`, `QR-03`, `QR-12` |
-| `C-89` | `GET` | `/api/v1/changes` | External Read API client; `Authorization: Bearer <secret>` + CORS allowlist | Query (`cursor`, `limit`) -> incremental `Page` (`read_api.rs`, [Read API](../read-api.md)) | `400 invalid_request`, `401 invalid_key`, `403`, `405`, `409 cursor_invalid`, `429`, `503 snapshot_unavailable`, `500` | `FR-28`, `QR-12`, `OUT-07` |
-| `C-90` | `GET, POST` | `/api/v1/api-keys` | Owner SPA; Session cookie (+ CSRF on `POST`) | List keys (`GET`) / create key returning one-time secret (`POST`, `api_keys.rs`) | `400`, `401`, `403`, `500` | `FR-29`, `QR-08` |
-| `C-91` | `POST` | `/api/v1/api-keys/{id}/revoke` | Owner SPA; Session cookie + CSRF | Revokes key immediately in `private/auth.db` (`api_keys.rs`) | `401`, `403`, `404`, `500` | `FR-29` |
-| `C-92` | `POST` | `/api/v1/api-keys/cors` | Owner SPA; Session cookie + CSRF | Saves exact allowed browser CORS origins (`api_keys.rs`) | `400`, `401`, `403`, `500` | `FR-29`, `FR-28` |
 
 ---
 

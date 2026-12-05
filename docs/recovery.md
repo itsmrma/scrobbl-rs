@@ -1,7 +1,7 @@
 # Export, backup and recovery
 
 Open **Settings → Data & recovery** while signed in as the owner. Mutations require
-the owner session, instance origin and CSRF token. Read-only API keys do not grant
+the owner session, instance origin and CSRF token.
 administrative access. Product requirements remain in the [recovery decision](https://github.com/itsmrma/scrobbl-rs/issues/12#issuecomment-6300319358), amended by the owner’s [compact retention decision](https://github.com/itsmrma/scrobbl-rs/issues/12#issuecomment-6340572663).
 
 ## Export listening history
@@ -65,7 +65,7 @@ Portable format `scrobbl-backup`, version 1, is a ZIP containing:
   their bytes have been released. A complete history backup may contain no spool files.
 
 The package excludes private authentication storage, passwords/verifiers,
-sessions, Spotify credentials/tokens and API key digests. It also excludes other
+sessions and Spotify credentials/tokens. It also excludes other
 backups/exports, temporary work, snapshots and caches. Recovery records depending
 on omitted outputs are excluded. Browser preferences, Compose/environment, bind
 paths, DNS, proxy and certificates belong to destination infrastructure and must
@@ -126,10 +126,10 @@ accepts bytes before queuing persistent inspection.
    publishes a recovery journal. New writes stop and the UI reports restart
    required. Restart the same container/image or local application.
 5. Startup activates the prepared archive, access store and spool before pools or
-   workers start. Sign in with the destination username and the new password. Old sessions, keys, OAuth state,
-   tokens and snapshot cursors cannot be reused. API clients must reload a full copy.
+   workers start. Sign in with the destination username and the new password. Old sessions, OAuth state and
+   tokens cannot be reused.
 6. Inspect counts, source observations/fingerprints, calendars, preferences and imports. Configure Spotify
-   credentials and connect again; recreate API keys when available. Explicitly
+   credentials and connect again. Explicitly
    choose **Resume collection and pending jobs** when ready. Ordinary restarts
    continue to resume unfinished imports without this extra step.
 

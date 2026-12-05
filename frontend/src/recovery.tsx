@@ -1,14 +1,20 @@
 import { Select } from "./select";
 import { passwordChecks, PasswordFeedback } from "./account";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import type {
+  Activity,
   Asset,
   ExportSelection,
   Manifest,
   Preferences,
 } from "./generated";
 import { useLoad } from "./load";
+import {
+  computeRecoveryPercent,
+  RecoveryProgressPanel,
+  recoveryTitleFor,
+} from "./recovery-progress";
 import { date, ErrorText, Icon, lookupRecord, Modal, useToast } from "./ui";
 import { Link } from "./navigation";
 import { SkeletonList } from "./skeleton";
@@ -21,7 +27,7 @@ export function Recovery({
   active?: boolean;
 }) {
   const [revision, setRevision] = useState(0),
-    [busy, setBusy] = useState(false),
+    [busyAction, setBusyAction] = useState<string | null>(null),
     [error, setError] = useState(""),
     [restore, setRestore] = useState<Asset | null>(null),
     [password, setPassword] = useState(""),
@@ -38,23 +44,155 @@ export function Recovery({
       to: null,
       q: null,
       status: "all",
-    });
+    }),
+    [fastPoll, setFastPoll] = useState(false),
+    [trackedIds, setTrackedIds] = useState<string[]>([]),
+    [recentDone, setRecentDone] = useState<Activity[]>([]);
+  const busy = busyAction !== null;
   const input = useRef<HTMLInputElement>(null);
-  const loaded = useLoad(() => api.recovery(), String(revision), active, 2000);
+  const loaded = useLoad(
+    () => api.recovery(),
+    String(revision),
+    active,
+    fastPoll ? 500 : 3000,
+  );
   const toast = useToast();
-  async function perform(work: () => Promise<unknown>, message: string) {
-    setBusy(true);
+  const prevActiveRef = useRef<Activity[]>([]);
+
+  useEffect(() => {
+    const activeJobs = loaded.data?.active_jobs ?? [];
+    const assetsList = loaded.data?.assets ?? [];
+    const hasPending =
+      activeJobs.length > 0 || assetsList.some((a) => a.state === "pending");
+    setFastPoll(hasPending);
+
+    const activeIds = new Set(activeJobs.map((j) => j.id));
+    const finishedTracked: Activity[] = [];
+    for (const prev of prevActiveRef.current) {
+      if (!activeIds.has(prev.id) && trackedIds.includes(prev.id)) {
+        const readyAsset = assetsList.find(
+          (a) => a.job_id === prev.id && a.state === "ready",
+        );
+        if (readyAsset || prev.kind === "recovery_verify") {
+          finishedTracked.push({
+            ...prev,
+            state: "completed",
+            phase: "finished",
+            progress_percent: 100,
+            progress_detail:
+              readyAsset?.job_detail ||
+              (prev.kind === "recovery_backup"
+                ? "Backup ready for download."
+                : prev.kind === "recovery_export"
+                  ? "Export ready for download."
+                  : "Verification complete."),
+          });
+        }
+      }
+    }
+    for (const asset of assetsList) {
+      if (
+        asset.state === "ready" &&
+        (trackedIds.includes(asset.id) || trackedIds.includes(asset.job_id)) &&
+        !finishedTracked.some((f) => f.id === asset.job_id) &&
+        !recentDone.some((r) => r.id === asset.job_id)
+      ) {
+        const kind =
+          asset.kind === "export" ? "recovery_export" : "recovery_backup";
+        finishedTracked.push({
+          id: asset.job_id,
+          created_at_ms: asset.created_at_ms,
+          kind,
+          state: "completed",
+          filename: null,
+          attempt: 1,
+          processed: asset.job_expected ?? (kind === "recovery_backup" ? 5 : 3),
+          added: 0,
+          reconciled: 0,
+          duplicates: 0,
+          invalid: 0,
+          skipped: 0,
+          ambiguous: 0,
+          retry_at_ms: null,
+          error_code: null,
+          expected_rows:
+            asset.job_expected ?? (kind === "recovery_backup" ? 5 : 3),
+          phase: "finished",
+          outcome: "complete",
+          inventory_complete: false,
+          originals: 0,
+          variants: 0,
+          below_threshold: 0,
+          target_timezone: null,
+          target_week_start: null,
+          acknowledged_at_ms: null,
+          progress_percent: 100,
+          progress_detail:
+            asset.job_detail ||
+            (kind === "recovery_backup"
+              ? "Backup ready for download."
+              : "Export ready for download."),
+        });
+      }
+    }
+    prevActiveRef.current = activeJobs;
+    if (finishedTracked.length > 0) {
+      setRecentDone((curr) => [
+        ...curr.filter((c) => !finishedTracked.some((f) => f.id === c.id)),
+        ...finishedTracked,
+      ]);
+      const finishedJobIds = new Set(finishedTracked.map((f) => f.id));
+      const finishedAssetIds = new Set(
+        assetsList.filter((a) => finishedJobIds.has(a.job_id)).map((a) => a.id),
+      );
+      setTrackedIds((curr) =>
+        curr.filter(
+          (id) => !finishedJobIds.has(id) && !finishedAssetIds.has(id),
+        ),
+      );
+      const timer = setTimeout(() => {
+        setRecentDone((curr) => curr.filter((c) => !finishedJobIds.has(c.id)));
+      }, 4000);
+      return () => clearTimeout(timer);
+    }
+  }, [loaded.data, trackedIds]);
+
+  async function perform(
+    actionKey: string,
+    work: () => Promise<unknown>,
+    message: string,
+  ) {
+    setBusyAction(actionKey);
     setError("");
     try {
-      await work();
+      const res = await work();
+      if (
+        res &&
+        typeof res === "object" &&
+        "id" in res &&
+        typeof (res as { id?: unknown }).id === "string"
+      ) {
+        const assetId = (res as { id: string }).id;
+        // Track newly created jobs by refreshing and watching active_jobs
+        setTrackedIds((curr) => [...curr, assetId]);
+      } else if (
+        res &&
+        typeof res === "object" &&
+        "job_id" in res &&
+        typeof (res as { job_id?: unknown }).job_id === "string"
+      ) {
+        const jobId = (res as { job_id: string }).job_id;
+        setTrackedIds((curr) => [...curr, jobId]);
+      }
+      setFastPoll(true);
       setRevision((v) => v + 1);
       toast(message);
     } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
-      setError(message);
-      toast(message, true);
+      const msg = e instanceof Error ? e.message : String(e);
+      setError(msg);
+      toast(msg, true);
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   }
   const restarting = restart || loaded.data?.restart_required;
@@ -73,6 +211,35 @@ export function Recovery({
   const assets = loaded.data?.assets ?? [];
   const backupAssets = assets.filter((a) => a.kind !== "export");
   const exportAssets = assets.filter((a) => a.kind === "export");
+  const activeJobs = loaded.data?.active_jobs ?? [];
+  const runningJob = activeJobs.find((j) => j.state === "running") ?? null;
+
+  useEffect(() => {
+    if (!loaded.data) return;
+    const pendingJobIds = loaded.data.assets
+      .filter((a) => a.state === "pending" && trackedIds.includes(a.id))
+      .map((a) => a.job_id);
+    if (pendingJobIds.length > 0) {
+      setTrackedIds((curr) => Array.from(new Set([...curr, ...pendingJobIds])));
+    }
+  }, [loaded.data, trackedIds]);
+
+  const backupSectionJobs = [
+    ...activeJobs.filter((j) =>
+      ["recovery_backup", "recovery_verify", "recovery_inspect"].includes(
+        j.kind,
+      ),
+    ),
+    ...recentDone.filter((j) =>
+      ["recovery_backup", "recovery_verify", "recovery_inspect"].includes(
+        j.kind,
+      ),
+    ),
+  ];
+  const exportSectionJobs = [
+    ...activeJobs.filter((j) => j.kind === "recovery_export"),
+    ...recentDone.filter((j) => j.kind === "recovery_export"),
+  ];
 
   function renderAsset(asset: Asset) {
     const manifest: Partial<Manifest> & {
@@ -96,7 +263,8 @@ export function Recovery({
               {isBackup
                 ? "Archive backup"
                 : `${asset.format.toUpperCase()} export`}{" "}
-              · {date(manifest.created_at_ms || asset.created_at_ms, preferences)}
+              ·{" "}
+              {date(manifest.created_at_ms || asset.created_at_ms, preferences)}
             </strong>
             <small className="tabular-nums">
               {asset.id.slice(0, 12)} ·{" "}
@@ -119,9 +287,8 @@ export function Recovery({
         {manifest.app_version && (
           <p className="recovery-asset-meta">
             App {manifest.app_version} · format {manifest.format_version} ·
-            schema {manifest.schema_version} ·{" "}
-            {manifest.counts?.listens ?? "?"} listens · revision{" "}
-            {manifest.revision}
+            schema {manifest.schema_version} · {manifest.counts?.listens ?? "?"}{" "}
+            listens · revision {manifest.revision}
           </p>
         )}
         {!isBackup && manifest.selection && (
@@ -142,6 +309,48 @@ export function Recovery({
               : "Restore not yet verified."}
           </p>
         )}
+        {asset.state === "pending" && (
+          <div className="recovery-asset-progress">
+            <div className="recovery-asset-progress-meta">
+              <span>
+                {asset.job_state === "queued"
+                  ? runningJob && runningJob.id !== asset.job_id
+                    ? `Queued behind ${recoveryTitleFor(runningJob.kind)}`
+                    : "Queued"
+                  : asset.job_detail ||
+                    (asset.job_expected
+                      ? `Step ${Math.min(asset.job_expected, asset.job_processed + 1)} of ${asset.job_expected}`
+                      : "In progress")}
+              </span>
+              <span className="tabular-nums">
+                {computeRecoveryPercent(
+                  isBackup ? "recovery_backup" : "recovery_export",
+                  asset.job_state,
+                  asset.job_phase,
+                  asset.job_processed,
+                  asset.job_expected,
+                  asset.job_percent,
+                )}
+                %
+              </span>
+            </div>
+            <div className="recovery-progress-track">
+              <div
+                className="recovery-progress-fill"
+                style={{
+                  width: `${computeRecoveryPercent(
+                    isBackup ? "recovery_backup" : "recovery_export",
+                    asset.job_state,
+                    asset.job_phase,
+                    asset.job_processed,
+                    asset.job_expected,
+                    asset.job_percent,
+                  )}%`,
+                }}
+              />
+            </div>
+          </div>
+        )}
         <ErrorText>{asset.verification_error}</ErrorText>
         <ErrorText>{asset.error}</ErrorText>
         <div className="connection-actions">
@@ -161,12 +370,16 @@ export function Recovery({
                 disabled={busy || restarting}
                 onClick={() =>
                   void perform(
+                    `verify:${asset.id}`,
                     () => api.backupAction(asset.id, "verify"),
                     "Isolated restore trial queued. The active archive and Spotify are not used.",
                   )
                 }
               >
-                <Icon>verified</Icon>Verify backup
+                <Icon>verified</Icon>
+                {busyAction === `verify:${asset.id}`
+                  ? "Queueing verification…"
+                  : "Verify backup"}
               </button>
               <button
                 className="secondary"
@@ -191,6 +404,7 @@ export function Recovery({
               disabled={busy || restarting}
               onClick={() =>
                 void perform(
+                  `delete:${asset.id}`,
                   () => api.backupAction(asset.id, "delete"),
                   "Saved file deleted.",
                 )
@@ -219,14 +433,15 @@ export function Recovery({
           <h3>Archive restored — collection and pending jobs are paused</h3>
           <p>
             Review the archive and server preferences. Configure Spotify
-            credentials and connect again; recreate API keys when needed. The
-            destination’s network and HTTPS configuration is kept separately.
+            credentials and connect again. The destination’s network and HTTPS
+            configuration is kept separately.
           </p>
           <button
             className="primary"
             disabled={busy || restarting}
             onClick={() =>
               void perform(
+                "resume",
                 () => api.resumeRecovery(),
                 "Collection and pending jobs can run again.",
               )
@@ -245,8 +460,8 @@ export function Recovery({
         </div>
         <p>
           Full server backups for migration or disaster recovery. Preserves
-          normalized listens, fingerprints, provenance, and preferences; excludes
-          passwords, sessions, Spotify credentials, and API keys.
+          normalized listens, fingerprints, provenance, and preferences;
+          excludes passwords, sessions, and Spotify credentials.
         </p>
         <div className="connection-actions">
           <button
@@ -254,19 +469,22 @@ export function Recovery({
             disabled={busy || restarting}
             onClick={() =>
               void perform(
+                "backup",
                 () => api.createBackup(),
                 "Backup queued. It continues on the server if you close this page.",
               )
             }
           >
-            <Icon>add_circle_outline</Icon>Create backup
+            <Icon>add_circle_outline</Icon>
+            {busyAction === "backup" ? "Queueing backup…" : "Create backup"}
           </button>
           <button
             className="secondary"
             disabled={busy || restarting}
             onClick={() => input.current?.click()}
           >
-            <Icon>upload_file</Icon>Upload backup
+            <Icon>upload_file</Icon>
+            {busyAction === "upload" ? "Uploading backup…" : "Upload backup"}
           </button>
           <input
             ref={input}
@@ -278,6 +496,7 @@ export function Recovery({
               const file = e.target.files?.[0];
               if (file)
                 void perform(
+                  "upload",
                   () => api.uploadBackup(file),
                   "Backup received. Compatibility and integrity checks continue in Activities.",
                 );
@@ -287,9 +506,28 @@ export function Recovery({
         </div>
         <p className="field-hint">
           Backups are unencrypted ZIPs (max 2 GiB compressed, 8 GiB expanded).
-          Keep a downloaded copy off-server. Progress is tracked in{" "}
+          Keep a downloaded copy off-server. Progress is tracked here and in{" "}
           <Link to="/activities">Activities</Link>.
         </p>
+        {backupSectionJobs.length > 0 && (
+          <div className="recovery-active-jobs">
+            {backupSectionJobs.map((job) => (
+              <RecoveryProgressPanel
+                key={job.id}
+                job={job}
+                runningJob={runningJob}
+                cancelling={busyAction === `cancel:${job.id}`}
+                onCancel={() =>
+                  void perform(
+                    `cancel:${job.id}`,
+                    () => api.activityAction(job.id, "cancel"),
+                    "Cancellation requested.",
+                  )
+                }
+              />
+            ))}
+          </div>
+        )}
         <div className="recovery-subsection">
           <h3>Saved backups</h3>
           {!loaded.data && !loaded.error && (
@@ -320,8 +558,9 @@ export function Recovery({
           onSubmit={(e) => {
             e.preventDefault();
             void perform(
+              "export",
               () => api.exportArchive(format, selection),
-              "Export queued. You can close this page; follow progress in Activities.",
+              "Export queued. You can close this page; follow progress here or in Activities.",
             );
           }}
         >
@@ -392,9 +631,29 @@ export function Recovery({
             Deleted listens are excluded.
           </p>
           <button className="primary" disabled={busy || restarting}>
-            <Icon>file_download</Icon>Create export
+            <Icon>file_download</Icon>
+            {busyAction === "export" ? "Queueing export…" : "Create export"}
           </button>
         </form>
+        {exportSectionJobs.length > 0 && (
+          <div className="recovery-active-jobs">
+            {exportSectionJobs.map((job) => (
+              <RecoveryProgressPanel
+                key={job.id}
+                job={job}
+                runningJob={runningJob}
+                cancelling={busyAction === `cancel:${job.id}`}
+                onCancel={() =>
+                  void perform(
+                    `cancel:${job.id}`,
+                    () => api.activityAction(job.id, "cancel"),
+                    "Cancellation requested.",
+                  )
+                }
+              />
+            ))}
+          </div>
+        )}
         <div className="recovery-subsection">
           <h3>Saved exports</h3>
           {!loaded.data && !loaded.error && (
@@ -501,10 +760,10 @@ export function Recovery({
             data is retained on the server for recovery.
           </p>
           <p>
-            You must restart after preparation. All old sessions and API keys
-            become invalid. Spotify must be configured and connected again.
-            Collection and pending jobs stay paused until you review Settings
-            and explicitly resume.
+            You must restart after preparation. All old sessions become invalid.
+            Spotify must be configured and connected again. Collection and
+            pending jobs stay paused until you review Settings and explicitly
+            resume.
           </p>
           <p>
             Preparation can be cancelled until it is ready for restart. Once
@@ -546,13 +805,17 @@ export function Recovery({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              void perform(async () => {
-                await api.restoreBackup(restore.id, password);
-                setRestart(true);
-                setRestore(null);
-                setPassword("");
-                setRepeat("");
-              }, "Restore prepared. Restart the container, then use your new password.");
+              void perform(
+                "restore",
+                async () => {
+                  await api.restoreBackup(restore.id, password);
+                  setRestart(true);
+                  setRestore(null);
+                  setPassword("");
+                  setRepeat("");
+                },
+                "Restore prepared. Restart the container, then use your new password.",
+              );
             }}
           >
             <label>
