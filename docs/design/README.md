@@ -37,6 +37,5 @@ Because the domain vocabulary in [`GLOSSARY.md`](../../GLOSSARY.md) is written i
   - [Image Providers](../image-providers.md)
   - [Frontend Architecture](../frontend.md)
   - [Ask Projection & SQL Sandbox](../ask-projection.md), [Local AI Settings](../ai.md), & [Ask SQL Training](../ask-training.md)
-  - [Read API & Application Keys](../read-api.md)
   - [Export, Backup & Recovery](../recovery.md)
   - [Docker Deployment](../docker.md) & [CI Workflow](../ci.md)

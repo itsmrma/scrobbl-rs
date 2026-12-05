@@ -584,22 +584,27 @@ function RankingRows({
               {item.name}
             </Link>
             <small>
-              {kind === "artists"
-                ? item.subtitle?.endsWith(" tracks")
-                  ? `${item.subtitle.replace(" tracks", "")} different tracks listened`
-                  : item.subtitle
-                    ? `1 track listened (${item.subtitle})`
-                    : "Artist"
-                : kind === "tracks" && linkAlbum && item.album_id && item.subtitle ? (
-                  <Link
-                    className="rank-subtitle-link"
-                    to={musicLink("albums", item.album_id, params)}
-                  >
-                    {item.subtitle}
-                  </Link>
+              {kind === "artists" ? (
+                item.subtitle?.endsWith(" tracks") ? (
+                  `${item.subtitle.replace(" tracks", "")} different tracks listened`
+                ) : item.subtitle ? (
+                  `1 track listened (${item.subtitle})`
                 ) : (
-                  item.subtitle || (kind === "albums" ? "Album" : "Track")
-                )}
+                  "Artist"
+                )
+              ) : kind === "tracks" &&
+                linkAlbum &&
+                item.album_id &&
+                item.subtitle ? (
+                <Link
+                  className="rank-subtitle-link"
+                  to={musicLink("albums", item.album_id, params)}
+                >
+                  {item.subtitle}
+                </Link>
+              ) : (
+                item.subtitle || (kind === "albums" ? "Album" : "Track")
+              )}
             </small>
           </div>
           {bars && (
@@ -1265,7 +1270,8 @@ const CATALOG_ITEMS = [
   {
     type: "period_comparison",
     name: "Period comparison",
-    description: "Compare the selected period against the preceding equivalent window.",
+    description:
+      "Compare the selected period against the preceding equivalent window.",
     defaultSpan: 4 as const,
   },
 ];
@@ -1670,9 +1676,7 @@ export function ListeningCalendarWidget({
         )}
       </div>
       <p className="subtle">
-        {isGlobal
-          ? "Listens per day across your archive."
-          : "Listens per day."}
+        {isGlobal ? "Listens per day across your archive." : "Listens per day."}
       </p>
       <div className="widget-calendar-content">
         {result.error && <ErrorText>{result.error}</ErrorText>}
@@ -2033,6 +2037,7 @@ export function OnThisDayWidget({ version }: { version: number }) {
     false,
     "on-this-day",
   );
+  useReportRefreshing(result.loading && result.data !== null);
   const loading = result.loading && !result.data;
   const label = result.data ? formatMonthDay(result.data.month_day) : null;
 
@@ -2052,8 +2057,8 @@ export function OnThisDayWidget({ version }: { version: number }) {
         {result.data && result.data.years.length === 0 && (
           <div className="empty-state">
             <p>
-              No listens recorded on {label || "today's date"} in previous
-              years yet.
+              No listens recorded on {label || "today's date"} in previous years
+              yet.
             </p>
           </div>
         )}
@@ -2153,7 +2158,11 @@ function RatingBadge({ rating }: { rating: number }) {
       <span className="top-rated-star-icons" aria-hidden="true">
         {[1, 2, 3, 4, 5].map((n) => (
           <Icon key={n}>
-            {n <= full ? "star" : n === full + 1 && half ? "star_half" : "star_border"}
+            {n <= full
+              ? "star"
+              : n === full + 1 && half
+                ? "star_half"
+                : "star_border"}
           </Icon>
         ))}
       </span>
@@ -2221,6 +2230,7 @@ export function TopRatedWidget({ version }: { version: number }) {
     false,
     "top-rated",
   );
+  useReportRefreshing(result.loading && result.data !== null);
   const loading = result.loading && !result.data;
   const items: TopRatedItem[] = !result.data
     ? []
@@ -2231,9 +2241,9 @@ export function TopRatedWidget({ version }: { version: number }) {
         : result.data.tracks;
   const anyRated = Boolean(
     result.data &&
-      (result.data.artists.length > 0 ||
-        result.data.albums.length > 0 ||
-        result.data.tracks.length > 0),
+    (result.data.artists.length > 0 ||
+      result.data.albums.length > 0 ||
+      result.data.tracks.length > 0),
   );
 
   return (
@@ -2275,7 +2285,10 @@ export function TopRatedWidget({ version }: { version: number }) {
           <ul className="top-rated-list">
             {items.map((item) => (
               <li key={item.id} className="top-rated-item">
-                <Link to={`/music/${kind}/${item.id}`} className="top-rated-row">
+                <Link
+                  to={`/music/${kind}/${item.id}`}
+                  className="top-rated-row"
+                >
                   <Cover url={item.cover_url || undefined} />
                   <span className="top-rated-meta">
                     <span className="top-rated-name">{item.name}</span>
@@ -2430,7 +2443,9 @@ export function PeriodComparisonWidget({
                   {result.data.current.unknown_durations > 0 && (
                     <>
                       {" · "}
-                      {number.format(result.data.current.unknown_durations)}{" "}
+                      {number.format(
+                        result.data.current.unknown_durations,
+                      )}{" "}
                       unknown
                     </>
                   )}
@@ -3622,66 +3637,66 @@ export function Overview({
             (isSharedWidget && result.loading && result.data !== null) ||
             Boolean(refreshingIds[w.id]);
           return (
-          <div
-            key={w.id}
-            className={`dashboard-widget span-${w.colSpan}${layoutEditor.editing ? " editing" : ""}${isRefreshing ? " is-refreshing" : ""}`}
-            data-widget-id={w.id}
-            data-widget-type={w.type}
-            data-refreshing={isRefreshing ? "true" : undefined}
-            aria-busy={isRefreshing ? "true" : undefined}
-            draggable={layoutEditor.editing && !layoutEditor.saving}
-            onDragStart={(e) => {
-              if (!layoutEditor.editing || layoutEditor.saving) return;
-              e.dataTransfer.setData("text/plain", String(index));
-              e.dataTransfer.effectAllowed = "move";
-            }}
-            onDragOver={(e) => {
-              if (!layoutEditor.editing || layoutEditor.saving) return;
-              e.preventDefault();
-              e.dataTransfer.dropEffect = "move";
-            }}
-            onDrop={(e) => {
-              if (!layoutEditor.editing || layoutEditor.saving) return;
-              e.preventDefault();
-              const sourceIndex = parseInt(
-                e.dataTransfer.getData("text/plain"),
-                10,
-              );
-              if (!isNaN(sourceIndex) && sourceIndex !== index) {
-                layoutEditor.setLayout((prev) => ({
-                  ...prev,
-                  widgets: reorderWidgets(prev.widgets, sourceIndex, index),
-                }));
-              }
-            }}
-          >
-            {layoutEditor.editing && (
-              <WidgetEditControls
-                widget={w}
-                index={index}
-                totalWidgets={layoutEditor.layout.widgets.length}
-                saving={layoutEditor.saving}
-                onMove={layoutEditor.moveWidget}
-                onCycleSpan={layoutEditor.cycleSpan}
-                onRemove={layoutEditor.removeWidget}
-                onChangePeriod={(val) => {
+            <div
+              key={w.id}
+              className={`dashboard-widget span-${w.colSpan}${layoutEditor.editing ? " editing" : ""}${isRefreshing ? " is-refreshing" : ""}`}
+              data-widget-id={w.id}
+              data-widget-type={w.type}
+              data-refreshing={isRefreshing ? "true" : undefined}
+              aria-busy={isRefreshing ? "true" : undefined}
+              draggable={layoutEditor.editing && !layoutEditor.saving}
+              onDragStart={(e) => {
+                if (!layoutEditor.editing || layoutEditor.saving) return;
+                e.dataTransfer.setData("text/plain", String(index));
+                e.dataTransfer.effectAllowed = "move";
+              }}
+              onDragOver={(e) => {
+                if (!layoutEditor.editing || layoutEditor.saving) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = "move";
+              }}
+              onDrop={(e) => {
+                if (!layoutEditor.editing || layoutEditor.saving) return;
+                e.preventDefault();
+                const sourceIndex = parseInt(
+                  e.dataTransfer.getData("text/plain"),
+                  10,
+                );
+                if (!isNaN(sourceIndex) && sourceIndex !== index) {
                   layoutEditor.setLayout((prev) => ({
                     ...prev,
-                    widgets: prev.widgets.map((item) =>
-                      item.id === w.id
-                        ? { ...item, periodOverride: val }
-                        : item,
-                    ),
+                    widgets: reorderWidgets(prev.widgets, sourceIndex, index),
                   }));
-                }}
-              />
-            )}
-            <WidgetRefreshingProvider
-              onChange={(busy) => setWidgetRefreshing(w.id, busy)}
+                }
+              }}
             >
-              {renderWidgetContent(w)}
-            </WidgetRefreshingProvider>
-          </div>
+              {layoutEditor.editing && (
+                <WidgetEditControls
+                  widget={w}
+                  index={index}
+                  totalWidgets={layoutEditor.layout.widgets.length}
+                  saving={layoutEditor.saving}
+                  onMove={layoutEditor.moveWidget}
+                  onCycleSpan={layoutEditor.cycleSpan}
+                  onRemove={layoutEditor.removeWidget}
+                  onChangePeriod={(val) => {
+                    layoutEditor.setLayout((prev) => ({
+                      ...prev,
+                      widgets: prev.widgets.map((item) =>
+                        item.id === w.id
+                          ? { ...item, periodOverride: val }
+                          : item,
+                      ),
+                    }));
+                  }}
+                />
+              )}
+              <WidgetRefreshingProvider
+                onChange={(busy) => setWidgetRefreshing(w.id, busy)}
+              >
+                {renderWidgetContent(w)}
+              </WidgetRefreshingProvider>
+            </div>
           );
         })}
       </div>
@@ -4707,7 +4722,9 @@ export function MusicPage({
                   )}
                 </Heading>
                 <p
-                  className="music-rank"
+                  className={`music-rank${result.loading ? " is-refreshing" : ""}`}
+                  data-refreshing={result.loading ? "true" : undefined}
+                  aria-busy={result.loading ? "true" : undefined}
                   title={
                     result.data.rank !== null
                       ? `Position ${result.data.rank} by plays in this period`
@@ -4836,66 +4853,66 @@ export function MusicPage({
               (isSharedWidget && result.loading && result.data !== null) ||
               Boolean(refreshingIds[w.id]);
             return (
-            <div
-              key={w.id}
-              className={`dashboard-widget span-${w.colSpan}${layoutEditor.editing ? " editing" : ""}${isRefreshing ? " is-refreshing" : ""}`}
-              data-widget-id={w.id}
-              data-widget-type={w.type}
-              data-refreshing={isRefreshing ? "true" : undefined}
-              aria-busy={isRefreshing ? "true" : undefined}
-              draggable={layoutEditor.editing && !layoutEditor.saving}
-              onDragStart={(e) => {
-                if (!layoutEditor.editing || layoutEditor.saving) return;
-                e.dataTransfer.setData("text/plain", String(index));
-                e.dataTransfer.effectAllowed = "move";
-              }}
-              onDragOver={(e) => {
-                if (!layoutEditor.editing || layoutEditor.saving) return;
-                e.preventDefault();
-                e.dataTransfer.dropEffect = "move";
-              }}
-              onDrop={(e) => {
-                if (!layoutEditor.editing || layoutEditor.saving) return;
-                e.preventDefault();
-                const sourceIndex = parseInt(
-                  e.dataTransfer.getData("text/plain"),
-                  10,
-                );
-                if (!isNaN(sourceIndex) && sourceIndex !== index) {
-                  layoutEditor.setLayout((prev) => ({
-                    ...prev,
-                    widgets: reorderWidgets(prev.widgets, sourceIndex, index),
-                  }));
-                }
-              }}
-            >
-              {layoutEditor.editing && (
-                <WidgetEditControls
-                  widget={w}
-                  index={index}
-                  totalWidgets={layoutEditor.layout.widgets.length}
-                  saving={layoutEditor.saving}
-                  onMove={layoutEditor.moveWidget}
-                  onCycleSpan={layoutEditor.cycleSpan}
-                  onRemove={layoutEditor.removeWidget}
-                  onChangePeriod={(val) => {
+              <div
+                key={w.id}
+                className={`dashboard-widget span-${w.colSpan}${layoutEditor.editing ? " editing" : ""}${isRefreshing ? " is-refreshing" : ""}`}
+                data-widget-id={w.id}
+                data-widget-type={w.type}
+                data-refreshing={isRefreshing ? "true" : undefined}
+                aria-busy={isRefreshing ? "true" : undefined}
+                draggable={layoutEditor.editing && !layoutEditor.saving}
+                onDragStart={(e) => {
+                  if (!layoutEditor.editing || layoutEditor.saving) return;
+                  e.dataTransfer.setData("text/plain", String(index));
+                  e.dataTransfer.effectAllowed = "move";
+                }}
+                onDragOver={(e) => {
+                  if (!layoutEditor.editing || layoutEditor.saving) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = "move";
+                }}
+                onDrop={(e) => {
+                  if (!layoutEditor.editing || layoutEditor.saving) return;
+                  e.preventDefault();
+                  const sourceIndex = parseInt(
+                    e.dataTransfer.getData("text/plain"),
+                    10,
+                  );
+                  if (!isNaN(sourceIndex) && sourceIndex !== index) {
                     layoutEditor.setLayout((prev) => ({
                       ...prev,
-                      widgets: prev.widgets.map((item) =>
-                        item.id === w.id
-                          ? { ...item, periodOverride: val }
-                          : item,
-                      ),
+                      widgets: reorderWidgets(prev.widgets, sourceIndex, index),
                     }));
-                  }}
-                />
-              )}
-              <WidgetRefreshingProvider
-                onChange={(busy) => setWidgetRefreshing(w.id, busy)}
+                  }
+                }}
               >
-                {renderMusicWidgetContent(w)}
-              </WidgetRefreshingProvider>
-            </div>
+                {layoutEditor.editing && (
+                  <WidgetEditControls
+                    widget={w}
+                    index={index}
+                    totalWidgets={layoutEditor.layout.widgets.length}
+                    saving={layoutEditor.saving}
+                    onMove={layoutEditor.moveWidget}
+                    onCycleSpan={layoutEditor.cycleSpan}
+                    onRemove={layoutEditor.removeWidget}
+                    onChangePeriod={(val) => {
+                      layoutEditor.setLayout((prev) => ({
+                        ...prev,
+                        widgets: prev.widgets.map((item) =>
+                          item.id === w.id
+                            ? { ...item, periodOverride: val }
+                            : item,
+                        ),
+                      }));
+                    }}
+                  />
+                )}
+                <WidgetRefreshingProvider
+                  onChange={(busy) => setWidgetRefreshing(w.id, busy)}
+                >
+                  {renderMusicWidgetContent(w)}
+                </WidgetRefreshingProvider>
+              </div>
             );
           })
         )}

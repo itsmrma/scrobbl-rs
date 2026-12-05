@@ -26,9 +26,15 @@ pub struct Start {
 }
 pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<Value>> {
     auth::session(&state, &headers).await?;
-    Ok(Json(
-        json!({"assets":recovery::assets(&state.storage).await.map_err(failure)?,"paused":recovery::paused(&state.storage).await,"restart_required":state.storage.directory.join("recovery.pending").exists()}),
-    ))
+    let mut view = state.storage.read_view().await?;
+    let active_jobs = crate::activities::list_active_recovery(&mut view.transaction).await?;
+    drop(view);
+    Ok(Json(json!({
+        "assets": recovery::assets(&state.storage).await.map_err(failure)?,
+        "paused": recovery::paused(&state.storage).await,
+        "restart_required": state.storage.directory.join("recovery.pending").exists(),
+        "active_jobs": active_jobs
+    })))
 }
 pub async fn start(
     State(state): State<AppState>,
@@ -106,7 +112,6 @@ pub async fn action(
     Json(form): Json<Action>,
 ) -> Result<Json<Value>> {
     auth::require_write(&state, &headers).await?;
-    let _operation = state.storage.recovery_operations.lock().await;
     let asset = recovery::asset(&state.storage, &id)
         .await
         .map_err(failure)?;
@@ -118,6 +123,7 @@ pub async fn action(
             Ok(Json(json!({"job_id":job})))
         }
         "delete" => {
+            let _operation = state.storage.recovery_operations.lock().await;
             let active:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM jobs WHERE state IN ('queued','running','waiting') AND (id=? OR (kind='recovery_verify' AND json_extract(parameters_json,'$.asset_id')=?)))").bind(&asset.job_id).bind(&asset.id).fetch_one(&state.read_db).await?;
             if active {
                 return Err(AppError::Conflict(

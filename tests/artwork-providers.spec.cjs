@@ -298,7 +298,9 @@ test("unavailable artwork list in Activities opens picker, uploads image, and up
 
   await page.route("**/api/v1/artwork/**/upload", (route) => {
     const url = route.request().url();
-    items = items.filter((it) => !url.includes(`/artwork/${it.kind}/${it.id}/upload`));
+    items = items.filter(
+      (it) => !url.includes(`/artwork/${it.kind}/${it.id}/upload`),
+    );
     return route.fulfill({
       status: 200,
       json: { saved: true },
@@ -308,28 +310,35 @@ test("unavailable artwork list in Activities opens picker, uploads image, and up
   await page.goto("/activities");
   const artworkCard = page.getByRole("article", { name: "Artwork downloads" });
   await expect(artworkCard).toContainText("Finished with unavailable images");
-  const viewUnavailableBtn = artworkCard.getByRole("button", {
+  const viewUnavailableLink = artworkCard.getByRole("link", {
     name: /View unavailable images/,
   });
-  await expect(viewUnavailableBtn).toContainText("2");
-  await viewUnavailableBtn.click();
+  await expect(viewUnavailableLink).toContainText("2");
+  await viewUnavailableLink.click();
 
-  const dialog = page.locator("dialog.unavailable-artwork-dialog[open]");
-  await expect(dialog).toBeVisible();
+  await expect(page).toHaveURL(/\/activities\/unavailable-artwork$/);
+  await expect(page.locator("dialog.unavailable-artwork-dialog")).toHaveCount(
+    0,
+  );
   await expect(
-    dialog.getByRole("link", { name: "Missing Album Cover" }),
-  ).toHaveAttribute("href", "/music/albums/alb-unavailable-1");
-  await expect(dialog).toContainText("Missing Artist");
-
-  await dialog.getByRole("button", { name: "Albums (1)" }).click();
-  await expect(
-    dialog.getByRole("link", { name: "Missing Album Cover" }),
+    page.getByRole("heading", { name: "Unavailable artwork" }),
   ).toBeVisible();
   await expect(
-    dialog.getByRole("link", { name: "Missing Artist" }),
-  ).toHaveCount(0);
+    page.getByRole("link", { name: "Missing Album Cover" }),
+  ).toHaveAttribute("href", "/music/albums/alb-unavailable-1");
+  await expect(page.locator(".unavailable-artwork-grid")).toContainText(
+    "Missing Artist",
+  );
 
-  await dialog.getByRole("button", { name: "Change artwork" }).click();
+  await page.getByRole("button", { name: "Albums (1)" }).click();
+  await expect(
+    page.getByRole("link", { name: "Missing Album Cover" }),
+  ).toBeVisible();
+  await expect(page.getByRole("link", { name: "Missing Artist" })).toHaveCount(
+    0,
+  );
+
+  await page.getByRole("button", { name: "Change artwork" }).click();
   const pickerDialog = page.locator("dialog.image-picker-dialog[open]");
   await expect(pickerDialog).toBeVisible();
   await pickerDialog.getByRole("button", { name: /Upload file/ }).click();
@@ -348,12 +357,21 @@ test("unavailable artwork list in Activities opens picker, uploads image, and up
     .click();
 
   await expect(pickerDialog).toHaveCount(0);
+  // Card stays visible in its "Artwork saved" confirmation state before disappearing
+  const savedCard = page
+    .locator(".unavailable-artwork-card[data-saved='true']")
+    .filter({ hasText: "Missing Album Cover" });
+  await expect(savedCard).toBeVisible();
+  await expect(savedCard).toContainText("Artwork saved");
+  await expect(page.getByRole("button", { name: "All (1)" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Albums (0)" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Artists (1)" })).toBeVisible();
+
+  // After the confirmation delay, the card disappears
   await expect(
-    dialog.getByRole("link", { name: "Missing Album Cover" }),
-  ).toHaveCount(0);
-  await expect(dialog.getByRole("button", { name: "All (1)" })).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "Albums (0)" })).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "Artists (1)" })).toBeVisible();
-  await dialog.getByRole("button", { name: "Close" }).click();
-  await expect(viewUnavailableBtn).toContainText("1");
+    page.getByRole("link", { name: "Missing Album Cover" }),
+  ).toHaveCount(0, { timeout: 6000 });
+  await page.getByRole("link", { name: "Back to activities" }).click();
+  await expect(page).toHaveURL(/\/activities$/);
+  await expect(viewUnavailableLink).toContainText("1");
 });

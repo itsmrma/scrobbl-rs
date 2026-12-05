@@ -16,14 +16,12 @@ This document defines the system architecture, component responsibilities, commu
 flowchart LR
     subgraph Clients["External Callers"]
         Browser["Owner Browser<br/>(Embedded SPA)"]
-        ReadClient["External Read API Client"]
     end
 
     subgraph Process["scrobbl-rs Single Binary (Axum + Tokio)"]
         BootGate["Boot Gate<br/>(src/boot.rs)"]
         SecMW["Security Middleware<br/>(Host / Origin / Auth / CSRF)"]
         WebRouter["Owner & OAuth Router<br/>(src/web.rs)"]
-        ReadRouter["Read API Router<br/>(src/read_api.rs)"]
         AskEngine["Ask Engine & SQL Sandbox<br/>(src/ask/: parser, projection, sandbox)"]
 
         subgraph Workers["Background Workers (src/main.rs::run)"]
@@ -56,16 +54,12 @@ flowchart LR
     end
 
     Browser -->|"HTTP/1.1+TLS<br/>Cookie + CSRF"| BootGate
-    ReadClient -->|"HTTP/1.1+TLS<br/>Bearer + CORS"| BootGate
     BootGate --> SecMW
     SecMW --> WebRouter
-    SecMW --> ReadRouter
 
     WebRouter -->|"read/write"| ArchiveDB
     WebRouter -->|"auth/secrets"| PrivateDB
     WebRouter -->|"queries"| AskEngine
-    ReadRouter -->|"read-only"| ArchiveDB
-    ReadRouter -->|"key/cursor/rate"| PrivateDB
 
     AskEngine -->|"read-only<br/>(SQLITE_OPEN_READ_ONLY)"| AskDB
     AskEngine -->|"rebuild from<br/>consultation view"| ArchiveDB
@@ -94,8 +88,7 @@ The table below distinguishes runtime boundaries (process/HTTP gate, independent
 | Component | Kind | Source / Location | Primary Responsibility | Related IDs |
 | --- | --- | --- | --- | --- |
 | **Boot Gate & Lifecycle** | Runtime HTTP boundary | `src/boot.rs`, `src/main.rs` | Binds TCP listener before DB init, serves *startup loading screen* (*schermata di caricamento di avvio*) and `503` pre-boot responses, and swaps to the ready router on `BootState::Ready`. | `FR-34`, `QR-06`, `ADR-0005`, `C-01` |
-| **Security Middleware & Owner Router** | Runtime HTTP boundary | `src/web.rs` | Enforces `Authorization` header isolation, `Host`/`Origin` checks, session cookie + constant-time CSRF (`auth::require_write`), `storage.requests` gate, body limits, security headers, and serves embedded SPA assets. | `FR-33`, `QR-07`, `QR-09`, `CON-02`, `ADR-0009` |
-| **External Read API Router** | Runtime HTTP boundary | `src/read_api.rs` | Exposes versioned read-only `/api/v1/info`, `/api/v1/listens`, `/api/v1/changes` authenticated by Bearer key digest, exact CORS origin allowlist, and persistent per-key rate limiting. | `FR-28`, `FR-29`, `QR-03`, `QR-12`, `OUT-07`, `C-87`, `C-88`, `C-89` |
+| **Security Middleware & Owner Router** | Runtime HTTP boundary | `src/web.rs` | Enforces `Authorization` header rejection, `Host`/`Origin` checks, session cookie + constant-time CSRF (`auth::require_write`), `storage.requests` gate, body limits, security headers, and serves embedded SPA assets. | `FR-33`, `QR-07`, `QR-09`, `CON-02`, `ADR-0009` |
 | **Spotify Worker** | Independent background worker | `src/spotify.rs` (`spotify::worker`) | Polls Spotify Recently Played and Now Playing endpoints, refreshes OAuth tokens in `private/auth.db`, respects `Retry-After` backoff, and ingests listens (*ascolti*). | `FR-01`, `FR-02`, `CON-03`, `C-60`..`C-69`, `C-93` |
 | **Calendar Worker** | Independent background worker | `src/calendar.rs` (`calendar::worker`) | Computes and stages *assigned calendar* (*calendario assegnato*) `local_date` / `week_date` assignments when timezone or week-start preferences change. | `FR-09`, `FR-05`, `ASM-04` |
 | **Spotify Import Worker** | Independent background worker | `src/import_worker.rs`, `src/imports.rs` | Streams uploaded Spotify Extended Streaming History ZIP/JSON files from `spool/`, checkpoints `source_occurrences`, and runs idempotent batch ingestion. | `FR-03`, `FR-05`, `FR-06`, `C-50`..`C-54` |
@@ -107,7 +100,7 @@ The table below distinguishes runtime boundaries (process/HTTP gate, independent
 | **Update Check Worker** | Independent background worker | `src/update_check.rs` | Periodically (every 24h) and on manual trigger checks GitHub Releases for newer versions and surfaces validated release metadata. | `FR-05`, `QR-10`, `C-03`, `C-04`, `C-98` |
 | **Ask Projection & SQL Sandbox** | Logical engine + isolated DB boundary | `src/ask/projection.rs`, `src/ask/sandbox.rs`, `src/ask/parser.rs` | Rebuilds `ask_projection.db` atomically from canonical consultation rules, generates SQL via local GGUF or opt-in OpenAI endpoint (`CON-07`), and executes queries in the read-only *SQL sandbox* (*sandbox SQL*). | `FR-25`, `FR-26`, `FR-27`, `QR-01`, `QR-02`, `QR-11`, `ADR-0008`, `C-70`..`C-73`, `C-97` |
 | **Archive Storage Boundary** | Physical SQLite WAL boundary | `src/storage.rs`, `src/db.rs`, `src/ingest.rs` | Owns `instance.lock`, runs `ARCHIVE_MIGRATOR` (`./release-migrations`), enforces single-writer (`writer` pool `max=1`) and concurrent `query_only=ON` `readers` (`max=4`), plus batched `rusqlite` ingestion. | `QR-04`, `QR-05`, `CON-04`, `CON-05`, `ADR-0010` |
-| **Private Auth Storage Boundary** | Physical SQLite boundary | `src/storage.rs`, `src/auth.rs`, `src/api_keys.rs` | Runs `PRIVATE_MIGRATOR` (`./private-migrations`) on `private/auth.db` (`0700` dir); isolates Argon2 owner password, sessions, OAuth state, Spotify tokens, Read API key digests, and OpenAI key. | `FR-33`, `FR-29`, `QR-08`, `ADR-0007` |
+| **Private Auth Storage Boundary** | Physical SQLite boundary | `src/storage.rs`, `src/auth.rs` | Runs `PRIVATE_MIGRATOR` (`./private-migrations`) on `private/auth.db` (`0700` dir); isolates Argon2 owner password, sessions, OAuth state, Spotify tokens, and OpenAI key. | `FR-33`, `QR-08`, `ADR-0007` |
 | **Consultation & Counting** | Internal logical module | `src/browse.rs`, `src/consultation/`, `src/listening_patterns.rs`, `src/dashboard_layout.rs` | Applies 30s counted-listen threshold (`FR-08`), duration classification (`FR-07`), *assigned calendar* grouping, rankings, search, patterns, and customizable Overview / *music page template* (*template di pagina musicale*) layouts. | `FR-07`, `FR-08`, `FR-13`..`FR-19`, `ADR-0002`, `ADR-0003`, `C-16`..`C-30` |
 | **Library Curation & Name Groups** | Internal logical module | `src/library.rs`, `src/name_groups.rs`, `src/preferences.rs` | Manages *local corrections* (*correzione locale*), *personal ratings* (*voto personale*), *cleaning rules* (*regola di pulizia*), *track/album grouping* (*raggruppamento di brani*, *raggruppamento di album*), *identity merges* (*unione di identità*), and *name grouping* (*raggruppamento per nome*) / *separation from group* (*separazione dal gruppo*). | `FR-20`..`FR-23`, `C-31`, `C-32` |
 | **Reconciliation, Review & Trash** | Internal logical module | `src/review/` | Detects cross-source *possible duplicate listens* (*possibile duplicato di ascolto*), previews/executes conservative automatic review, and moves deleted listens to recoverable *trash* (*cestino*). | `FR-10`, `FR-11`, `FR-12`, `C-41`..`C-44` |
@@ -131,8 +124,6 @@ Every runtime communication path in the architecture diagram maps directly to co
 | **Spotify Accounts** | `WebRouter` (`/auth/spotify/callback`) | HTTPS GET redirect; `Host` + OAuth `state` verification | `C-69` | Completes Spotify OAuth 2.0 Authorization Code flow. |
 | **Owner Browser (SPA)** | `WebRouter` (`src/ask/mod.rs`, `src/ai/mod.rs`) | HTTP/1.1; `scrobbl_session` cookie (+ CSRF on `POST`) | `C-70`..`C-80` | *Ask (SQL locale)* NL-to-SQL, direct sandbox SQL, AI settings, and GGUF model management. |
 | **Owner Browser (SPA)** | `WebRouter` (`src/recovery_http.rs`) | HTTP/1.1; `scrobbl_session` cookie (+ CSRF on `POST`, `PACKED_LIMIT`) | `C-81`..`C-86` | `scrobbl-export` v2, `scrobbl-backup` v1 creation/download, upload, and verified restore. |
-| **Owner Browser (SPA)** | `WebRouter` (`src/api_keys.rs`) | HTTP/1.1; `scrobbl_session` cookie (+ CSRF on `POST`) | `C-90`..`C-92` | Read API key creation/revocation and exact CORS origin configuration. |
-| **External Read API Client** | `ReadRouter` (`src/read_api.rs`) | HTTP/1.1 (HTTPS via reverse proxy); `Authorization: Bearer` + exact CORS | `C-87`..`C-89` | Read-only `api_version: 1` info, paginated listens, and incremental revision changes. |
 | **Background Workers & Ask** | External HTTPS Services | Outbound HTTPS (`reqwest::Client::builder`, `PublicResolver` anti-SSRF, timeouts) | `C-93`..`C-98` | Spotify API, ListenBrainz API, Artwork providers, Hugging Face GGUF, optional OpenAI, GitHub Releases. |
 
 ---
@@ -146,11 +137,11 @@ Every runtime communication path in the architecture diagram maps directly to co
 | Category | Storage / Definition | Mutability & Lifecycle | Examples |
 | --- | --- | --- | --- |
 | **Domain Data (Archive)** | `archive.db` (`writer` + `readers`) | Persistent, WAL-durable, revisioned (`changes` table), exported in `scrobbl-backup` v1 / `scrobbl-export` v2. | `listens`, `observations`, `observation_variants`, `tracks`, `albums`, `artists`, `local_corrections`, `artwork`, `jobs`. |
-| **Domain Data (Private Auth)** | `private/auth.db` | Persistent, local-only, **never** exported or backed up (`QR-08`, `ADR-0007`). | `owner`, `sessions`, `oauth_states`, `spotify_tokens`, `api_keys`, `api_cursors`, `api_rate_limits`. |
+| **Domain Data (Private Auth)** | `private/auth.db` | Persistent, local-only, **never** exported or backed up (`QR-08`, `ADR-0007`). | `owner`, `sessions`, `oauth_states`, `spotify_tokens`, `settings`, `access_operations`. |
 | **Derived Projection Data** | `ask_projection.db` | Ephemeral read-only projection rebuilt from `archive.db`; deleted when AI is disabled (`FR-25`). | `projection::TABLES` documented in [`docs/ask-projection.md`](../ask-projection.md). |
-| **Exchanged DTOs** | `src/dto.rs` -> `frontend/src/generated.ts`; `src/read_api.rs`; `src/recovery.rs` | Transient JSON/CSV/ZIP wire payloads verified by `ts-rs` and integration tests (`QR-12`, `QR-16`). | `dto::Dashboard`, `dto::History`, `dto::Preferences`, Read API `Page`, `scrobbl-export` v2, `scrobbl-backup` `manifest.json`. |
+| **Exchanged DTOs** | `src/dto.rs` -> `frontend/src/generated.ts`; `src/recovery.rs` | Transient JSON/CSV/ZIP wire payloads verified by `ts-rs` and integration tests (`QR-12`, `QR-16`). | `dto::Dashboard`, `dto::History`, `dto::Preferences`, `scrobbl-export` v2, `scrobbl-backup` `manifest.json`. |
 | **Static Configuration** | `src/config.rs` (env / `.env`), `src/ai/catalog.rs` | Read at startup or compiled in; never written back to disk. | `SCROBBL_PORT`, `SCROBBL_BIND`, `SCROBBL_DATA_DIR`, `SCROBBL_EXTERNAL_ORIGIN`, `SCROBBL_ASK_SQL_TIMEOUT_MS`, pinned GGUF catalog. |
-| **Runtime Configuration** | `settings` tables in `archive.db` and `private/auth.db` | Mutable via owner settings endpoints (`version` optimistic concurrency on preferences/layout). | `calendar_id`, theme/accent, dashboard layout, artwork provider settings, AI enabled/model selection, Read API CORS origins. |
+| **Runtime Configuration** | `settings` tables in `archive.db` and `private/auth.db` | Mutable via owner settings endpoints (`version` optimistic concurrency on preferences/layout). | `calendar_id`, theme/accent, dashboard layout, artwork provider settings, AI enabled/model selection. |
 
 ### 4.2 Entity-Relationship Diagram (`archive.db` & `private/auth.db`)
 
@@ -178,9 +169,6 @@ erDiagram
     listens ||--o{ conflicts : "flags"
     entity_groups ||--o{ group_members : "groups editions"
     name_groups ||--o{ name_group_members : "groups namesakes"
-
-    api_keys ||--o{ api_cursors : "owns cursors"
-    api_keys ||--|| api_rate_limits : "rate-limited by"
 ```
 
 ### 4.3 Data Dictionary — Archive Database (`archive.db`)
@@ -190,7 +178,7 @@ All timestamps are signed 64-bit UTC Unix milliseconds (`unix_ms_utc`) and all d
 | Table | Key Attributes & Types | Units & Formats | Constraints | Ownership | Compact Retention & Lifecycle |
 | --- | --- | --- | --- | --- | --- |
 | `settings` | `key TEXT PK`, `value TEXT` | UTF-8 key/JSON or scalar string | `NOT NULL` | Archive runtime config (`calendar_id`, preferences, AI non-secret settings) | Persistent; host-dependent AI paths cleared on backup restore (`FR-32`). |
-| `archive_state` | `singleton INTEGER PK`, `instance_id TEXT`, `generation TEXT`, `revision INTEGER`, `retained_from INTEGER`, `maintenance INTEGER` | Monotonic integer `revision` / `retained_from`; boolean `0`/`1` `maintenance` | `CHECK(singleton=1)`, `CHECK(maintenance IN (0,1))` | Archive storage (`src/storage.rs`, `src/db.rs`) | Persistent singleton; `generation` rotates on grouping/restore to invalidate external cursors (`FR-28`). |
+| `archive_state` | `singleton INTEGER PK`, `instance_id TEXT`, `generation TEXT`, `revision INTEGER`, `retained_from INTEGER`, `maintenance INTEGER` | Monotonic integer `revision` / `retained_from`; boolean `0`/`1` `maintenance` | `CHECK(singleton=1)`, `CHECK(maintenance IN (0,1))` | Archive storage (`src/storage.rs`, `src/db.rs`) | Persistent singleton; `generation` rotates on grouping/restore to invalidate cached snapshots. |
 | `calendars` | `id TEXT PK`, `timezone TEXT`, `week_start INTEGER`, `rules_version INTEGER` | IANA timezone (`Europe/Rome`); `week_start` `0..6` (Mon=0) | `CHECK(week_start BETWEEN 0 AND 6)` | Calendar subsystem (`src/calendar.rs`) | Immutable per calendar definition; referenced by *assigned calendar* (*calendario assegnato*, `FR-09`). |
 | `albums` | `id TEXT PK`, `name TEXT`, `cover_url TEXT`, `metadata_rank TEXT` | Internal UUID/hash ID; UTF-8 text | `NOT NULL` on `name`, `metadata_rank` | Archive catalog (`src/ingest.rs`, `src/library.rs`) | Persistent; display overrides live in `local_corrections`, never overwriting `name`. |
 | `artists` | `id TEXT PK`, `name TEXT`, `metadata_rank TEXT` | Internal ID; UTF-8 text | `NOT NULL` | Archive catalog (`src/ingest.rs`, `src/library.rs`) | Persistent; display overrides live in `local_corrections`. |
@@ -214,7 +202,7 @@ All timestamps are signed 64-bit UTC Unix milliseconds (`unix_ms_utc`) and all d
 | `name_groups` | `id TEXT PK`, `kind TEXT`, `name_key TEXT`, `representative_id TEXT` | `'artists'` or `'albums'`; normalized `name_key` | `UNIQUE(kind, name_key)`, `CHECK(kind IN ('artists','albums'))` | Name grouping (`src/name_groups.rs`) | Groups namesake artists/albums (*raggruppamento per nome*) for consultation (`FR-23`). |
 | `name_group_members` | `kind TEXT`, `entity_id TEXT`, `group_id TEXT`, `default_group_id TEXT` | `'artists'` or `'albums'` | `PK(kind, entity_id)`, `FK -> name_groups(id)` | Name grouping (`src/name_groups.rs`) | Supports reversible *separation from group* (*separazione dal gruppo*) via `default_group_id` (`FR-23`). |
 | `identity_decisions` | `id TEXT PK`, `kind TEXT`, `from_id TEXT`, `to_id TEXT`, `evidence_json TEXT`, `created_at_ms INTEGER` | `unix_ms_utc` (`created_at_ms`); JSON audit | `NOT NULL` | *Identity merge* (*unione di identità*) audit (`src/library.rs`) | Append-only audit trail of entity identity merges (`FR-22`). |
-| `changes` | `revision INTEGER`, `listen_id TEXT`, `operation TEXT`, `replacement_id TEXT` | Monotonic `revision`; `'upsert'` or `'remove'` | `PK(revision, listen_id)`, `CHECK(operation IN ('upsert','remove'))` | Read API & Ask projection sync (`src/db.rs`, `src/read_api.rs`) | Incremental revision log driving `/api/v1/changes` (`C-89`) and Ask projection invalidation (`FR-25`, `FR-28`). |
+| `changes` | `revision INTEGER`, `listen_id TEXT`, `operation TEXT`, `replacement_id TEXT` | Monotonic `revision`; `'upsert'` or `'remove'` | `PK(revision, listen_id)`, `CHECK(operation IN ('upsert','remove'))` | Ask projection sync (`src/db.rs`) | Incremental revision log driving Ask projection invalidation (`FR-25`). |
 | `calendar_staging` | `job_id TEXT`, `listen_id TEXT`, `local_date TEXT`, `week_date TEXT` | `YYYY-MM-DD` | `PK(job_id, listen_id)`, `FK -> jobs(id)`, `FK -> listens(id)` | Calendar worker (`src/calendar.rs`) | Temporary staging during calendar recalculation jobs (`FR-09`). |
 | `import_jobs` | `id INTEGER PK`, `filename TEXT`, `created_at_ms INTEGER`, `report_json TEXT` | `unix_ms_utc` (`created_at_ms`); JSON report | `NOT NULL` | Legacy import summary (`0001_archive.sql`) | Retained for schema compatibility alongside `jobs`. |
 | `recovery_assets` | `id TEXT PK`, `job_id TEXT`, `kind TEXT`, `format TEXT`, `state TEXT`, `created_at_ms INTEGER`, `size_bytes INTEGER`, `manifest_json TEXT`, `verified_at_ms INTEGER`, `verification_error TEXT` | `unix_ms_utc` (`created_at_ms`, `verified_at_ms`); bytes `size_bytes` | `CHECK(kind IN ('backup','export','uploaded_backup'))`, `FK -> jobs(id)` | Recovery & export (`src/recovery.rs`) | Tracks generated `scrobbl-backup` v1 / `scrobbl-export` v2 artifacts and verification state (`FR-30`, `FR-31`, `FR-32`). |
@@ -234,9 +222,6 @@ Every table below is created by `./private-migrations` (`PRIVATE_MIGRATOR`) insi
 | `oauth_states` | `digest TEXT PK`, `session_digest TEXT`, `expires_at_ms INTEGER`, `outcome TEXT`, `message TEXT` | SHA-256 hex `digest`; `unix_ms_utc` (`expires_at_ms`) | `NOT NULL` (except `message`) | Spotify OAuth (`src/spotify.rs`) | Short-lived PKCE/state attempt bound to owner session (`FR-01`). |
 | `spotify_tokens` | `id INTEGER PK`, `access_token TEXT`, `refresh_token TEXT`, `expires_at_ms INTEGER` | OAuth2 bearer/refresh tokens; `unix_ms_utc` (`expires_at_ms`) | `CHECK(id=1)` | Spotify worker (`src/spotify.rs`) | Refreshed automatically; deleted on `/api/spotify/disconnect` (`FR-01`, `QR-08`). |
 | `settings` | `key TEXT PK`, `value TEXT` | Private key/value strings (e.g., `ai_openai_api_key`, Spotify client secret) | `NOT NULL` | Private config (`src/auth.rs`, `src/ai/mod.rs`) | Stores secret settings isolated from `archive.db` and backups (`QR-08`). |
-| `api_keys` | `digest TEXT PK`, `name TEXT`, `expires_at_ms INTEGER`, `revoked_at_ms INTEGER`, `id TEXT`, `application TEXT`, `created_at_ms INTEGER`, `last_used_at_ms INTEGER` | SHA-256 hex `digest`; `unix_ms_utc` timestamps | `UNIQUE(id)` (`api_keys_id`) | Read API keys (`src/api_keys.rs`) | Secret shown once at creation; `revoked_at_ms` immediately blocks access (`FR-29`, `QR-08`). |
-| `api_cursors` | `token TEXT PK`, `key_digest TEXT`, `value TEXT`, `expires_at_ms INTEGER` | Opaque cursor `token`; `unix_ms_utc` (`expires_at_ms`) | `FK -> api_keys(digest)` | Read API (`src/read_api.rs`) | Key-bound continuation cursors; expired cursors pruned automatically (`FR-28`, `FR-29`). |
-| `api_rate_limits` | `key_digest TEXT PK`, `window_ms INTEGER`, `requests INTEGER` | `unix_ms_utc` window start (`window_ms`); integer `requests` | `FK -> api_keys(digest)` | Read API (`src/read_api.rs`) | Persistent 120 req/min/key sliding/fixed window counter (`FR-28`). |
 | `access_operations` | `id TEXT PK`, `kind TEXT`, `completed INTEGER` | Boolean `0`/`1` `completed` | `NOT NULL` | Recovery/auth coordination (`src/storage.rs`) | Coordinates idempotent cross-DB recovery/access state transitions (`FR-32`). |
 
 ### 4.5 Ask Projection Reference (`ask_projection.db`)
@@ -251,7 +236,7 @@ The **Ask projection** (*proiezione per Ask*) schema (`projection::TABLES`) is g
 | --- | --- | --- | --- |
 | `instance.lock` | Exclusive `fs2` process lock preventing concurrent instances on the same data directory (`ASM-02`). | Process-lifetime OS lock | Never backed up; recreated on startup (`src/storage.rs`). |
 | `archive.db` (`-wal`, `-shm`) | Primary SQLite WAL music archive database (`QR-04`, `ADR-0010`). | Standard owner RW | Included in `scrobbl-backup` v1 via `VACUUM INTO` (`FR-31`). |
-| `private/auth.db` (`-wal`, `-shm`) | Isolated private authentication, session, OAuth token, and Read API key database (`ADR-0007`). | `0700` directory on Unix | **Excluded** from all backups and exports; recreated fresh on restore (`FR-32`, `QR-08`). |
+| `private/auth.db` (`-wal`, `-shm`) | Isolated private authentication, session, and OAuth token database (`ADR-0007`). | `0700` directory on Unix | **Excluded** from all backups and exports; recreated fresh on restore (`FR-32`, `QR-08`). |
 | `ask_projection.db` (`ask_projection.tmp-*`) | Read-only *Ask projection* database (`ADR-0008`). | Atomic temp-file swap | **Excluded** from backups; rebuilt when AI is enabled and deleted when AI is disabled (`FR-25`). |
 | `spool/` & `spool/incoming/` | Content-addressed immutable upload/fetch files (`<sha256>`) for active import jobs. | `0700` directory on Unix | Referenced files included in `scrobbl-backup` v1; unreferenced files pruned under *compact retention* (`FR-06`). |
 | `snapshots/` | Staged recovery/snapshot working area. | `0700` directory on Unix | Transient operational snapshots; excluded from portable backups. |
@@ -374,7 +359,7 @@ stateDiagram-v2
 | `NeedsReview` | `review::undo(decision_id)` | `NeedsReview` | — | **Rejected** (`409 Conflict`) if decision was already undone or `evidence_fingerprint` changed. |
 | `Trashed` | `review::undo(decision_id)` | `NeedsReview` | Restores `needs_review=1, trashed_at_ms=NULL`, reopens `conflicts`, records `'listen_review_undo'`, publishes `changes('upsert')` | **Rejected** (`409 Conflict`) if new source evidence arrived after the decision (`evidence_fingerprint` mismatch). |
 | `Trashed` | `review::decide(...)` | `Trashed` | — | **Rejected** (`409 Conflict`: record already has `trashed_at_ms IS NOT NULL`). |
-| `Trashed` | Consultation / counting / Read API / Ask projection rebuild | `Trashed` | Filtered out by `WHERE trashed_at_ms IS NULL` | **Ignored** in all counts, rankings, calendars, and Ask projection. |
+| `Trashed` | Consultation / counting / Ask projection rebuild | `Trashed` | Filtered out by `WHERE trashed_at_ms IS NULL` | **Ignored** in all counts, rankings, calendars, and Ask projection. |
 
 > [!NOTE]
 > **Open Question (`OQ-01`)**: `FR-12` specifies explicit permanent emptying of *trash* (*cestino*). In the current codebase, `listens` are soft-deleted via `trashed_at_ms` (`review::decide`, `review::automatic_execute`, `db::set_trashed`) and restored via `review::undo`, while `DELETE FROM listens` only executes in `imports_admin` (import deletion) and `recovery_http` tests; no dedicated `POST /api/v1/review/trash/empty` route exists yet in `src/web.rs`.
@@ -552,7 +537,7 @@ sequenceDiagram
     alt Activation rename fails partway
         Rec->>FS: Rollback / retain recovery-<stage_id>/previous/ & recovery.pending for offline recovery
     else Activation succeeds
-        Rec->>FS: Remove recovery.pending & recovery-<stage_id>/ (old sessions & Read API keys invalidated)
+        Rec->>FS: Remove recovery.pending & recovery-<stage_id>/ (old sessions invalidated)
     end
 ```
 

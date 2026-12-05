@@ -381,15 +381,7 @@ async fn ask_sql_requires_owner_session_csrf_and_rejects_read_api_keys() {
     let (_dir, state, token) = setup(true).await;
     save(&state.storage, &fixture_events()).await;
 
-    let (status, key_body) = post(
-        &state,
-        &token,
-        "/api/v1/api-keys",
-        json!({"name": "reader", "application": "test"}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{key_body}");
-    let api_key = key_body["secret"].as_str().unwrap().to_owned();
+    let api_key = "test-bearer-token";
 
     let payload =
         serde_json::to_vec(&json!({"sql": "SELECT COUNT(*) AS plays FROM listens"})).unwrap();
@@ -487,15 +479,7 @@ async fn ask_mode_requires_owner_session_csrf_and_rejects_read_api_keys() {
     let (_dir, state, token) = setup(true).await;
     save(&state.storage, &fixture_events()).await;
 
-    let (status, key_body) = post(
-        &state,
-        &token,
-        "/api/v1/api-keys",
-        json!({"name": "reader", "application": "test"}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{key_body}");
-    let api_key = key_body["secret"].as_str().unwrap().to_owned();
+    let api_key = "test-bearer-token";
 
     let payload = serde_json::to_vec(&json!({
         "question": "How many times did I listen to Björk?",

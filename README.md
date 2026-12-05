@@ -60,7 +60,6 @@ AI is off by default. Enable it in **Settings → AI**, download the pinned Qwen
 ### Own your data
 
 - JSON/CSV export, portable backups without credentials, a verified restore, and automatic safety copies before upgrades.
-- Read-only [API keys](docs/read-api.md) and incremental archive copies for other tools.
 - Light, dark or automatic theme with a custom accent color. The layout works on desktop and mobile.
 
 ## Quick start

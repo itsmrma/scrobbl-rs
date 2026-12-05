@@ -60,8 +60,11 @@
 }
 
 .dashboard-widget.is-refreshing,
-.dashboard-widget[data-refreshing="true"] {
+.dashboard-widget[data-refreshing="true"],
+.music-rank.is-refreshing,
+.music-rank[data-refreshing="true"] {
   opacity: 0.55;
+  transition: opacity var(--motion-fast) var(--ease-out);
 }
 
 .dashboard-widget .listening-patterns {
@@ -1971,7 +1974,11 @@
 
 .period-delta-badge.is-up {
   color: var(--ok, #1a7f37);
-  background: color-mix(in oklab, var(--ok, #1a7f37) 14%, var(--surface-raised));
+  background: color-mix(
+    in oklab,
+    var(--ok, #1a7f37) 14%,
+    var(--surface-raised)
+  );
   border-color: color-mix(in oklab, var(--ok, #1a7f37) 35%, var(--border));
 }
 

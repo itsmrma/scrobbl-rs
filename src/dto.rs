@@ -402,6 +402,12 @@ pub struct Activity {
     pub target_timezone: Option<String>,
     pub target_week_start: Option<i64>,
     pub acknowledged_at_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub progress_detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub progress_percent: Option<i64>,
 }
 #[derive(Serialize, sqlx::FromRow, TS)]
 pub struct ActivityMember {
@@ -527,15 +533,6 @@ mod tests {
             crate::recovery::InventoryFile::decl(&config),
             crate::recovery::Manifest::decl(&config),
             crate::recovery::Asset::decl(&config),
-            crate::api_keys::ApiKey::decl(&config),
-            crate::api_keys::ApiKeySettings::decl(&config),
-            crate::api_keys::CreateApiKey::decl(&config),
-            crate::api_keys::CreatedApiKey::decl(&config),
-            crate::api_keys::ApiCorsSettings::decl(&config),
-            crate::read_api::ApiSelection::decl(&config),
-            crate::read_api::ApiListen::decl(&config),
-            crate::read_api::ApiRemoval::decl(&config),
-            crate::read_api::ApiPage::decl(&config),
             crate::dashboard_layout::WidgetConfig::decl(&config),
             crate::dashboard_layout::HeaderSize::decl(&config),
             crate::dashboard_layout::DashboardLayout::decl(&config),

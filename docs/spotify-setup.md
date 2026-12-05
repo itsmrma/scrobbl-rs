@@ -70,10 +70,6 @@ they can be removed from existing Compose files. Now playing still
 polls only while the page is visible. Intervals are polling settings, not a promise
 of provider availability or end-to-end latency.
 
-API keys is now a section under **Settings → API keys**. The previous
-`/integrations/api-keys` address redirects there; key creation/revocation remains
-part of the separate read-API implementation.
-
 ### Request budget and resilience
 
 Spotify publishes no numeric limits. The rate limit is computed over a rolling

@@ -150,28 +150,5 @@ test("Spotify intervals save on the server, survive reload and are shared; API k
   await expect(navigation.getByRole("link", { name: "API keys" })).toHaveCount(
     0,
   );
-  await page
-    .getByRole("navigation", { name: "Settings sections" })
-    .getByRole("link", { name: "API keys" })
-    .click();
-  await expect(page).toHaveURL(`${baseURL}/settings/api-keys`);
-  await expect(
-    page.getByRole("heading", { name: "API keys", exact: true }),
-  ).toBeVisible();
-  await expect(
-    page
-      .getByRole("navigation", { name: "Settings sections" })
-      .getByRole("link", { name: "API keys" }),
-  ).toHaveAttribute("aria-current", "page");
-  await page.goto("/integrations/api-keys");
-  await expect(page).toHaveURL(`${baseURL}/settings/api-keys`);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect(
-    page.getByRole("heading", { name: "API keys", exact: true }),
-  ).toBeVisible();
-  if (browserName === "chromium")
-    await page.screenshot({
-      path: "docs/screenshots/api-keys-settings-mobile.png",
-    });
   expect(errors).toEqual([]);
 });

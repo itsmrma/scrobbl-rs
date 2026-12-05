@@ -1,7 +1,6 @@
 pub mod account;
 pub mod activities;
 pub mod ai;
-pub mod api_keys;
 pub mod artwork;
 pub(crate) mod artwork_http;
 pub mod artwork_settings;
@@ -28,7 +27,6 @@ pub mod listenbrainz;
 pub mod listening_patterns;
 pub mod name_groups;
 pub mod preferences;
-pub mod read_api;
 pub mod recovery;
 pub mod recovery_http;
 pub mod retention;

@@ -16,7 +16,7 @@ It also defines lightweight rules for linking future GitHub Issues and Pull Requ
 | `FR-04` | ListenBrainz Worker (`src/listenbrainz.rs`), Archive Storage Boundary (`src/ingest.rs`) | `C-55`, `C-56`, `C-57`, `C-58`, `C-59`, `C-94` | `ADR-0001`, `ADR-0010` | `Test` | `tests/listenbrainz.rs` |
 | `FR-05` | Background Workers (`src/jobs.rs`, `src/activities.rs`), Boot Gate & Lifecycle | `C-02`, `C-03`, `C-04`, `C-39`, `C-45`, `C-46`, `C-47`, `C-48`, `C-49`, `C-56`, `C-76`, `C-77`, `C-81`, `C-85`, `C-94`, `C-96`, `C-98` | `ADR-0005`, `ADR-0010` | `Test` | `tests/archive.rs`, `tests/listenbrainz.rs`, `tests/recovery.rs` |
 | `FR-06` | Retention Worker (`src/retention.rs`), Spotify Import Worker, ListenBrainz Worker | `C-51`, `C-52`, `C-53`, `C-54`, `C-57`, `C-58`, `C-59` | `ADR-0001` | `Test` | `tests/compact_retention.rs`, `tests/storage_space.rs` |
-| `FR-07` | Consultation & Counting (`src/browse.rs`, `src/consultation/`), External Read API Router (`src/read_api.rs`) | `C-17`, `C-88` | `ADR-0001`, `ADR-0009` | `Test` | `tests/consultation.rs`, `tests/read_api.rs` |
+| `FR-07` | Consultation & Counting (`src/browse.rs`, `src/consultation/`) | `C-17` | `ADR-0001`, `ADR-0009` | `Test` | `tests/consultation.rs` |
 | `FR-08` | Consultation & Counting (`src/browse.rs`, `src/consultation/`) | `C-16`, `C-17`, `C-21`, `C-26` | `ADR-0003`, `ADR-0009` | `Test` | `tests/consultation.rs`, `tests/foundations.rs` |
 | `FR-09` | Calendar Worker (`src/calendar.rs`), Consultation & Counting, Preferences (`src/preferences.rs`) | `C-14`, `C-25`, `C-27`, `C-28` | `ADR-0009` | `Test` | `tests/consultation.rs`, `tests/foundations.rs` |
 | `FR-10` | Reconciliation, Review & Trash (`src/review/`), Archive Storage Boundary (`src/ingest.rs`) | `C-41` | `ADR-0001` | `Test` | `tests/archive.rs`, `tests/spotify_import.rs` |
@@ -37,8 +37,6 @@ It also defines lightweight rules for linking future GitHub Issues and Pull Requ
 | `FR-25` | Ask Projection & SQL Sandbox (`src/ask/projection.rs`), Local AI Worker (`src/ai/mod.rs`) | `C-73`, `C-74` | `ADR-0007`, `ADR-0008` | `Test` | `tests/ask_projection_lifecycle.rs`, `tests/ask_projection_parity.rs` |
 | `FR-26` | Ask Projection & SQL Sandbox (`src/ask/parser.rs`, `src/ask/runtime.rs`), Local AI Worker (`src/ai/`) | `C-70`, `C-71`, `C-73`, `C-74`, `C-75`, `C-76`, `C-77`, `C-78`, `C-79`, `C-80`, `C-96`, `C-97` | `ADR-0008` | `Test` | `tests/ai.rs`, `tests/ask.rs`, `tests/ask_runtime.rs` |
 | `FR-27` | Ask Projection & SQL Sandbox (`src/ask/sandbox.rs`) | `C-70`, `C-72` | `ADR-0008` | `Test` | `tests/ask.rs`, `tests/sandbox_adversarial.rs` |
-| `FR-28` | External Read API Router (`src/read_api.rs`), Security Middleware (`src/web.rs`) | `C-87`, `C-88`, `C-89`, `C-92` | `ADR-0007`, `ADR-0009` | `Test` | `tests/read_api.rs` |
-| `FR-29` | Private Auth Storage Boundary (`src/api_keys.rs`), External Read API Router (`src/read_api.rs`) | `C-90`, `C-91`, `C-92` | `ADR-0007` | `Test` | `tests/read_api.rs` |
 | `FR-30` | Recovery Worker (`src/recovery.rs`, `src/recovery_http.rs`, `src/exports.rs`) | `C-81`, `C-82` | `ADR-0001`, `ADR-0009` | `Test` | `tests/recovery.rs` |
 | `FR-31` | Recovery Worker (`src/recovery.rs`, `src/recovery_http.rs`) | `C-81`, `C-82` | `ADR-0001`, `ADR-0007` | `Test` | `tests/recovery.rs` |
 | `FR-32` | Recovery Worker (`src/recovery.rs`, `src/recovery_http.rs`), Archive Storage Boundary (`src/storage.rs`) | `C-83`, `C-84`, `C-85`, `C-86` | `ADR-0001`, `ADR-0007`, `ADR-0010` | `Test` | `tests/recovery.rs`, `tests/deployment.rs` |
@@ -53,16 +51,16 @@ It also defines lightweight rules for linking future GitHub Issues and Pull Requ
 | --- | --- | --- | --- | --- | --- |
 | `QR-01` | Ask Projection & SQL Sandbox (`src/ask/sandbox.rs`) | `C-70`, `C-71`, `C-72` | `ADR-0008` | `Test` | `tests/ask.rs`, `tests/sandbox_adversarial.rs` |
 | `QR-02` | Ask Projection & SQL Sandbox (`src/ask/sandbox.rs`) | `C-72` | `ADR-0008` | `Test` | `tests/ask.rs`, `tests/sandbox_adversarial.rs` |
-| `QR-03` | Security Middleware & Owner Router (`src/web.rs`), External Read API Router (`src/read_api.rs`) | `C-12`, `C-34`, `C-50`, `C-51`, `C-55`, `C-83`, `C-88` | `ADR-0009` | `Test` | `tests/read_api.rs`, `tests/recovery.rs`, `tests/deployment.rs` |
+| `QR-03` | Security Middleware & Owner Router (`src/web.rs`) | `C-12`, `C-34`, `C-50`, `C-51`, `C-55`, `C-83` | `ADR-0009` | `Test` | `tests/recovery.rs`, `tests/deployment.rs` |
 | `QR-04` | Archive Storage Boundary (`src/storage.rs`) | `—` | `ADR-0010` | `Test` | `tests/foundations.rs`, `tests/storage_space.rs` |
 | `QR-05` | Recovery Worker (`src/recovery.rs`), Archive Storage Boundary (`src/storage.rs`) | `C-83`, `C-84`, `C-86` | `ADR-0007`, `ADR-0010` | `Test` | `tests/recovery.rs`, `tests/foundations.rs` |
 | `QR-06` | Boot Gate & Lifecycle (`src/boot.rs`, `src/main.rs`) | `C-01` | `ADR-0005` | `Test` | `tests/deployment.rs` |
-| `QR-07` | Security Middleware & Owner Router (`src/web.rs`), Private Auth Storage Boundary (`src/auth.rs`) | `C-05`, `C-07` | `ADR-0010` | `Test` | `tests/deployment.rs`, `tests/read_api.rs` |
-| `QR-08` | Private Auth Storage Boundary (`src/storage.rs`, `src/auth.rs`, `src/api_keys.rs`), Recovery Worker | `C-10`, `C-11`, `C-62`, `C-74`, `C-90` | `ADR-0007` | `Test` | `tests/recovery.rs`, `tests/read_api.rs`, `tests/ask_projection_lifecycle.rs` |
-| `QR-09` | Security Middleware & Owner Router (`src/web.rs`), Boot Gate & Lifecycle (`src/boot.rs`) | `C-01` | `ADR-0005`, `ADR-0010` | `Test` | `tests/deployment.rs`, `tests/read_api.rs` |
+| `QR-07` | Security Middleware & Owner Router (`src/web.rs`), Private Auth Storage Boundary (`src/auth.rs`) | `C-05`, `C-07` | `ADR-0010` | `Test` | `tests/deployment.rs`, `tests/ask.rs` |
+| `QR-08` | Private Auth Storage Boundary (`src/storage.rs`, `src/auth.rs`), Recovery Worker | `C-10`, `C-11`, `C-62`, `C-74` | `ADR-0007` | `Test` | `tests/recovery.rs`, `tests/ask_projection_lifecycle.rs` |
+| `QR-09` | Security Middleware & Owner Router (`src/web.rs`), Boot Gate & Lifecycle (`src/boot.rs`) | `C-01` | `ADR-0005`, `ADR-0010` | `Test` | `tests/deployment.rs` |
 | `QR-10` | Artwork Worker (`src/artwork_http.rs`), Local AI Worker (`src/ai/models.rs`, `src/ai/download.rs`), Update Check Worker (`src/update_check.rs`) | `C-04`, `C-33`, `C-36`, `C-37`, `C-75`, `C-76`, `C-78`, `C-95`, `C-96`, `C-98` | `ADR-0008`, `ADR-0010` | `Test` | `tests/ai.rs`, `tests/deployment.rs` |
 | `QR-11` | Ask Projection & SQL Sandbox (`src/ask/sandbox.rs`, `src/ask/parser.rs`) | `C-70`, `C-72`, `C-97` | `ADR-0008` | `Test` | `tests/sandbox_adversarial.rs`, `tests/ask.rs` |
-| `QR-12` | Spotify Import Worker, ListenBrainz Worker, External Read API Router, Recovery Worker | `C-51`, `C-57`, `C-87`, `C-88`, `C-89`, `C-94` | `ADR-0009` | `Test` | `tests/spotify_import.rs`, `tests/listenbrainz.rs`, `tests/read_api.rs`, `tests/recovery.rs` |
+| `QR-12` | Spotify Import Worker, ListenBrainz Worker, Recovery Worker | `C-51`, `C-57`, `C-94` | `ADR-0009` | `Test` | `tests/spotify_import.rs`, `tests/listenbrainz.rs`, `tests/recovery.rs` |
 | `QR-13` | Embedded React SPA (`frontend/src/`) | `—` | `ADR-0002`, `ADR-0004`, `ADR-0006` | `Test` | Playwright E2E mobile viewport specs (`tests/*.spec.cjs`) |
 | `QR-14` | Embedded React SPA (`frontend/src/style.css`, `dashboard.css`) | `—` | `ADR-0002`, `ADR-0003`, `ADR-0004`, `ADR-0005`, `ADR-0006` | `Inspection` | CSS `@container` & `prefers-reduced-motion` inspection in `frontend/src/` |
 | `QR-15` | Embedded React SPA (`frontend/src/`), Preferences (`src/preferences.rs`) | `C-14` | `ADR-0005` | `Demonstration` | Live UI theme & segmented control verification in Settings & Overview |

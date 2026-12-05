@@ -56,10 +56,6 @@ async fn seed(store: &Storage) {
         .execute(&store.private)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO api_keys(digest,name,id) VALUES('secret-api','test','test-key-id')")
-        .execute(&store.private)
-        .await
-        .unwrap();
 }
 async fn backup(store: &Storage) -> (tempfile::TempDir, std::path::PathBuf, recovery::Manifest) {
     let work = tempfile::tempdir().unwrap();
@@ -304,7 +300,7 @@ async fn replacement_requires_new_access_rotates_generation_and_pauses_jobs_unti
         identity.generation
     );
     assert!(restored.changes(&identity, 100).await.is_err());
-    for table in ["sessions", "spotify_tokens", "api_keys", "oauth_states"] {
+    for table in ["sessions", "spotify_tokens", "oauth_states"] {
         let mut query = sqlx::QueryBuilder::new("SELECT COUNT(*) FROM ");
         query.push(table);
         assert_eq!(
@@ -991,5 +987,224 @@ async fn backup_check_and_trial_restore_compact_on_data_dir_without_leaving_vacu
             .count(),
         0
     );
+    store.close().await;
+}
+
+#[tokio::test]
+async fn freeze_does_not_block_concurrent_writer_enqueue() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = storage::open(directory.path()).await.unwrap();
+    seed(&store).await;
+
+    let work = tempfile::tempdir().unwrap();
+    let snapshot = work.path().join("snapshot.db");
+    let (freeze_res, enqueue_res) = tokio::join!(
+        recovery::freeze(&store, &snapshot),
+        recovery::enqueue_asset(&store, "export", "json", json!({}))
+    );
+    freeze_res.unwrap();
+    enqueue_res.unwrap();
+    assert!(snapshot.exists());
+    store.close().await;
+}
+
+#[tokio::test]
+async fn backup_and_export_jobs_report_progress_detail_and_active_jobs() {
+    use axum::{body::Body, http::Request, http::StatusCode};
+    use scrobbl_rs::{AppState, auth, config::Config, web};
+    use tower::ServiceExt;
+
+    let directory = tempfile::tempdir().unwrap();
+    let store = storage::open(directory.path()).await.unwrap();
+    seed(&store).await;
+
+    let cfg = Config {
+        port: 3210,
+        bind_ip: "127.0.0.1".parse().unwrap(),
+        external_origin: None,
+        data_dir: directory.path().to_path_buf(),
+        sync_seconds: 120,
+        now_playing_seconds: 30,
+        import_limits: Default::default(),
+        api_snapshot_limits: Default::default(),
+        env_client_id: None,
+        env_client_secret: None,
+    };
+    let state = AppState::new(store.clone(), cfg);
+    sqlx::query("INSERT OR IGNORE INTO owner(id,password_hash,created_at_ms) VALUES(1,'hash',1)")
+        .execute(&state.private_db)
+        .await
+        .unwrap();
+    let token = auth::random_secret();
+    sqlx::query(
+        "INSERT INTO sessions(digest,csrf,expires_at_ms) VALUES(?,'test-csrf',9999999999999)",
+    )
+    .bind(auth::digest(&token))
+    .execute(&state.private_db)
+    .await
+    .unwrap();
+
+    // Start recovery worker briefly to process an export and a backup
+    let worker = tokio::spawn(recovery::worker(store.clone()));
+
+    let export_id = recovery::enqueue_asset(&store, "export", "json", json!({}))
+        .await
+        .unwrap();
+    let backup_id = recovery::enqueue_asset(&store, "backup", "zip", json!({}))
+        .await
+        .unwrap();
+
+    // Verify GET /api/v1/recovery returns active_jobs while queued/running
+    let list_res = web::router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/v1/recovery")
+                .header("host", "127.0.0.1:3210")
+                .header("cookie", format!("scrobbl_session={token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(list_res.status(), StatusCode::OK);
+    let list_body: Value = serde_json::from_slice(
+        &axum::body::to_bytes(list_res.into_body(), usize::MAX)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(list_body["active_jobs"].is_array());
+
+    // Wait for both assets to finish
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let e = recovery::asset(&store, &export_id).await.unwrap();
+        let b = recovery::asset(&store, &backup_id).await.unwrap();
+        if e.state == "ready" && b.state == "ready" {
+            assert_eq!(e.job_state, "completed");
+            assert_eq!(e.job_phase, "finished");
+            assert_eq!(e.job_percent, Some(100));
+            assert!(
+                e.job_detail
+                    .as_deref()
+                    .is_some_and(|d| d.contains("export ready"))
+            );
+
+            assert_eq!(b.job_state, "completed");
+            assert_eq!(b.job_phase, "finished");
+            assert_eq!(b.job_percent, Some(100));
+            assert!(
+                b.job_detail
+                    .as_deref()
+                    .is_some_and(|d| d.contains("Backup ready"))
+            );
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for recovery worker: export={} backup={}",
+            e.state,
+            b.state
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    worker.abort();
+    store.close().await;
+}
+
+#[tokio::test]
+async fn read_api_routes_are_removed_and_authorization_header_is_rejected() {
+    use axum::{body::Body, http::Request, http::StatusCode};
+    use scrobbl_rs::{AppState, auth, config::Config, web};
+    use tower::ServiceExt;
+
+    let directory = tempfile::tempdir().unwrap();
+    let store = storage::open(directory.path()).await.unwrap();
+
+    for removed_table in ["api_keys", "api_cursors", "api_rate_limits"] {
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)",
+        )
+        .bind(removed_table)
+        .fetch_one(&store.private)
+        .await
+        .unwrap();
+        assert!(
+            !exists,
+            "table {removed_table} should have been dropped by 0004_remove_read_api.sql"
+        );
+    }
+
+    let cfg = Config {
+        port: 3210,
+        bind_ip: "127.0.0.1".parse().unwrap(),
+        external_origin: None,
+        data_dir: directory.path().to_path_buf(),
+        sync_seconds: 120,
+        now_playing_seconds: 30,
+        import_limits: Default::default(),
+        api_snapshot_limits: Default::default(),
+        env_client_id: None,
+        env_client_secret: None,
+    };
+    let state = AppState::new(store.clone(), cfg);
+    sqlx::query("INSERT OR IGNORE INTO owner(id,password_hash,created_at_ms) VALUES(1,'hash',1)")
+        .execute(&state.private_db)
+        .await
+        .unwrap();
+    let token = auth::random_secret();
+    sqlx::query(
+        "INSERT INTO sessions(digest,csrf,expires_at_ms) VALUES(?,'test-csrf',9999999999999)",
+    )
+    .bind(auth::digest(&token))
+    .execute(&state.private_db)
+    .await
+    .unwrap();
+
+    for path in [
+        "/api/v1/info",
+        "/api/v1/listens",
+        "/api/v1/changes",
+        "/api/v1/api-keys",
+    ] {
+        let res = web::router(state.clone())
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(path)
+                    .header("host", "127.0.0.1:3210")
+                    .header("cookie", format!("scrobbl_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            res.status(),
+            StatusCode::NOT_FOUND,
+            "expected 404 for {path}"
+        );
+
+        let auth_res = web::router(state.clone())
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(path)
+                    .header("host", "127.0.0.1:3210")
+                    .header("authorization", "Bearer any-token")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            auth_res.status(),
+            StatusCode::FORBIDDEN,
+            "expected 403 when Authorization header is sent to {path}"
+        );
+    }
+
     store.close().await;
 }

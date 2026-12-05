@@ -20,9 +20,6 @@ import type {
   SpotifyIntervals,
   Asset,
   ExportSelection,
-  ApiKeySettings,
-  CreateApiKey,
-  CreatedApiKey,
   Limits,
   Details,
   ArtworkSettings,
@@ -138,26 +135,34 @@ export async function downloadArtwork(path: string): Promise<Blob> {
   }
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+type RequestOptions = RequestInit & { notifyDataChanged?: boolean };
+
+async function request<T>(
+  path: string,
+  options: RequestOptions = {},
+): Promise<T> {
+  const { notifyDataChanged = true, ...fetchOptions } = options;
   if (leavingDocument)
     throw new DOMException("The page is being left.", "AbortError");
   const controller = new AbortController();
-  const cancel = () => controller.abort(options.signal?.reason);
-  if (options.signal?.aborted) cancel();
-  else options.signal?.addEventListener("abort", cancel, { once: true });
+  const cancel = () => controller.abort(fetchOptions.signal?.reason);
+  if (fetchOptions.signal?.aborted) cancel();
+  else fetchOptions.signal?.addEventListener("abort", cancel, { once: true });
   pendingRequests.add(controller);
   try {
-    const headers = new Headers(options.headers);
+    const headers = new Headers(fetchOptions.headers);
     if (
-      options.body &&
-      !(options.body instanceof FormData) &&
-      !(options.body instanceof Blob)
+      fetchOptions.body &&
+      !(fetchOptions.body instanceof FormData) &&
+      !(fetchOptions.body instanceof Blob)
     )
       headers.set("Content-Type", "application/json");
-    if (options.method === "POST" && csrf) headers.set("X-CSRF-Token", csrf);
-    if (options.method === "DELETE" && csrf) headers.set("X-CSRF-Token", csrf);
+    if (fetchOptions.method === "POST" && csrf)
+      headers.set("X-CSRF-Token", csrf);
+    if (fetchOptions.method === "DELETE" && csrf)
+      headers.set("X-CSRF-Token", csrf);
     const response = await fetch(path, {
-      ...options,
+      ...fetchOptions,
       signal: controller.signal,
       headers,
       credentials: "same-origin",
@@ -173,20 +178,29 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     }
     if (!response.ok)
       throw new Error(data.error || `Request failed (${response.status}).`);
-    if (options.method === "POST" || options.method === "DELETE")
+    if (
+      notifyDataChanged &&
+      (fetchOptions.method === "POST" || fetchOptions.method === "DELETE")
+    )
       window.dispatchEvent(new Event("read-data-changed"));
     return data;
   } finally {
     pendingRequests.delete(controller);
-    options.signal?.removeEventListener("abort", cancel);
+    fetchOptions.signal?.removeEventListener("abort", cancel);
   }
 }
 
-const post = <T>(path: string, body: unknown = {}, signal?: AbortSignal) =>
+const post = <T>(
+  path: string,
+  body: unknown = {},
+  signal?: AbortSignal,
+  notifyDataChanged = true,
+) =>
   request<T>(path, {
     method: "POST",
     signal,
     body: body instanceof FormData ? body : JSON.stringify(body),
+    notifyDataChanged,
   });
 
 export type Session = {
@@ -407,13 +421,6 @@ export const api = {
       url,
       ...(credit ? { credit } : {}),
     }),
-  apiKeys: () => request<ApiKeySettings>("/api/v1/api-keys"),
-  createApiKey: (form: CreateApiKey) =>
-    post<CreatedApiKey>("/api/v1/api-keys", form),
-  revokeApiKey: (id: string) =>
-    post(`/api/v1/api-keys/${encodeURIComponent(id)}/revoke`),
-  saveApiOrigins: (origins: string[]) =>
-    post("/api/v1/api-keys/cors", { origins }),
   session: () => request<Session>("/api/session"),
   login: (password: string, setup: boolean, username?: string) =>
     post<{ csrf: string }>(setup ? "/api/setup" : "/api/login", {
@@ -426,11 +433,16 @@ export const api = {
   savePreferences: (form: SavePreferences) =>
     post<SavedPreferences>("/api/v1/preferences", form),
   saveSelectedPeriod: (period: string, from?: string, to?: string) =>
-    post<Preferences>("/api/v1/preferences/period", {
-      period,
-      from: from || null,
-      to: to || null,
-    }),
+    post<Preferences>(
+      "/api/v1/preferences/period",
+      {
+        period,
+        from: from || null,
+        to: to || null,
+      },
+      undefined,
+      false,
+    ),
   dashboardLayout: (template?: string) =>
     request<DashboardLayout>(
       template
@@ -567,9 +579,12 @@ export const api = {
       "/api/v1/activities/acknowledge-all",
     ),
   recovery: () =>
-    request<{ assets: Asset[]; paused: boolean; restart_required: boolean }>(
-      "/api/v1/recovery",
-    ),
+    request<{
+      assets: Asset[];
+      paused: boolean;
+      restart_required: boolean;
+      active_jobs?: Activity[];
+    }>("/api/v1/recovery"),
   createBackup: () => post("/api/v1/recovery", { kind: "backup" }),
   exportArchive: (format: string, selection: ExportSelection) =>
     post("/api/v1/recovery", { kind: "export", format, selection }),

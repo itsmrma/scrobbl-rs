@@ -12,6 +12,19 @@ use axum::{
 use serde::Deserialize;
 use sqlx::Row;
 
+fn recovery_progress(job: &Job) -> (Option<String>, Option<i64>) {
+    if !job.kind.starts_with("recovery_") {
+        return (None, None);
+    }
+    let Ok(params) = serde_json::from_str::<serde_json::Value>(&job.parameters_json) else {
+        return (None, None);
+    };
+    let progress = &params["_progress"];
+    let detail = progress["detail"].as_str().map(str::to_owned);
+    let percent = progress["percent"].as_i64().map(|p| p.clamp(0, 100));
+    (detail, percent)
+}
+
 fn present_activity(
     job: Job,
     members: i64,
@@ -19,6 +32,7 @@ fn present_activity(
     total: Option<i64>,
     calendar: Option<(String, i64)>,
 ) -> Activity {
+    let (progress_detail, progress_percent) = recovery_progress(&job);
     // A subset of the inventory (or counts left from an earlier attempt) is never a total.
     let preparing_spotify = job.kind == "spotify_import"
         && (!job.inventory_complete || matches!(job.phase.as_str(), "inventory" | "counting"));
@@ -60,7 +74,48 @@ fn present_activity(
         target_timezone: calendar.as_ref().map(|(tz, _)| tz.clone()),
         target_week_start: calendar.map(|(_, week_start)| week_start),
         acknowledged_at_ms: job.acknowledged_at_ms,
+        progress_detail,
+        progress_percent,
     }
+}
+
+pub(crate) async fn list_active_recovery(
+    conn: &mut sqlx::SqliteConnection,
+) -> Result<Vec<Activity>> {
+    use sqlx::FromRow;
+    let rows = sqlx::query(
+        "SELECT j.*,
+                COALESCE(m.members, 0) AS agg_members,
+                COALESCE(m.known, 0) AS agg_known,
+                m.total AS agg_total
+         FROM jobs j
+         LEFT JOIN (
+             SELECT job_id,
+                    COUNT(*) AS members,
+                    COUNT(expected_rows) AS known,
+                    SUM(expected_rows) AS total
+             FROM job_members
+             WHERE kind NOT IN ('directory','foreign')
+             GROUP BY job_id
+         ) m ON m.job_id = j.id
+         WHERE j.kind LIKE 'recovery_%'
+           AND j.state IN ('queued','running','waiting')
+         ORDER BY j.created_at_ms ASC, j.id ASC",
+    )
+    .fetch_all(conn)
+    .await?;
+    let mut items = Vec::with_capacity(rows.len());
+    for row in rows {
+        let job = Job::from_row(&row)?;
+        items.push(present_activity(
+            job,
+            row.get("agg_members"),
+            row.get("agg_known"),
+            row.get("agg_total"),
+            None,
+        ));
+    }
+    Ok(items)
 }
 
 async fn present(conn: &mut sqlx::SqliteConnection, job: Job) -> Result<Activity> {

@@ -63,7 +63,7 @@ module.exports = async function recoveryFlow(page) {
     .getByRole("button", { name: "Restore…", exact: true })
     .click();
   await expect(page.getByRole("dialog")).toContainText(
-    "All old sessions and API keys become invalid",
+    "All old sessions become invalid",
   );
   const confirm = page.getByRole("button", {
     name: "Confirm replacement and prepare restart",

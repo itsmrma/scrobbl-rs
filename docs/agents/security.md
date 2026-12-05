@@ -26,14 +26,14 @@ Nessuna modifica può aggirare questi confini (nessun `#[allow(...)]` ingiustifi
 
 ### 1.3 HTTP, Autenticazione, CSRF e Ordinamento dei Lock (`src/web.rs`, `src/auth.rs`, `src/account.rs`, `src/boot.rs`)
 - **Ordine dei controlli nel middleware `security` (`src/web.rs`)**:
-  1. Blocca `Authorization` sulle route interne (ammesso solo su `/api/read/*`).
+  1. Blocca `Authorization` su tutte le route HTTP (nessuna API esterna con Bearer key).
   2. Verifica rigorosa di header `Host` (e `Origin` sulle mutazioni) prima di accedere a risorse stateful.
   3. Verifica sessione + CSRF (`auth::require_write`) **prima** di acquisire il lock globale delle richieste (`storage.requests`) o leggere marker di stato costosi, per impedire DoS pre-autenticazione sui lettori o sul restore.
 - **Sessioni e password**:
   - Tentativi di login/setup e cambi password usano secchielli di rate-limiting indipendenti (`auth_attempts` e `password_attempts` in `AppState`).
   - Lookup sessione su **tutti** gli header `Cookie` della richiesta (`session_cookies`), confronto CSRF constant-time, cap a 64 sessioni attive per utente.
 - **Intestazioni di sicurezza**:
-  - Ogni risposta HTTP — incluse quelle di errore, risposte del Read API esterno e pagine di avvio pre-boot in `src/boot.rs` — applica `Content-Security-Policy` (con `object-src 'none'`, `frame-ancestors 'none'`, `base-uri 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cross-Origin-Resource-Policy: same-origin`, `Permissions-Policy` restrittiva e `Strict-Transport-Security` quando in HTTPS (`secure_cookies`).
+  - Ogni risposta HTTP — incluse quelle di errore e le pagine di avvio pre-boot in `src/boot.rs` — applica `Content-Security-Policy` (con `object-src 'none'`, `frame-ancestors 'none'`, `base-uri 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cross-Origin-Resource-Policy: same-origin`, `Permissions-Policy` restrittiva e `Strict-Transport-Security` quando in HTTPS (`secure_cookies`).
   - Nessun inline handler HTML (`onclick="..."`) né messaggi di errore raw con dettagli interni di sistema all'avvio (`src/main.rs`).
 
 ### 1.4 Rete in uscita & Anti-SSRF (`src/artwork_http.rs`, `src/artwork_sources.rs`)

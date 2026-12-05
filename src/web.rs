@@ -9,7 +9,7 @@ use axum::{
     extract::{DefaultBodyLimit, Query, Request, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     middleware::{self, Next},
-    response::{Html, IntoResponse, Redirect, Response},
+    response::{Html, IntoResponse, Response},
     routing::{delete, get, post},
 };
 use serde_json::{Value, json};
@@ -144,11 +144,8 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/import", get(index))
         .route("/activities", get(index))
+        .route("/activities/unavailable-artwork", get(index))
         .route("/activities/{id}", get(index))
-        .route(
-            "/integrations/api-keys",
-            get(|| async { Redirect::permanent("/settings/api-keys") }),
-        )
         .route("/material-icons.woff2", get(icons_font))
         .route(
             "/api/v1/artwork-providers",
@@ -208,18 +205,6 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/ai/test", post(crate::ai::model_test))
         .route("/api/v1/ask/status", get(crate::ai::ask_status))
         .route("/api/v1/activities", get(crate::activities::list))
-        .route("/api/v1/info", get(crate::read_api::info))
-        .route("/api/v1/listens", get(crate::read_api::listens))
-        .route("/api/v1/changes", get(crate::read_api::changes))
-        .route(
-            "/api/v1/api-keys",
-            get(crate::api_keys::list).post(crate::api_keys::create),
-        )
-        .route(
-            "/api/v1/api-keys/{id}/revoke",
-            post(crate::api_keys::revoke),
-        )
-        .route("/api/v1/api-keys/cors", post(crate::api_keys::save_origins))
         .route(
             "/api/v1/recovery",
             get(crate::recovery_http::list).post(crate::recovery_http::start),
@@ -448,9 +433,7 @@ fn finish_security_response(mut response: Response, secure_cookies: bool) -> Res
 
 async fn security(State(state): State<AppState>, request: Request<Body>, next: Next) -> Response {
     let secure_cookies = state.config.secure_cookies();
-    if !crate::read_api::is_external(request.uri().path())
-        && request.headers().contains_key(header::AUTHORIZATION)
-    {
+    if request.headers().contains_key(header::AUTHORIZATION) {
         return finish_security_response(AppError::Forbidden.into_response(), secure_cookies);
     }
     let expected_host = state.config.host();
@@ -461,27 +444,6 @@ async fn security(State(state): State<AppState>, request: Request<Body>, next: N
         != Some(expected_host.as_str())
     {
         return finish_security_response(AppError::Forbidden.into_response(), secure_cookies);
-    }
-    if crate::read_api::is_external(request.uri().path()) {
-        let gate = state.storage.requests.clone();
-        let _read = gate.read().await;
-        if state.storage.directory.join("recovery.pending").exists()
-            && request.method() != Method::GET
-            && request.method() != Method::HEAD
-        {
-            return finish_security_response(
-                AppError::Conflict(
-                    "Restore is prepared. Restart the container, then sign in with the new password."
-                        .into(),
-                )
-                .into_response(),
-                secure_cookies,
-            );
-        }
-        return finish_security_response(
-            crate::read_api::security(state, request, next).await,
-            secure_cookies,
-        );
     }
     // Validate Origin, session, and CSRF BEFORE acquiring any global request
     // gate lock so unauthenticated callers cannot block concurrent readers.

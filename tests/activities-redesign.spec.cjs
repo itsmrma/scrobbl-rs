@@ -216,9 +216,9 @@ test("activities redesign: casing, task-relevant cards, clickability, progress b
     .locator(".activity-row")
     .filter({ hasText: "Archive export" });
   await expect(exportCard.locator(".progress-indeterminate")).toBeVisible();
-  await expect(
-    exportCard.getByRole("progressbar"),
-  ).not.toHaveAttribute("value");
+  await expect(exportCard.getByRole("progressbar")).not.toHaveAttribute(
+    "value",
+  );
   await expect(
     exportCard.getByText("Freezing archive snapshot…"),
   ).toBeVisible();
@@ -236,7 +236,10 @@ test("activities redesign: casing, task-relevant cards, clickability, progress b
   ]);
   expect(strongBox).toBeTruthy();
   expect(smallBox).toBeTruthy();
-  expect(smallBox.x >= strongBox.x + strongBox.width + 4 || smallBox.y >= strongBox.y + strongBox.height).toBeTruthy();
+  expect(
+    smallBox.x >= strongBox.x + strongBox.width + 4 ||
+      smallBox.y >= strongBox.y + strongBox.height,
+  ).toBeTruthy();
 
   // 5. Inline Cancel button executes without navigating away
   await exportCard
@@ -254,11 +257,13 @@ test("activities redesign: casing, task-relevant cards, clickability, progress b
   const detailPanel = page.locator(".activity-detail");
   await expect(detailPanel.getByText("Detailed counts")).toHaveCount(0);
   await expect(detailPanel.getByText("New listens")).toHaveCount(0);
+  await expect(
+    detailPanel.getByRole("list", { name: "Operation steps" }),
+  ).toBeVisible();
+  await expect(detailPanel.getByText("Sanitize & validate")).toBeVisible();
 
   // Heading-to-error spacing in About this activity
-  const h3Box = await page
-    .locator(".activity-context h3")
-    .boundingBox();
+  const h3Box = await page.locator(".activity-context h3").boundingBox();
   const errBox = await page
     .locator(".activity-context .form-error")
     .boundingBox();
