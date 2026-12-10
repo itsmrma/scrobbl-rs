@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="/css/layout.css">
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to content</a>
   <header class="nav">
     <div class="wrap">
       <a class="brand" href="/" aria-label="scrobbl.rs, home">
@@ -22,10 +23,22 @@
       </a>
     </div>
   </header>
-  <main class="wrap block-404">
+  <main id="main" class="wrap block-404">
     <h1>Page not found<span class="accent">.</span></h1>
     <p class="muted">There is nothing at this address.</p>
     <p><a class="btn primary" href="/">Back to home</a></p>
   </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <a class="brand" href="/" aria-label="scrobbl.rs, home">
+        <span>scrobbl<span class="accent">.</span>rs</span>
+      </a>
+      <p>
+        Licensed under <a href="https://github.com/itsmrma/scrobbl-rs/blob/main/LICENSE" rel="noopener noreferrer">GPL-3.0-or-later</a>.
+        Not affiliated with or endorsed by Spotify.
+        <a href="/privacy">Privacy &amp; Cookies</a>.
+      </p>
+    </div>
+  </footer>
 </body>
 </html>
