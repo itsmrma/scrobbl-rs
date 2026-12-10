@@ -62,9 +62,14 @@ test("home page shows navigation, title with accent dot and footer", async ({ pa
   await expect(h1).toBeVisible();
   await expect(h1.locator(".accent")).toHaveText(".");
   const footer = page.getByRole("contentinfo");
-  await expect(footer).toContainText("GPL-3.0-or-later");
+  await expect(footer.getByRole("link", { name: "GPL-3.0-or-later" })).toHaveAttribute(
+    "href",
+    "https://github.com/itsmrma/scrobbl-rs/blob/main/LICENSE",
+  );
   await expect(footer.getByRole("link", { name: "Maloja" })).toBeVisible();
   await expect(footer).toContainText(/demo data/i);
+  await expect(footer).toContainText(/not affiliated with or endorsed by spotify/i);
+  await expect(footer.getByRole("link", { name: "Privacy & Cookies" })).toHaveAttribute("href", "/privacy");
 });
 
 test("dark is the default theme and light follows the system", async ({ page }) => {
@@ -91,51 +96,80 @@ for (const scheme of ["dark", "light"]) {
   });
 }
 
-test("unknown path answers 404 with the site page and a link home", async ({ page }) => {
+test("unknown path answers 404 with the site page, link home and privacy footer", async ({ page }) => {
   const res = await page.goto("/no-such-page");
   expect(res.status()).toBe(404);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await expect(page.getByRole("link", { name: "Back to home" })).toHaveAttribute("href", "/");
+  await expect(page.getByRole("contentinfo").getByRole("link", { name: "Privacy & Cookies" })).toHaveAttribute("href", "/privacy");
   await page.emulateMedia({ colorScheme: "dark" });
   const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   expect(bg).not.toBe("rgba(0, 0, 0, 0)");
   expect(bg).not.toBe("rgb(255, 255, 255)");
 });
 
+test("privacy page publishes GDPR controller, hosting, cookie policy and sets no storage", async ({ page, context }) => {
+  const res = await page.goto("/privacy");
+  expect(res.status()).toBe(200);
+  await expect(page).toHaveTitle("Privacy & Cookie Policy - scrobbl.rs");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Privacy & Cookie Policy.");
+  await expect(page.locator("main")).toContainText("Matteo Benassi");
+  await expect(page.locator("main").getByRole("link", { name: "privacy@benassimatteo.dev" }).first()).toHaveAttribute(
+    "href",
+    "mailto:privacy@benassimatteo.dev",
+  );
+  await expect(page.locator("main")).toContainText(/Cloudflare/i);
+  await expect(page.locator("main")).toContainText(/Data Privacy Framework/i);
+  await expect(page.locator("main")).toContainText(/Garante per la protezione dei dati personali/i);
+  await expect(page.locator("main")).toContainText(/not affiliated with, endorsed by, or sponsored by Spotify/i);
+  expect(await page.locator("[style]").count()).toBe(0);
+  expect(await page.locator("script").count()).toBe(0);
+  expect(await context.cookies()).toEqual([]);
+  const storage = await page.evaluate(() => ({
+    local: localStorage.length,
+    session: sessionStorage.length,
+    cookie: document.cookie,
+  }));
+  expect(storage).toEqual({ local: 0, session: 0, cookie: "" });
+});
+
 test("responses carry the security headers", async ({ request }) => {
-  for (const path of ["/", "/no-such-page"]) {
+  for (const path of ["/", "/privacy", "/no-such-page"]) {
     const res = await request.get(path);
     const h = res.headers();
     const csp = h["content-security-policy"];
     expect(csp, path).toContain("default-src 'self'");
-    expect(csp).toContain("frame-ancestors 'none'");
-    expect(csp).toContain("base-uri 'none'");
-    expect(csp).toContain("form-action 'none'");
-    expect(h["referrer-policy"]).toBe("strict-origin-when-cross-origin");
+    expect(csp, path).toContain("object-src 'none'");
+    expect(csp, path).toContain("frame-ancestors 'none'");
+    expect(csp, path).toContain("base-uri 'none'");
+    expect(csp, path).toContain("form-action 'none'");
+    expect(h["strict-transport-security"]).toContain("max-age=31536000");
+    expect(h["referrer-policy"]).toBe("no-referrer");
     expect(h["x-content-type-options"]).toBe("nosniff");
-    expect(h["permissions-policy"]).toBeTruthy();
+    expect(h["permissions-policy"]).toContain("browsing-topics=()");
   }
 });
 
-test("no third-party requests, no console errors or CSP violations", async ({ page, baseURL }) => {
+test("no third-party requests, no console errors, no cookies and no CSP violations", async ({ page, context, baseURL }) => {
   const problems = watchConsole(page);
   const foreign = [];
   const origin = new URL(baseURL).origin;
   page.on("request", (r) => {
     if (/^https?:/.test(r.url()) && new URL(r.url()).origin !== origin) foreign.push(r.url());
   });
-  await page.goto("/");
-  await page.waitForLoadState("networkidle");
-  await page.goto("/no-such-page");
-  await page.waitForLoadState("networkidle");
+  for (const path of ["/", "/privacy", "/no-such-page"]) {
+    await page.goto(path);
+    await page.waitForLoadState("networkidle");
+  }
   expect(foreign).toEqual([]);
   expect(problems).toEqual([]);
+  expect(await context.cookies()).toEqual([]);
 });
 
 for (const width of [320, 390, 768, 1280]) {
   test(`no horizontal scroll at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
-    for (const path of ["/", "/no-such-page"]) {
+    for (const path of ["/", "/privacy", "/no-such-page"]) {
       await page.goto(path);
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,

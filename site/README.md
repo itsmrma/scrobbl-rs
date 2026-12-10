@@ -47,8 +47,9 @@ is written in:
 
 - `../README.md` (repository root): the "Website" link
 - `public/index.html`: `canonical`, `og:url`, `og:image`, `twitter:image`
+- `public/privacy.html`: `canonical` and website URL in section 1
 - `public/robots.txt`: the `Sitemap:` line
-- `public/sitemap.xml`: the single `<loc>`
+- `public/sitemap.xml`: `<loc>` entries
 
 To change domain, update those files and the `routes` entry. Also add the URL
 to the repository's "About" field.
