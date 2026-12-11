@@ -161,15 +161,17 @@ done
 
 # ---------------------------------------------------------------------------
 # 5. Upload dataset zip and temporary HF token file (NO Google Drive)
+#    Note: Colab's Jupyter Contents API root is `/`, so paths under `/content`
+#    use the `content/...` prefix.
 # ---------------------------------------------------------------------------
 log "Uploading ${ZIP_PATH} to Colab VM (/content/ask-sft-v2.zip)..."
-colab_cmd upload -s "$SESSION" "$ZIP_PATH" ask-sft-v2.zip
+colab_cmd upload -s "$SESSION" "$ZIP_PATH" content/ask-sft-v2.zip
 
 TMP_TOKEN_FILE="$(mktemp)"
 chmod 600 "$TMP_TOKEN_FILE"
 printf '%s' "$HF_TOKEN" > "$TMP_TOKEN_FILE"
-log "Uploading HF_TOKEN securely to /content/.hf_token..."
-colab_cmd upload -s "$SESSION" "$TMP_TOKEN_FILE" .hf_token
+log "Uploading HF_TOKEN securely to /content/hf_token.txt..."
+colab_cmd upload -s "$SESSION" "$TMP_TOKEN_FILE" content/hf_token.txt
 rm -f "$TMP_TOKEN_FILE"
 TMP_TOKEN_FILE=""
 
@@ -178,12 +180,24 @@ TMP_TOKEN_FILE=""
 # ---------------------------------------------------------------------------
 log "Step 1/5: Unpacking dataset, installing dependencies, and running pre-training checks..."
 colab_cmd exec -s "$SESSION" <<PY
-import json, os, subprocess, sys
+import json, os, shutil, subprocess, sys
 from pathlib import Path
 
-os.chmod("/content/.hf_token", 0o600)
+def locate(name: str) -> Path:
+    for candidate in (Path("/content") / name, Path("/") / name, Path.cwd() / name):
+        if candidate.is_file():
+            return candidate
+    raise FileNotFoundError(f"Uploaded file not found: {name} (cwd={Path.cwd()})")
+
+token_src = locate("hf_token.txt")
+token_dst = Path("/content/.hf_token")
+if token_src != token_dst:
+    shutil.move(str(token_src), str(token_dst))
+os.chmod(token_dst, 0o600)
+
+zip_src = locate("ask-sft-v2.zip")
 subprocess.run(["mkdir", "-p", "/content/ask-sft-v2", "/content/out"], check=True)
-subprocess.run(["unzip", "-qo", "/content/ask-sft-v2.zip", "-d", "/content/ask-sft-v2"], check=True)
+subprocess.run(["unzip", "-qo", str(zip_src), "-d", "/content/ask-sft-v2"], check=True)
 
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--upgrade", "pip"], check=True)
 subprocess.run(
@@ -416,9 +430,9 @@ PY
 # 11. Download small summary artifacts locally next to this script
 # ---------------------------------------------------------------------------
 log "Downloading SHA256SUMS.txt, smoke_test.txt, and UPLOAD_RESULT.txt locally..."
-colab_cmd download -s "$SESSION" out/SHA256SUMS.txt "${SCRIPT_DIR}/SHA256SUMS.txt"
-colab_cmd download -s "$SESSION" out/smoke_test.txt "${SCRIPT_DIR}/smoke_test.txt"
-colab_cmd download -s "$SESSION" out/UPLOAD_RESULT.txt "${SCRIPT_DIR}/UPLOAD_RESULT.txt"
+colab_cmd download -s "$SESSION" content/out/SHA256SUMS.txt "${SCRIPT_DIR}/SHA256SUMS.txt"
+colab_cmd download -s "$SESSION" content/out/smoke_test.txt "${SCRIPT_DIR}/smoke_test.txt"
+colab_cmd download -s "$SESSION" content/out/UPLOAD_RESULT.txt "${SCRIPT_DIR}/UPLOAD_RESULT.txt"
 
 log "ALL DONE! Summary saved to:"
 log "  - ${SCRIPT_DIR}/SHA256SUMS.txt"
