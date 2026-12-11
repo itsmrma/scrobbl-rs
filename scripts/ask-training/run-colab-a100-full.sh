@@ -620,7 +620,7 @@ else
   colab_retry upload -s "$SESSION" "$REMOTE_WORKER" content/run_remote.py
 
   TMP_TOKEN_FILE="${WORK_TMP}/hf_token.txt"
-  chmod 600 "$WORK_TMP"
+  chmod 700 "$WORK_TMP"
   printf '%s' "$HF_TOKEN" > "$TMP_TOKEN_FILE"
   chmod 600 "$TMP_TOKEN_FILE"
   colab_retry upload -s "$SESSION" "$TMP_TOKEN_FILE" content/hf_token.txt
