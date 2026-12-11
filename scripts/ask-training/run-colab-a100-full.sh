@@ -67,7 +67,11 @@ if [[ -n "$COLAB_AUTH_ARGS" ]]; then
 fi
 
 colab_cmd() {
-  colab "${COLAB_GLOBAL[@]}" "$@"
+  if [[ ${#COLAB_GLOBAL[@]} -gt 0 ]]; then
+    colab "${COLAB_GLOBAL[@]}" "$@"
+  else
+    colab "$@"
+  fi
 }
 
 # Retry any `colab upload` / `colab download` on transient HTTP/WebSocket errors.
