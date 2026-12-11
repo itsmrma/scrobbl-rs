@@ -87,7 +87,7 @@ fn repo_license(repo: &str) -> License {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn qwen(
+fn curated_model(
     id: &str,
     name: &str,
     tier: &str,
@@ -140,23 +140,24 @@ pub fn catalog_backend_label() -> &'static str {
     }
 }
 
-/// The single curated Ask model: Qwen3.5 2B fine-tuned on scrobbl.rs SQL
-/// (`docs/ask-training.md`). Every Ask prompt, grammar and evaluation is tuned
-/// for Qwen3.5 2B; another `.gguf` can still be loaded as a custom local model.
+/// The single curated Ask model: Nanbeige4.3 3B (`Q6_K`, Apache-2.0) for local
+/// Ask SQL generation (`docs/ask-training.md`, `docs/ask-training-nanbeige-colab.md`).
+/// Another `.gguf` (including a custom or fine-tuned build) can still be loaded
+/// as a custom local model.
 static BASE: LazyLock<Vec<CatalogModel>> = LazyLock::new(|| {
-    vec![qwen(
-        "qwen3.5-2b-q4_k_m",
-        "Qwen3.5 2B (Ask SQL)",
+    vec![curated_model(
+        "nanbeige4.3-3b-q6_k",
+        "Nanbeige4.3 3B (Q6_K)",
         "default",
         "available",
-        "Local model fine-tuned on scrobbl.rs Ask SQL generation: translates English and Italian questions into read-only SQLite queries.",
-        "itsmrma/scrobbl-ask-qwen3.5-2b-sql-GGUF",
-        "aa1c44ceda918948cb6f376cf0d05df7a2a3037e",
-        "scrobbl-ask-qwen3.5-2b-sql-Q4_K_M.gguf",
-        "a62c87f95a0b721bf1ddc6f7bdb5ada18fbe4fe5e33698ed8720b106cfefe50f",
-        1_274_396_512,
-        3 * GIB,
-        4 * GIB,
+        "Local 3B Looped Transformer model (6-bit Q6_K quantization) for Ask SQL generation: translates English and Italian questions into read-only SQLite queries.",
+        "Nanbeige/Nanbeige4.3-3B-GGUF",
+        "fe50591c889c2beeb957f0bc39a9bec23783846f",
+        "Nanbeige4.3-3B-Q6_K.gguf",
+        "5d89fb9600b8ffa82a5291f13b5f1f7f6a3ff38d1c6158668621fbbff4bfca1c",
+        3_722_832_480,
+        6 * GIB,
+        8 * GIB,
         4,
         true,
         None,
@@ -221,13 +222,13 @@ mod tests {
     }
 
     #[test]
-    fn the_catalog_offers_only_qwen_2b() {
+    fn the_catalog_offers_only_nanbeige_3b_q6_k() {
         let ids: Vec<String> = all()
             .into_iter()
             .filter(|model| model.is_available())
             .map(|model| model.id)
             .collect();
-        assert_eq!(ids, ["qwen3.5-2b-q4_k_m"]);
+        assert_eq!(ids, ["nanbeige4.3-3b-q6_k"]);
         assert!(all().iter().all(|model| model.status == "available"));
     }
 }

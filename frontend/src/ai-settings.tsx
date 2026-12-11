@@ -609,7 +609,7 @@ export function AiSettingsSection() {
                 <input
                   value={customModelPath}
                   onChange={(event) => setCustomModelPath(event.target.value)}
-                  placeholder="e.g. /models/my-qwen3.5.gguf or my-model/model.gguf"
+                  placeholder="e.g. /models/Nanbeige4.3-3B-Q6_K.gguf or my-model/model.gguf"
                   autoComplete="off"
                   spellCheck={false}
                 />
@@ -744,7 +744,8 @@ export function AiSettingsSection() {
               </span>
             </div>
             <p className="field-hint">
-              Default local SQL models (Qwen3.5) can be downloaded from this
+              The curated local SQL model (Nanbeige4.3 3B Q6_K) can be downloaded
+              from this
               curated catalog with pinned revisions and SHA-256 verification.
               You can also import any local <code>.gguf</code> model via a
               subfolder in <code>{catalog.model_dir}</code> or by setting the

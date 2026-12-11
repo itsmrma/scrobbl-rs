@@ -2,7 +2,7 @@
 
 AI is optional and **off by default**. Ask operates exclusively with **local GGUF models** running inside scrobbl.rs that translate natural-language questions into read-only SQL queries over the [Ask projection](ask-projection.md). Remote AI servers ("bring your own AI"), external MCP integrations, Guided DSL execution, and UI-control actions are not supported.
 
-You can use the curated **Qwen3.5 2B** model from the built-in catalog, or import your own local `.gguf` model on the server.
+You can use the curated **Nanbeige4.3 3B (`Q6_K`)** model from the built-in catalog, or import your own local `.gguf` model on the server.
 
 ## Activation and privacy
 
@@ -33,21 +33,21 @@ Enabling AI does not download anything. Saving a custom path or switching the ac
 
 `GET /api/v1/ask/status` reports `enabled`, `active_model`, `custom_model_path`, `runtime_available`, `model_ready` and `model_loading`. `model_ready` reflects verified filesystem readiness for the selected model; `model_loading` comes from the live inference worker and is true only while a load is in progress.
 
-## Curated catalog (Qwen3.5 2B Ask SQL)
+## Curated catalog (Nanbeige4.3 3B `Q6_K`)
 
-The curated catalog is compiled into the binary (`src/ai/catalog.rs`) and holds a single model: Qwen3.5 2B fine-tuned on scrobbl.rs Ask SQL ([Training the Ask SQL model](ask-training.md)). A download URL is derived from the pinned repository, revision and file; clients never supply a URL for catalog downloads. Weights are verified by exact byte size and SHA-256 against the Hugging Face LFS object ids.
+The curated catalog is compiled into the binary (`src/ai/catalog.rs`) and holds a single model: **Nanbeige4.3 3B** (`Q6_K`, Apache-2.0, 3B Looped Transformer), prepared for fine-tuning on bilingual English/Italian scrobbl.rs Ask SQL ([Training the Ask SQL model](ask-training.md) and [Colab fine-tuning guide](ask-training-nanbeige-colab.md)). A download URL is derived from the pinned repository, revision and file; clients never supply a URL for catalog downloads. Weights are verified by exact byte size and SHA-256 against the Hugging Face LFS object ids.
 
 | id | repo | revision | file | bytes | SHA-256 |
 | --- | --- | --- | --- | ---: | --- |
-| `qwen3.5-2b-q4_k_m` | `itsmrma/scrobbl-ask-qwen3.5-2b-sql-GGUF` | `aa1c44ceda918948cb6f376cf0d05df7a2a3037e` | `scrobbl-ask-qwen3.5-2b-sql-Q4_K_M.gguf` | 1,274,396,512 | `a62c87f95a0b721bf1ddc6f7bdb5ada18fbe4fe5e33698ed8720b106cfefe50f` |
+| `nanbeige4.3-3b-q6_k` | `Nanbeige/Nanbeige4.3-3B-GGUF` | `fe50591c889c2beeb957f0bc39a9bec23783846f` | `Nanbeige4.3-3B-Q6_K.gguf` | 3,722,832,480 | `5d89fb9600b8ffa82a5291f13b5f1f7f6a3ff38d1c6158668621fbbff4bfca1c` |
 
-Earlier releases listed base `unsloth/Qwen3.5-2B-GGUF` (`0.8B`, `2B`, `4B`, `9B`, `27B`). Files of those models already downloaded stay listed under installed models, where they can be deleted.
+Earlier releases listed `itsmrma/scrobbl-ask-qwen3.5-2b-sql-GGUF` and base `unsloth/Qwen3.5-2B-GGUF` (`0.8B`, `2B`, `4B`, `9B`, `27B`). Files of those models already downloaded stay listed under installed models, where they can be deleted.
 
 The model runs SQL generation with an **8192-token** context window and up to **1024** generated tokens (`src/ask/runtime.rs`).
 
 ## Using custom local `.gguf` models
 
-You can run any GGUF model compatible with `llama.cpp` instead of the default Qwen3.5 catalog models:
+You can run any GGUF model compatible with `llama.cpp` instead of the default curated catalog model:
 
 1. **Direct file path (`ai_custom_model_path`)**: In **Settings → AI → Custom local model path (.gguf)**, enter either an absolute path on the server (e.g. `/models/qwen2.5-coder-7b-q4_k_m.gguf`) or a path relative to `ai_model_dir` (e.g. `custom-qwen/model.gguf`).
 2. **Managed subfolder in `ai_model_dir`**: Place a subfolder inside `<data_dir>/models/<your-model-id>/` containing a single `.gguf` file. `models::scan` detects valid single-GGUF directories automatically as selectable custom entries.
@@ -86,14 +86,14 @@ Catalog `metadata.json` is written atomically after SHA-256 verification succeed
 
 ## Licenses and attribution
 
-`llama.cpp` and `ggml` are MIT-licensed; `llama-cpp-2` / `llama-cpp-sys-2` bindings are `MIT OR Apache-2.0` (see `docs/licenses/upstream/` and `THIRD_PARTY_NOTICES.md`). Curated catalog models are **Apache-2.0** works from the Qwen team and are downloaded only on explicit owner action.
+`llama.cpp` and `ggml` are MIT-licensed; `llama-cpp-2` / `llama-cpp-sys-2` bindings are `MIT OR Apache-2.0` (see `docs/licenses/upstream/` and `THIRD_PARTY_NOTICES.md`). Curated catalog models are **Apache-2.0** works (Nanbeige4.3 3B) and are downloaded only on explicit owner action.
 
 ## Ask SQL runtime & grammar
 
 `AppState::new` installs `ModelParser` when `llama` is enabled (`StubParser` in unit/integration tests when constructed with a stub). On each question:
 
 1. `ModelParser` resolves the local `.gguf` path (`ai_custom_model_path` first if set, otherwise verified installed `ai_active_model`).
-2. `src/ask/prompt.rs::local_sql_system_prompt` and `build_sql_prompt_with_previous` build the SQL prompt (up to 8192 context tokens, Qwen3.5 `<think>` block suppressed cleanly).
+2. `src/ask/prompt.rs::local_sql_system_prompt` and `build_sql_prompt_with_previous` build the SQL prompt (up to 8192 context tokens, `<think>` block suppressed cleanly, avoiding duplicate BOS tokens for `Nanbeige4.3-3B`).
 3. `src/ask/grammar.rs::from_sql_schema` constrains the model's JSON output to `src/ask/schema.rs::SqlModelOutput` (`title`, `computed`, `answer_kind`, `sql`, `columns`).
 4. `src/ask/sandbox.rs::execute` runs the SQL against `ask_projection.db` inside a dedicated `tokio::task::spawn_blocking` worker. On repairable errors (`sql_error`, `unauthorized_table`, `unauthorized_column`, etc.), up to `MAX_SQL_REPAIR_ROUNDS` sanitized repair attempts run automatically without ever leaking DB row values into prompts.
 5. `src/ask/history_link.rs` enriches returned artist/album/track cells and summary links using `crate::ask::projection::open_read_only`.
@@ -110,7 +110,7 @@ Remove-Item Env:SCROBBL_TEST_MODEL
 
 - `GET /api/v1/ai/settings` — owner session; current local settings (`enabled`, `active_model`, `custom_model_path`, `threads`, `gpu_layers`, `backend`, `unload_minutes`, `model_dir`).
 - `POST /api/v1/ai/settings` — owner + CSRF; validates `threads`, `gpu_layers` (`-1..=256`), `unload_minutes`, `model_dir`, `active_model`, and `custom_model_path` (`.gguf` regular file), deletes any legacy deprecated keys, and unloads any loaded session if selection or `gpu_layers` changes.
-- `GET /api/v1/ai/catalog` — curated Qwen3.5 2B SQL catalog (`gpu_optional: true`, dynamic compiled `backend`) merged with local installed/custom GGUF entries, `gpu_layers`, and download job progress.
+- `GET /api/v1/ai/catalog` — curated Nanbeige4.3 3B `Q6_K` catalog (`gpu_optional: true`, dynamic compiled `backend`) merged with local installed/custom GGUF entries, `gpu_layers`, and download job progress.
 - `POST /api/v1/ai/models/{id}/download` — requires AI enabled; catalog models only.
 - `POST /api/v1/ai/models/{id}/cancel` — cancels active download job.
 - `DELETE /api/v1/ai/models/{id}` — body `{ "confirm": true, "force": bool }`.

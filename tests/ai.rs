@@ -274,17 +274,17 @@ fn download_reset() {
 }
 
 #[tokio::test]
-async fn catalog_exposes_only_qwen_2b_with_requirements_license_and_size() {
+async fn catalog_exposes_only_nanbeige_3b_with_requirements_license_and_size() {
     let _guard = TEST_LOCK.lock().await;
     catalog::clear_test_models();
     let (_dir, state, token) = setup().await;
     let catalog = get_json(&state, &token, "/api/v1/ai/catalog").await;
     assert_eq!(catalog["runtime_available"], cfg!(feature = "llama"));
     let models = catalog["models"].as_array().unwrap();
-    assert_eq!(models.len(), 1, "the catalog offers Qwen3.5 2B only");
+    assert_eq!(models.len(), 1, "the catalog offers Nanbeige4.3 3B only");
     let default = models
         .iter()
-        .find(|model| model["id"] == "qwen3.5-2b-q4_k_m")
+        .find(|model| model["id"] == "nanbeige4.3-3b-q6_k")
         .unwrap();
     assert_eq!(default["tier"], "default");
     assert_eq!(default["status"], "available");
@@ -298,7 +298,7 @@ async fn catalog_exposes_only_qwen_2b_with_requirements_license_and_size() {
             .starts_with("https://")
     );
     assert_eq!(default["download"]["sha256"].as_str().unwrap().len(), 64);
-    assert_eq!(default["download"]["size_bytes"], 1_274_396_512_u64);
+    assert_eq!(default["download"]["size_bytes"], 3_722_832_480_u64);
     assert_eq!(default["requirements"]["context_tokens"], 8192);
     assert!(default["requirements"]["ram_min_bytes"].as_u64().unwrap() > 0);
     assert!(
@@ -665,7 +665,7 @@ async fn installed_model_is_selectable_deletable_and_accounts_for_space() {
     let (status, value) = post(
         &state,
         &token,
-        "/api/v1/ai/models/qwen3.5-2b-q4_k_m/select",
+        "/api/v1/ai/models/nanbeige4.3-3b-q6_k/select",
         json!({}),
     )
     .await;
@@ -765,7 +765,7 @@ async fn settings_validate_threads_model_dir_and_unknown_model() {
         "/api/v1/ai/settings",
         json!({
             "enabled": true,
-            "active_model": "qwen3.5-2b-q4_k_m",
+            "active_model": "nanbeige4.3-3b-q6_k",
             "threads": 4,
             "unload_minutes": 15,
             "model_dir": null
@@ -1050,14 +1050,14 @@ async fn cpu_backend_unload_default_and_openai_provider_are_validated_and_persis
 
     let catalog = get_json(&state, &token, "/api/v1/ai/catalog").await;
     assert_eq!(catalog["backend"], expected_backend);
-    let qwen = catalog["models"]
+    let default_model = catalog["models"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|model| model["id"] == "qwen3.5-2b-q4_k_m")
+        .find(|model| model["id"] == "nanbeige4.3-3b-q6_k")
         .unwrap();
     assert_eq!(
-        qwen["backend"],
+        default_model["backend"],
         if cfg!(feature = "llama") {
             "llama.cpp (CPU)"
         } else {

@@ -7082,8 +7082,10 @@ dialog.artwork-lightbox {
     flex-direction: column;
   }
 
-  .ask-form-actions .btn {
+  .ask-form-actions .btn,
+  .ask-follow-up {
     width: 100%;
+    box-sizing: border-box;
   }
 
   .ask-chip {
@@ -7671,10 +7673,41 @@ dialog.artwork-lightbox {
 
 .ask-follow-up {
   display: inline-flex;
+  flex-direction: row;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   min-height: 44px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  color: var(--text);
   font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    border-color var(--motion-fast) var(--ease-out),
+    background-color var(--motion-fast) var(--ease-out);
+}
+
+.ask-follow-up:hover {
+  border-color: color-mix(in oklab, var(--text) 28%, var(--border));
+}
+
+.ask-follow-up:has(input:checked) {
+  border-color: color-mix(in oklab, var(--accent) 55%, var(--border));
+  background: color-mix(in oklab, var(--accent) 10%, var(--surface-raised));
+}
+
+.ask-follow-up:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.ask-follow-up input[type="checkbox"] {
+  cursor: pointer;
 }
 
 .ask-sql-computed {

@@ -1,12 +1,6 @@
 # Training the Ask SQL model
 
-Ask ships one curated model, **Qwen3.5 2B** (`qwen3.5-2b-q4_k_m`). Out of the box it
-reads the projection schema and the rules in the prompt and writes SQLite on its
-own. A 2B model does this well for simple lookups, but it struggles with the
-projection's specific conventions: multi-artist tracks, editions, `counted`,
-relative dates, streaks, and the Spotify export columns. This document describes
-how to fine-tune that same model on scrobbl.rs SQL, so one small model answers as
-reliably as a much larger one.
+Ask ships one curated model, **Nanbeige4.3 3B** (`nanbeige4.3-3b-q6_k`, 6-bit `Q6_K`, Apache-2.0 Looped Transformer). Out of the box it reads the projection schema and the rules in the prompt and writes SQLite well, but because its pre-training focuses on English and Chinese (`en`/`zh`), fine-tuning on bilingual English/Italian scrobbl.rs SQL makes both Italian comprehension and domain conventions (multi-artist tracks, editions, `counted`, relative dates, daily averages, streaks, and Spotify export columns) much more reliable. See also the step-by-step [Colab fine-tuning guide for Nanbeige4.3-3B](ask-training-nanbeige-colab.md).
 
 The training pipeline is reproducible and synthetic. It never reads an archive.
 
@@ -42,80 +36,50 @@ real values.
 
 ## 2. Dataset
 
-- **Templates:** `evals/ask/train_templates.json` holds 117 templates (114 with SQL, 3 refusal families). Each
-  has English and Italian paraphrases, the reference SQL with placeholders, the
-  answer kind, columns, and title/computed text in both languages. Some also
-  have follow-up turns.
-- **Generator:** `src/ask/training.rs` fills the placeholders from fixed pools.
-  The pools contain fixture names, public artist names with accents, non-Latin
-  scripts and apostrophes (to exercise SQL escaping), years, months, dates,
-  hours, platforms, device types, countries, reasons and sources. Each example
-  gets a varying "today" between 2025 and 2026. Relative wording such as "this
-  month" or "the last 30 days" therefore becomes literal dates computed from
-  that day, the same way the runtime prompt states `Today is …`.
-- **Exact runtime format:** each record's `prompt` is
-  `prompt::build_sql_prompt_with_previous(...)`, the production system prompt
-  with the schema, rules and examples, ending with the empty Qwen3.5 thinking
-  block. Each `completion` is the JSON object in grammar field order (`title`,
-  `computed`, `answer_kind`, `sql`, `columns`) followed by `<|im_end|>`. Training
-  and inference therefore use one template, which is the most common cause of a
-  fine-tune behaving worse after export.
-- **Validated:** `ask-train-data` and the test
-  `every_generated_query_runs_in_the_sandbox_with_its_declared_columns` run every
-  distinct reference query through `ask::sandbox::execute` on the synthetic
-  fixture. Each query must pass every sandbox rule and return exactly the
-  declared columns. During development the same queries were also run on a
-  projection built from a real ~160k-listen export, through the owner-edited
-  SQL route. All templates ran within the sandbox limits.
-- **Held out:** questions from `evals/ask/sql_corpus.jsonl` are never generated
-  (`evaluation_questions_never_enter_the_training_data`). That corpus stays the
-  test set.
+- **Templates:** `evals/ask/train_templates.json` holds 182 templates (171 with SQL, 11 refusal families covering ~6% of examples). Each has rich English and Italian paraphrases (weighted toward Italian for `Nanbeige4.3-3B`), the reference SQL with placeholders, the answer kind, columns, and title/computed text in both languages. Several templates also generate multi-turn follow-ups and sanitized SQL repair rounds (`prompt::build_sql_repair_prompt`).
+- **Generator:** `src/ask/training.rs` fills the placeholders from expanded entity/date/season pools and applies deterministic casing, missing-accent, and Italian/English music-slang surface augmentation (~30% of samples, e.g. lowercase artist/track names like `enna alouette`, `bts`, `damidami`) while keeping SQL case-insensitive (`LOWER(...)`). Each example gets a varying "today" between 2025 and 2026 so relative windows ("this month", "last 30 days", "from the start of October until today") become exact dates.
+- **Exact runtime format:** each record's `prompt` is `prompt::build_sql_prompt_with_previous(...)` (or `prompt::build_sql_repair_prompt(...)` for repair rounds), ending with the empty `<think>` block. Each `completion` is the JSON object in grammar field order (`title`, `computed`, `answer_kind`, `sql`, `columns`) followed by `<|im_end|>`. Both `scripts/ask-training/train.py` (`add_special_tokens=False`) and `src/ask/runtime.rs` (`should_add_bos`) avoid duplicating `<|im_start|>` for `Nanbeige4.3-3B`.
+- **Execution-guided validation:** `ask-train-data` and the `ask::training` tests run every template against the multi-year synthetic training fixture (`fixture::build_training_fixture`) to verify sandbox compliance, exact declared columns, **non-vacuity** (every SQL template returns real non-empty rows), and **`history_link` `/music/...` entity linking**, plus optional LLM-as-a-Judge auditing via `scripts/ask-training/judge_dataset.py`.
+- **Held out:** questions from `evals/ask/sql_corpus.jsonl` are aggressively normalized (lowercase, stripped accents/punctuation) and never generated (`evaluation_questions_never_enter_the_training_data`). That corpus stays the test set.
 
-Generate it (about 2,000 examples with `--samples 4`; raise it for more variety):
+Generate it (about 21,000+ verified examples with `--samples 8`):
 
-```powershell
-cargo run --locked --no-default-features --bin ask-train-data -- `
-  --out C:\temp\ask-sft --samples 4 --seed 2026
+```bash
+cargo run --locked --no-default-features --bin ask-train-data -- \
+  --out ../ask-sft-v2 --samples 8 --seed 2026
 ```
 
-The output is `train.jsonl` (about 95%) and `validation.jsonl` (about 5%, split
-by a stable hash of the example id). Each prompt is roughly 4–5k tokens.
+The output is `train.jsonl` (~95%) and `validation.jsonl` (~5%, split by a stable hash of the example id). Each prompt is roughly 4.5–5.5k tokens.
 
 ## 3. Training recipe
 
-`scripts/ask-training/train.py` (Unsloth + TRL, one CUDA GPU):
+`scripts/ask-training/train.py` uses standard Hugging Face `transformers` + `peft` (`trust_remote_code=True`) on one bf16 CUDA GPU (Colab **A100 80GB** / **A100 40GB** recommended; see [Colab fine-tuning guide for Nanbeige4.3-3B](ask-training-nanbeige-colab.md) for all copy-paste Colab cells and `Q6_K` GGUF export):
 
 ```bash
 python -m venv .venv && . .venv/bin/activate
 pip install -r scripts/ask-training/requirements.txt
-python scripts/ask-training/train.py --data /path/ask-sft --out /path/ask-qwen35-2b-sql
+python scripts/ask-training/train.py \
+  --data ../ask-sft-v2 --out ../ask-nanbeige43-3b-sql \
+  --base Nanbeige/Nanbeige4.3-3B --mode lora --rank 64 --alpha 128 \
+  --train-embeddings --epochs 3 --merge
 ```
 
 | Choice | Value | Why |
 | --- | --- | --- |
-| Base | `unsloth/Qwen3.5-2B` (16-bit) | the curated runtime model; Unsloth advises against 4-bit QLoRA on Qwen3.5 |
-| Method | LoRA, r = α = 32, all attention + MLP projections | enough capacity for one narrow skill and a small adapter |
-| Loss | completion only (`completion_only_loss=True`) | learn the answer, not the 4k-token schema |
-| Schedule | 3 epochs, lr 2e-4 cosine, warm-up 3%, effective batch 16 | small dataset; keep the best checkpoint by validation loss |
-| Context | 6,144 tokens | prompt plus answer; the script stops if an example is longer |
-| Thinking | always the empty `<think>` block | Ask disables thinking at runtime, so no reasoning traces are needed |
-
-Hardware: about 5 GB VRAM for 2B bf16 LoRA at short context according to Unsloth.
-Plan for 12–16 GB at these prompt lengths, for example a single RTX 4080/4090,
-A10, L4 or a Colab/Kaggle GPU. Training 2,000 examples × 3 epochs takes well
-under an hour on such a card.
-
-The script then exports `q4_k_m` GGUF with `save_pretrained_gguf`, the same
-quantisation as the current catalog file. It keeps the LoRA adapter for later
-runs.
+| Base | `Nanbeige/Nanbeige4.3-3B` (16-bit bf16, `trust_remote_code=True`) | Apache-2.0 3B Looped Transformer (`num_loops = 2`), natively supported by `llama-cpp-2 = "=0.1.161"` |
+| Method | High-rank bf16 LoRA (`r=64, α=128`, all attention + MLP + optional `embed_tokens`/`lm_head`) or Full bf16 FT on A100 80GB | High capacity for both complex SQLite patterns and Italian adaptation |
+| Loss | Exact completion-only masking (`-100` on prompt tokens, `add_special_tokens=False`) | Learn the JSON + SQL + Italian/English copy without duplicating BOS or fitting the 5k-token schema |
+| Schedule | 3 epochs (LoRA) / 2 epochs (Full), cosine LR, 4% warm-up, effective batch 16, NEFTune `α=5` | Keep the best checkpoint by validation loss |
+| Context | 6,144 tokens | Prompt plus answer; stops immediately if an example exceeds the limit |
+| Export | `llama.cpp` `convert_hf_to_gguf.py` (`conversion/nanbeige.py`) -> `llama-quantize ... Q6_K` | Matches the curated 6-bit `Q6_K` catalog tier with near-bf16 fidelity |
 
 ## 4. Acceptance gate
 
 A fine-tune replaces the base model only if, on the held-out corpus:
 
 1. `ask-eval` (`cargo run --release --bin ask-eval -- --model <gguf>`) scores
-   **strictly more correct answers** than base Qwen3.5 2B on the same machine,
-   in both English and Italian;
+   **strictly more correct answers** than base `Nanbeige4.3-3B-Q6_K` on the same
+   machine, in both English and Italian;
 2. no `unsupported` case regresses into SQL, and no answer leaves the
    sandbox's read-only rules;
 3. p95 latency stays within 10% of the base model, because the quantisation
@@ -129,7 +93,7 @@ Keep the evaluation report under `docs/reports/` next to the existing
 ## 5. Shipping the trained model
 
 1. Publish the GGUF under the project's Hugging Face account, for example
-   `itsmrma/scrobbl-ask-qwen3.5-2b-sql-GGUF`, under Apache-2.0 like the base
+   `itsmrma/scrobbl-ask-nanbeige4.3-3b-sql-GGUF`, under Apache-2.0 like the base
    model, with a model card that links this document and the evaluation report.
 2. Replace the single entry in `src/ai/catalog.rs` with the new repository,
    **pinned revision, file name, exact byte size and LFS SHA-256** read from the

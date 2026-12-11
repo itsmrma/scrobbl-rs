@@ -339,7 +339,7 @@ async fn app_state_installs_the_local_runtime_without_loading_a_model() {
 #[ignore = "loads a real GGUF model; set SCROBBL_TEST_MODEL"]
 async fn real_model_answers_three_supported_questions() {
     let model = std::env::var("SCROBBL_TEST_MODEL")
-        .expect("set SCROBBL_TEST_MODEL to a Qwen3.5 GGUF file (see docs/ai.md)");
+        .expect("set SCROBBL_TEST_MODEL to a Nanbeige4.3 or compatible GGUF file (see docs/ai.md)");
     let model = std::path::PathBuf::from(model);
     assert!(
         model.is_file(),
@@ -349,7 +349,7 @@ async fn real_model_answers_three_supported_questions() {
     let dir = tempfile::tempdir().unwrap();
     let storage = scrobbl_rs::db::open(dir.path()).await.unwrap();
     let data_dir = dir.path().to_path_buf();
-    let id = "qwen3.5-2b-q4_k_m";
+    let id = "nanbeige4.3-3b-q6_k";
     let catalog = scrobbl_rs::ai::catalog::find(id).unwrap();
     let model_dir = data_dir.join("models").join(id);
     std::fs::create_dir_all(&model_dir).unwrap();
@@ -478,7 +478,7 @@ impl runtime::Engine for RecordingEngine {
 async fn local_model_parser_uses_catalog_or_custom_gguf_and_reports_malformed_output() {
     let dir = tempfile::tempdir().unwrap();
     let storage = scrobbl_rs::db::open(dir.path()).await.unwrap();
-    let id = "qwen3.5-2b-q4_k_m";
+    let id = "nanbeige4.3-3b-q6_k";
     let catalog = scrobbl_rs::ai::catalog::find(id).unwrap();
     let model_dir = dir.path().join("models").join(id);
     std::fs::create_dir_all(&model_dir).unwrap();
