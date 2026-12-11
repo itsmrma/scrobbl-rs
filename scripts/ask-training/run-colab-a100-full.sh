@@ -40,6 +40,7 @@ set +a
 : "${HF_REPO:=itsmrma/scrobbl-ask-nanbeige4.3-3b-sql-GGUF}"
 : "${ZIP_FILE:=ask-sft-v2.zip}"
 : "${GGUF_NAME:=scrobbl-ask-nanbeige4.3-3b-sql-Q6_K.gguf}"
+: "${GPU_TYPE:=A100}"
 : "${SESSION:=scrobbl-nanbeige-a100}"
 : "${RETRY_SECONDS:=120}"
 : "${MAX_RETRIES:=0}"
@@ -53,6 +54,13 @@ set +a
 : "${NEFTUNE_ALPHA:=5.0}"
 : "${POLL_SECONDS:=25}"
 : "${STOP_ON_REMOTE_FAILURE:=1}"
+
+# Normalize GPU_TYPE and build `colab new` flags (--high-mem only applies to A100/T4)
+GPU_TYPE_UPPER="$(printf '%s' "$GPU_TYPE" | tr '[:lower:]' '[:upper:]')"
+COLAB_NEW_FLAGS=(--gpu "$GPU_TYPE_UPPER")
+if [[ "$GPU_TYPE_UPPER" == "A100" || "$GPU_TYPE_UPPER" == "T4" ]]; then
+  COLAB_NEW_FLAGS+=(--high-mem)
+fi
 
 ZIP_PATH="${SCRIPT_DIR}/${ZIP_FILE}"
 [[ -f "$ZIP_PATH" ]] || die "Dataset zip not found: ${ZIP_PATH}"
@@ -200,8 +208,8 @@ on_interrupt() {
 trap cleanup EXIT
 trap on_interrupt INT TERM
 
-# Helper: verify allocated VM hardware (returns 0 if A100 with >= MIN_VRAM_MIB)
-verify_a100_hw() {
+# Helper: verify allocated VM hardware matches GPU_TYPE and >= MIN_VRAM_MIB
+verify_target_gpu() {
   local check_py="${WORK_TMP}/check_hw.py"
   cat > "$check_py" <<'PY'
 import os, subprocess
@@ -223,20 +231,28 @@ PY
   gpu_name="$(printf '%s' "$gpu_part" | cut -d',' -f1 | xargs)"
   vram_mib="$(printf '%s' "$gpu_part" | cut -d',' -f2 | xargs)"
   log "Hardware check: GPU='${gpu_name}', VRAM=${vram_mib} MiB, System RAM=${ram_gb} GiB"
-  [[ "$gpu_name" == *"A100"* && "${vram_mib:-0}" -ge "$MIN_VRAM_MIB" ]]
+  local gpu_match=0
+  case "$GPU_TYPE_UPPER" in
+    H100) [[ "$gpu_name" == *"H100"* ]] && gpu_match=1 ;;
+    A100) [[ "$gpu_name" == *"A100"* ]] && gpu_match=1 ;;
+    G4)   [[ "$gpu_name" == *"RTX PRO 6000"* || "$gpu_name" == *"Blackwell"* || "$gpu_name" == *"6000"* ]] && gpu_match=1 ;;
+    L4)   [[ "$gpu_name" == *"L4"* ]] && gpu_match=1 ;;
+    *)    gpu_match=1 ;;
+  esac
+  [[ "$gpu_match" -eq 1 && "${vram_mib:-0}" -ge "$MIN_VRAM_MIB" ]]
 }
 
 # ---------------------------------------------------------------------------
-# 4. Reuse existing live A100 80GB session OR poll until Colab grants one
+# 4. Reuse existing live target GPU session OR poll until Colab grants one
 # ---------------------------------------------------------------------------
 REUSED=0
 if colab_cmd status -s "$SESSION" >/dev/null 2>&1; then
-  log "Found existing Colab session '${SESSION}'. Checking if it is a live A100 >= ${MIN_VRAM_MIB} MiB..."
-  if verify_a100_hw; then
-    log "Re-attaching to existing A100 High-RAM session '${SESSION}'!"
+  log "Found existing Colab session '${SESSION}'. Checking if it matches ${GPU_TYPE_UPPER} (>= ${MIN_VRAM_MIB} MiB)..."
+  if verify_target_gpu; then
+    log "Re-attaching to existing ${GPU_TYPE_UPPER} session '${SESSION}'!"
     REUSED=1
   else
-    log "Existing session '${SESSION}' is unreachable or below target hardware; stopping it..."
+    log "Existing session '${SESSION}' is unreachable or does not match ${GPU_TYPE_UPPER}; stopping it..."
     colab_cmd stop -s "$SESSION" >/dev/null 2>&1 || true
   fi
 fi
@@ -246,22 +262,22 @@ if [[ "$REUSED" -eq 0 ]]; then
   while true; do
     attempt=$((attempt + 1))
     if [[ "$MAX_RETRIES" -gt 0 && "$attempt" -gt "$MAX_RETRIES" ]]; then
-      die "Reached MAX_RETRIES=${MAX_RETRIES} without obtaining an A100 High-RAM runtime."
+      die "Reached MAX_RETRIES=${MAX_RETRIES} without obtaining a ${GPU_TYPE_UPPER} runtime."
     fi
 
-    log "Attempt #${attempt}: requesting Colab A100 High-RAM (--gpu A100 --high-mem)..."
-    if colab_cmd new -s "$SESSION" --gpu A100 --high-mem; then
+    log "Attempt #${attempt}: requesting Colab ${GPU_TYPE_UPPER} (${COLAB_NEW_FLAGS[*]})..."
+    if colab_cmd new -s "$SESSION" "${COLAB_NEW_FLAGS[@]}"; then
       log "Session '${SESSION}' allocated. Waiting 5s for proxy to settle before hardware check..."
       sleep 5
-      if verify_a100_hw; then
-        log "Confirmed A100 High-RAM target met!"
+      if verify_target_gpu; then
+        log "Confirmed ${GPU_TYPE_UPPER} target met!"
         break
       else
-        log "Hardware below target (need A100 with >= ${MIN_VRAM_MIB} MiB VRAM). Releasing VM and retrying..."
+        log "Hardware below target (need ${GPU_TYPE_UPPER} with >= ${MIN_VRAM_MIB} MiB VRAM). Releasing VM and retrying..."
         colab_cmd stop -s "$SESSION" >/dev/null 2>&1 || true
       fi
     else
-      log "Colab rejected A100 High-RAM allocation (capacity unavailable)."
+      log "Colab rejected ${GPU_TYPE_UPPER} allocation (capacity unavailable)."
     fi
 
     log "Sleeping ${RETRY_SECONDS}s before next attempt..."
