@@ -97,18 +97,26 @@ colab_retry() {
 }
 
 # Execute a Python script file on the remote kernel with retries on WebSocket drops.
-# Always prints stdout to caller; errors go to stderr.
+# Uses an outer OS `timeout` (when available) so a hung WebSocket handshake is
+# automatically killed and retried without manual intervention.
 colab_exec_file_retry() {
   local py_file="$1"
   local timeout_s="${2:-120}"
   local max_attempts="${3:-12}"
+  local hard_timeout=$((timeout_s + 30))
   local wait_s=5
   local attempt=1
   local out_tmp err_tmp
   out_tmp="$(mktemp)"
   err_tmp="$(mktemp)"
   while true; do
-    if colab_cmd exec -s "$SESSION" --timeout "$timeout_s" -f "$py_file" >"$out_tmp" 2>"$err_tmp"; then
+    local rc=0
+    if command -v timeout >/dev/null 2>&1; then
+      timeout --kill-after=10 "${hard_timeout}" colab "${COLAB_GLOBAL[@]+"${COLAB_GLOBAL[@]}"}" exec -s "$SESSION" --timeout "$timeout_s" -f "$py_file" >"$out_tmp" 2>"$err_tmp" || rc=$?
+    else
+      colab_cmd exec -s "$SESSION" --timeout "$timeout_s" -f "$py_file" >"$out_tmp" 2>"$err_tmp" || rc=$?
+    fi
+    if [[ "$rc" -eq 0 ]]; then
       cat "$out_tmp"
       rm -f "$out_tmp" "$err_tmp"
       return 0
@@ -116,12 +124,12 @@ colab_exec_file_retry() {
     local err_text
     err_text="$(cat "$err_tmp" 2>/dev/null || true)"
     if [[ "$attempt" -ge "$max_attempts" ]]; then
-      log "colab exec failed after ${max_attempts} attempts. Last stderr:"
+      log "colab exec failed after ${max_attempts} attempts (rc=${rc}). Last stderr:"
       printf '%s\n' "$err_text" >&2
       rm -f "$out_tmp" "$err_tmp"
       return 1
     fi
-    log "Transient colab exec error (attempt ${attempt}/${max_attempts}): $(printf '%s' "$err_text" | tail -n 1); retrying in ${wait_s}s..." >&2
+    log "Transient colab exec error (rc=${rc}, attempt ${attempt}/${max_attempts}): $(printf '%s' "$err_text" | tail -n 1); retrying in ${wait_s}s..." >&2
     sleep "$wait_s"
     attempt=$((attempt + 1))
     if [[ "$wait_s" -lt 30 ]]; then
@@ -131,13 +139,35 @@ colab_exec_file_retry() {
 }
 
 # ---------------------------------------------------------------------------
-# 2. Pre-flight validation (fail fast BEFORE touching Colab)
+# 2. Pre-flight validation (fail fast in 1s BEFORE touching Colab!)
 # ---------------------------------------------------------------------------
-log "Validating HF_TOKEN against Hugging Face API..."
+log "Validating HF_TOKEN and write access to '${HF_REPO}' against Hugging Face API..."
 HF_WHOAMI="$(curl -fsS -H "Authorization: Bearer ${HF_TOKEN}" "https://huggingface.co/api/whoami-v2")" \
-  || die "HF_TOKEN validation failed. Check that HF_TOKEN is a valid Hugging Face write token."
+  || die "HF_TOKEN validation failed. Check that HF_TOKEN is a valid Hugging Face token."
 HF_USER="$(python3 -c 'import sys, json; print(json.loads(sys.argv[1]).get("name", "unknown"))' "$HF_WHOAMI" 2>/dev/null || echo "verified")"
-log "Hugging Face token valid for user '${HF_USER}'. Target repo: ${HF_REPO}"
+log "Hugging Face token valid for user '${HF_USER}'. Verifying repo create/write permission for '${HF_REPO}'..."
+HF_CREATE_JSON="$(python3 -c '
+import json, sys
+repo = sys.argv[1]
+org, name = repo.split("/", 1) if "/" in repo else ("", repo)
+payload = {"type": "model", "name": name}
+if org:
+    payload["organization"] = org
+print(json.dumps(payload))
+' "$HF_REPO")"
+HF_CREATE_STATUS="$(curl -sS -o "${TMPDIR:-/tmp}/hf_preflight_resp.txt" -w '%{http_code}' \
+  -X POST "https://huggingface.co/api/repos/create" \
+  -H "Authorization: Bearer ${HF_TOKEN}" \
+  -H "Content-Type: application/json" \
+  -d "$HF_CREATE_JSON")"
+# 200/201 = created, 409 = already exists (valid write token); 401/403 = missing Write permission!
+if [[ "$HF_CREATE_STATUS" != "200" && "$HF_CREATE_STATUS" != "201" && "$HF_CREATE_STATUS" != "409" ]]; then
+  HF_CREATE_ERR="$(cat "${TMPDIR:-/tmp}/hf_preflight_resp.txt" 2>/dev/null || true)"
+  rm -f "${TMPDIR:-/tmp}/hf_preflight_resp.txt"
+  die "HF_TOKEN cannot create/write '${HF_REPO}' (HTTP ${HF_CREATE_STATUS}): ${HF_CREATE_ERR}. Create a Write token at https://huggingface.co/settings/tokens and update .env."
+fi
+rm -f "${TMPDIR:-/tmp}/hf_preflight_resp.txt"
+log "Verified Hugging Face write/create access for '${HF_REPO}' (HTTP ${HF_CREATE_STATUS})."
 
 log "Checking Colab CLI authentication..."
 colab_retry sessions >/dev/null || die "Colab CLI is not authenticated. Run 'colab sessions' (or 'colab --auth adc sessions') once first."
