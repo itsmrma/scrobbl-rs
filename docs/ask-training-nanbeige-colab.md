@@ -52,7 +52,21 @@ OPENAI_API_KEY=... python3 scripts/ask-training/judge_dataset.py \
 
 ---
 
-## 3. Google Colab Step-by-Step Notebook Snippets
+## 3. Automated Headless Runner via `google-colab-cli` (No Google Drive Required)
+
+If Colab repeatedly rejects A100 High-RAM capacity interactively, you can run the unattended shell script [`scripts/ask-training/run-colab-a100-full.sh`](../scripts/ask-training/run-colab-a100-full.sh) on a Linux/macOS server inside `tmux`/`screen`:
+
+1. Install the official Google Colab CLI (`uv tool install google-colab-cli`) and authenticate once (`colab sessions`, or `colab --auth adc sessions` on headless Linux without a desktop keyring).
+2. Place `run-colab-a100-full.sh`, `ask-sft-v2.zip`, and `.env` (copied from [`scripts/ask-training/.env.example`](../scripts/ask-training/.env.example) with your `HF_TOKEN` and `HF_REPO`) in the same folder.
+3. Run `./run-colab-a100-full.sh`:
+   - validates `HF_TOKEN` upfront before requesting any GPU;
+   - loops `colab new --gpu A100 --high-mem` (checking `VRAM >= 70000 MiB` via `nvidia-smi`) until an A100 80GB High-RAM VM is granted;
+   - uploads `ask-sft-v2.zip` directly over Jupyter Contents API (no Google Drive needed);
+   - executes **Preset B (Full bf16 Fine-Tuning)**, runs smoke tests on all 5 `#258` Italian questions, builds `llama.cpp`, quantizes to `Q6_K`, uploads the `.gguf` + `SHA256SUMS.txt` + `smoke_test.txt` to Hugging Face, downloads the summaries locally, and automatically tears down the VM via an `EXIT` trap.
+
+---
+
+## 4. Google Colab Interactive Notebook Snippets (Alternative)
 
 Create a new Colab notebook, go to **Runtime → Change runtime type → A100 GPU (High-RAM)**, and run the cells below in order.
 
@@ -283,7 +297,7 @@ print("Uploaded! Commit URL:", commit.commit_url)
 
 ---
 
-## 4. Local Evaluation & Updating the Catalog Pin
+## 5. Local Evaluation & Updating the Catalog Pin
 
 Download `scrobbl-ask-nanbeige4.3-3b-sql-Q6_K.gguf` from Google Drive (or Hugging Face) onto your Mac and run the offline evaluation harness against the held-out corpus (`evals/ask/sql_corpus.jsonl`):
 
