@@ -1,9 +1,9 @@
 //! Compact system prompt for local Ask SQL generation and repair.
 //!
 //! `llama-cpp-2` cannot pass `chat_template_kwargs`, so the ChatML envelope
-//! and empty Qwen3.5 thinking block are written here. Pre-filling
-//! `<|im_start|>assistant\n<think>\n\n</think>\n\n` disables Qwen3.5 thinking
-//! mode cleanly for Qwen3.5 (the curated 2B and its SQL fine-tune), and
+//! and empty thinking block are written here. Pre-filling
+//! `<|im_start|>assistant\n<think>\n\n</think>\n\n` disables thinking mode
+//! cleanly for Nanbeige4.3-3B (the curated 3B Q6_K model) and Qwen3.5, and
 //! the GBNF grammar forces valid JSON matching
 //! [`crate::ask::schema::sql_schema`].
 use crate::ask::{parser::Previous, projection, sandbox};
@@ -117,7 +117,9 @@ fn sql_system_prompt_with_contract(today: &str, contract_line: &str) -> String {
          {schema}\n\n\
          Rules:\n\
          - Filter `counted = 1` for plays/stats unless asked for skipped/short plays (`counted = 0`) or all attempts. Only add a date cutoff (`>= date(...)`) when the question specifies a time period or recent window.\n\
-         - Output shape: \"how many ...\" / \"quanti ...\" (artists, songs, days, plays) must return ONE scalar row (`COUNT(...) AS ...`), not a multi-row list. \"How many days\" / \"in quanti giorni\" -> `COUNT(DISTINCT l.local_date) AS days`. \"How many different songs\" / \"brani diversi\" -> `COUNT(DISTINCT t.edition_key) AS songs`.\n\
+         - Output shape: \"how many ...\" / \"quanti ...\" (artists, songs, days, plays) must return ONE scalar row (`COUNT(...) AS ...`), not a multi-row list. \"How many days\" / \"in quanti giorni\" -> `COUNT(DISTINCT l.local_date) AS days`. \"How many (different) songs [by X]\" / \"quante canzoni [di X]\" -> `COUNT(DISTINCT t.edition_key) AS songs` (joining `tracks` plus `track_artists`+`artists` when an artist is named).\n\
+         - First/last play: \"when did I first/last listen to X\" returns `MIN(l.local_date) AS first_play` / `MAX(l.local_date) AS last_play` (`date`); use `played_at_local` (`datetime`) only when exact time-of-day is requested. When asked \"when did I first listen to <artist> and which song\", return one row with `SELECT l.local_date AS first_play, t.title AS track ... ORDER BY l.played_at_ms ASC LIMIT 1`.\n\
+         - Daily averages & ratios: for \"average plays per day from <start> to today\", compute `ROUND(CAST(COUNT(DISTINCT l.id) AS REAL) / NULLIF(julianday('{today}') - julianday('<start>') + 1, 0), 2) AS avg_plays_per_day`. Always guard every division denominator with `NULLIF(..., 0)`.\n\
          - Query `listens` directly without joins whenever no artist, track or album filter/grouping is asked (e.g. total listening time or plays by device/offline/country/hour). Otherwise join:\n\
            * Artist: `listens l JOIN track_artists ta ON ta.track_id = l.track_id JOIN artists a ON a.id = ta.artist_id` with `COUNT(DISTINCT l.id)` to avoid double-counting multi-artist tracks.\n\
            * Track or `<track> by <artist>` / `<brano> di <artista>`: `listens l JOIN tracks t ON t.id = l.track_id` (plus `track_artists` + `artists` when an artist is named, splitting `<track>` into `t.title` and `<artist>` into `a.name`). When only one artist name appears ('ascolti di X', 'plays of X') without a separate track title, filter only `a.name`.\n\
@@ -129,7 +131,7 @@ fn sql_system_prompt_with_contract(today: &str, contract_line: &str) -> String {
          - Context columns (`platform`, `device_type`, `country`, `shuffle`, `skipped`, `offline`, `reason_start`, `reason_end`) are NULL when unknown: add `IS NOT NULL` when grouping/counting known values. Phone/computer/tablet/console/speaker/TV questions use `device_type`; Android/iPhone/Windows/Mac/Linux/web/Xbox/Alexa questions use `platform`; never filter the raw `device` string. Boolean flags are `1`/`0`; `skipped = 1` means Spotify marked the play as skipped. \"After midnight\" / \"dopo mezzanotte\" means `local_hour = 0`. Filter `l.sources` via `EXISTS (SELECT 1 FROM json_each(l.sources) WHERE value = 'spotify_import')`.\n\
          - Dates & streaks: use `calendar` for gap coverage; `CAST(julianday(MAX(l.local_date)) - julianday(MIN(l.local_date)) AS INTEGER) AS days` for days between first and last play. Longest consecutive-day streak: `WITH days AS (SELECT DISTINCT l.local_date AS day FROM ... WHERE ...), runs AS (SELECT day, julianday(day) - ROW_NUMBER() OVER (ORDER BY day) AS grp FROM days) SELECT MAX(run_length) AS longest_streak FROM (SELECT COUNT(*) AS run_length FROM runs GROUP BY grp)`.\n\
          - Top-N with ties: `WITH ranked AS (...), positioned AS (SELECT name, plays, DENSE_RANK() OVER (ORDER BY plays DESC) AS position FROM ranked) SELECT name, plays FROM positioned WHERE position <= N ORDER BY plays DESC, name ASC`.\n\
-         - Strings & SQL safety: use single quotes `'...'` for string literals; match names case-insensitively (`LOWER(x) = LOWER('...')` or `fold(...)`) without altering spelling. One `SELECT` or `WITH`, no parameters/PRAGMA/`sqlite_*`.\n\
+         - Strings & SQL safety: use single quotes `'...'` for string literals; ALWAYS match artist/track/album names case-insensitively (`LOWER(x) = LOWER('...')` or `fold(x) = fold('...')`) without altering spelling, even if the user types names in lowercase. One `SELECT` or `WITH`, no parameters/PRAGMA/`sqlite_*`.\n\
          - {contract_line} Keep `columns` in exact `SELECT` alias order. Always write `title`, `computed`, and `columns` names in English when the question is in English (only use Italian for `title` and `computed` if the user explicitly writes the question in Italian); state metric, filters, period and grouping concisely in `computed`, then write `sql`. For follow-ups building on `Previous question`/`Previous SQL`, carry forward relevant constraints; ignore unrelated previous turns. If unrelated to listening history or requesting writes, set `answer_kind` to \"unsupported\", `sql` to \"\", `columns` to [].\n\n\
          Examples:\n\
          Q: How many times did I listen to Björk?\n\

@@ -269,14 +269,14 @@ const test = base.extend({
   },
 });
 
-test("AI settings expose local SQL Qwen3.5 catalog and custom local GGUF path without legacy engines or modes", async ({
+test("AI settings expose local SQL Nanbeige4.3 catalog and custom local GGUF path without legacy engines or modes", async ({
   harness: { page },
 }) => {
   await page.goto("/settings/ai");
 
-  // Qwen3.5 catalog defaults and custom GGUF field load first.
+  // Nanbeige4.3 catalog defaults and custom GGUF field load first.
   await expect(
-    page.getByRole("heading", { name: "Qwen3.5 2B (Ask SQL)", exact: true }),
+    page.getByRole("heading", { name: "Nanbeige4.3 3B (Q6_K)", exact: true }),
   ).toBeVisible();
   const customInput = page.getByLabel("Custom local model path (.gguf)");
   await expect(customInput).toBeVisible();
@@ -626,9 +626,11 @@ test("SQL follow-ups without results, unsupported notice and cancellation work i
   await expect(card).toBeVisible();
   await expect(card.locator(".ask-table tbody tr")).toHaveCount(3);
 
-  // Follow-up checkbox is visible and checked, sending previous question + SQL without archive values.
+  // Follow-up checkbox is visible and unchecked by default; checking it sends previous question + SQL without archive values.
   const followUp = page.getByLabel("Continue from the previous answer");
   await expect(followUp).toBeVisible();
+  await expect(followUp).not.toBeChecked();
+  await followUp.check();
   await expect(followUp).toBeChecked();
   setSpec({
     sql: "SELECT COUNT(*) AS plays FROM listens WHERE counted = 1 AND local_year = 2024",

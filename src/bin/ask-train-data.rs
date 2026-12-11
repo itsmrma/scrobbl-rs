@@ -2,14 +2,21 @@
 //! Writes the supervised fine-tuning dataset for the local Ask SQL model.
 //!
 //! Expands `evals/ask/train_templates.json` (see `src/ask/training.rs`), runs
-//! every distinct reference query through the read-only Ask sandbox on the
-//! fixed synthetic fixture, and writes `train.jsonl` and `validation.jsonl`
-//! with `prompt`/`completion` pairs rendered exactly like the runtime prompt.
-//! Reads no archive and makes no network request.
+//! full execution-guided verification against the multi-year training fixture:
+//! 1. every template returns non-empty rows and valid `history_link` `/music/...`
+//!    entity links;
+//! 2. every distinct generated SQL query passes `ask::sandbox::execute` with its
+//!    exact declared columns;
+//! 3. zero evaluation questions from `evals/ask/sql_corpus.jsonl` leak into the
+//!    training data.
+//!
+//! Writes `train.jsonl` and `validation.jsonl` with `prompt`/`completion`
+//! pairs rendered identically to the production runtime prompt. Reads no
+//! archive and makes no network request.
 //!
 //! ```text
 //! cargo run --locked --no-default-features --bin ask-train-data -- \
-//!   --out C:\temp\ask-sft --samples 4 --seed 2026
+//!   --out /path/to/ask-sft-v2 --samples 8 --seed 2026
 //! ```
 use scrobbl_rs::ask::{
     fixture,
@@ -36,7 +43,7 @@ async fn main() -> ExitCode {
 
 async fn run() -> Result<(), String> {
     let mut out: Option<PathBuf> = None;
-    let mut samples = 4_usize;
+    let mut samples = 8_usize;
     let mut seed = 2026_u64;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -46,7 +53,7 @@ async fn run() -> Result<(), String> {
             "--samples" => samples = value()?.parse().map_err(|_| "--samples expects a number")?,
             "--seed" => seed = value()?.parse().map_err(|_| "--seed expects a number")?,
             "-h" | "--help" => {
-                eprintln!("usage: ask-train-data --out <dir> [--samples 4] [--seed 2026]");
+                eprintln!("usage: ask-train-data --out <dir> [--samples 8] [--seed 2026]");
                 return Ok(());
             }
             other => return Err(format!("unknown argument {other}")),
@@ -57,19 +64,28 @@ async fn run() -> Result<(), String> {
 
     let examples = training::generate(samples, seed)?;
     eprintln!(
-        "ask-train-data: {} examples, validating SQL…",
+        "ask-train-data: {} examples, running execution-guided verification…",
         examples.len()
     );
 
-    // A fresh private folder for the synthetic fixture archive; removed below.
+    // A fresh private folder for the synthetic multi-year training fixture; removed below.
     let work = std::env::temp_dir().join(format!("scrobbl-ask-train-{}", std::process::id()));
     if work.exists() {
-        return Err(format!("{} already exists", work.display()));
+        let _ = std::fs::remove_dir_all(&work);
     }
     std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
-    let fixture = fixture::build(&work)
+    let fixture = fixture::build_training_fixture(&work)
         .await
-        .map_err(|e| format!("could not build the fixture: {e}"))?;
+        .map_err(|e| format!("could not build the training fixture: {e}"))?;
+
+    // Stage 1: Non-vacuity & history_link verification across every SQL template.
+    let audit = training::verify_templates_against_training_fixture(fixture.projection_path())?;
+    eprintln!(
+        "ask-train-data: template audit passed ({} non-empty SQL templates, {} entity columns linked via history_link)",
+        audit.non_empty_templates, audit.entity_link_columns_verified
+    );
+
+    // Stage 2: Execute every distinct generated SQL query in the sandbox.
     let mut checked = BTreeSet::new();
     for example in &examples {
         if example.sql.is_empty() || !checked.insert(example.sql.clone()) {
@@ -100,6 +116,12 @@ async fn run() -> Result<(), String> {
 
     let mut files = BTreeMap::new();
     let mut tags: BTreeMap<String, usize> = BTreeMap::new();
+    let mut langs: BTreeMap<String, usize> = BTreeMap::new();
+    let mut refusals = 0_usize;
+    let mut followups = 0_usize;
+    let mut repairs = 0_usize;
+    let mut max_chars = 0_usize;
+
     for example in &examples {
         let split = if example.is_validation() {
             "validation"
@@ -115,9 +137,23 @@ async fn run() -> Result<(), String> {
                 entry.insert((std::io::BufWriter::new(file), 0_usize))
             }
         };
-        serde_json::to_writer(&mut file.0, &example.record()).map_err(|e| e.to_string())?;
+        let record = example.record();
+        let prompt_len = record["prompt"].as_str().map_or(0, str::len);
+        let comp_len = record["completion"].as_str().map_or(0, str::len);
+        max_chars = max_chars.max(prompt_len + comp_len);
+        serde_json::to_writer(&mut file.0, &record).map_err(|e| e.to_string())?;
         file.0.write_all(b"\n").map_err(|e| e.to_string())?;
         file.1 += 1;
+        *langs.entry(example.lang.clone()).or_default() += 1;
+        if example.answer_kind == "unsupported" {
+            refusals += 1;
+        }
+        if example.previous.is_some() {
+            followups += 1;
+        }
+        if !example.repair_attempts.is_empty() {
+            repairs += 1;
+        }
         for tag in &example.tags {
             *tags.entry(tag.clone()).or_default() += 1;
         }
@@ -126,9 +162,27 @@ async fn run() -> Result<(), String> {
         writer.flush().map_err(|e| e.to_string())?;
         eprintln!("ask-train-data: {count} {split} examples");
     }
+    let refusal_pct = if examples.is_empty() {
+        0.0
+    } else {
+        100.0 * refusals as f64 / examples.len() as f64
+    };
     eprintln!(
-        "ask-train-data: {} distinct queries ran in the sandbox; tags: {}",
+        "ask-train-data: {} distinct queries verified; langs: {}; refusals={} ({:.2}%); followups={}; repairs={}; max_chars={}",
         checked.len(),
+        langs
+            .iter()
+            .map(|(l, n)| format!("{l}={n}"))
+            .collect::<Vec<_>>()
+            .join(", "),
+        refusals,
+        refusal_pct,
+        followups,
+        repairs,
+        max_chars
+    );
+    eprintln!(
+        "ask-train-data: top tags: {}",
         tags.iter()
             .map(|(tag, n)| format!("{tag}={n}"))
             .collect::<Vec<_>>()
