@@ -71,6 +71,11 @@ colab_cmd() {
   colab "${COLAB_GLOBAL[@]}" "$@"
 }
 
+# Execute Python on the remote kernel with no silence timeout (`--timeout 0`).
+colab_exec() {
+  colab_cmd exec -s "$SESSION" --timeout 0 "$@"
+}
+
 # ---------------------------------------------------------------------------
 # 2. Pre-flight validation (fail fast BEFORE waiting for an A100!)
 # ---------------------------------------------------------------------------
@@ -121,7 +126,7 @@ while true; do
     SESSION_ACTIVE=1
     log "Session '${SESSION}' allocated. Verifying GPU model, VRAM >= ${MIN_VRAM_MIB} MiB, and system RAM..."
 
-    HW_INFO="$(colab_cmd exec -s "$SESSION" <<'PY' || true
+    HW_INFO="$(colab_exec <<'PY' || true
 import subprocess, os
 gpu = subprocess.check_output(
     ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
@@ -179,7 +184,7 @@ TMP_TOKEN_FILE=""
 # 6. Install dependencies, unpack dataset, verify HF write access & tokenizer
 # ---------------------------------------------------------------------------
 log "Step 1/5: Unpacking dataset, installing dependencies, and running pre-training checks..."
-colab_cmd exec -s "$SESSION" <<PY
+colab_exec <<PY
 import json, os, shutil, subprocess, sys
 from pathlib import Path
 
@@ -199,10 +204,11 @@ zip_src = locate("ask-sft-v2.zip")
 subprocess.run(["mkdir", "-p", "/content/ask-sft-v2", "/content/out"], check=True)
 subprocess.run(["unzip", "-qo", str(zip_src), "-d", "/content/ask-sft-v2"], check=True)
 
-subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--upgrade", "pip"], check=True)
+print("Installing Python dependencies (using native PyTorch SDPA FlashAttention on A100)...", flush=True)
+subprocess.run([sys.executable, "-m", "pip", "install", "--upgrade", "pip"], check=True)
 subprocess.run(
     [
-        sys.executable, "-m", "pip", "install", "-q",
+        sys.executable, "-m", "pip", "install",
         "transformers>=4.51.1,<5.0.0",
         "peft>=0.14.0",
         "accelerate>=1.3.0",
@@ -215,10 +221,6 @@ subprocess.run(
     ],
     check=True,
 )
-# FlashAttention-2 is optional; fall back cleanly to PyTorch SDPA if wheel build fails.
-fa = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "flash-attn", "--no-build-isolation"])
-if fa.returncode != 0:
-    print("FlashAttention-2 skipped; using PyTorch SDPA.", flush=True)
 
 # Verify HF repo write access before spending hours training.
 from huggingface_hub import HfApi
@@ -243,11 +245,13 @@ PY
 # 7. Run Preset B: Full bf16 Fine-Tuning of Nanbeige/Nanbeige4.3-3B
 # ---------------------------------------------------------------------------
 log "Step 2/5: Running Preset B (Full bf16 Fine-Tuning: epochs=${EPOCHS}, lr=${LR}, eff_batch=$((BATCH_SIZE * GRAD_ACCUM)))..."
-colab_cmd exec -s "$SESSION" <<PY
-import shutil, subprocess, sys
+colab_exec <<PY
+import os, shutil, subprocess, sys, threading, time
 
+env = dict(os.environ)
+env["PYTHONUNBUFFERED"] = "1"
 cmd = [
-    sys.executable, "/content/ask-sft-v2/train.py",
+    sys.executable, "-u", "/content/ask-sft-v2/train.py",
     "--data", "/content/ask-sft-v2",
     "--out", "/content/out",
     "--base", "Nanbeige/Nanbeige4.3-3B",
@@ -262,7 +266,16 @@ cmd = [
     "--save-steps", "200",
 ]
 print("Running:", " ".join(cmd), flush=True)
-subprocess.run(cmd, check=True)
+done = threading.Event()
+def heartbeat():
+    while not done.wait(60):
+        print(f"[heartbeat {time.strftime('%H:%M:%S')}] training still running...", flush=True)
+t = threading.Thread(target=heartbeat, daemon=True)
+t.start()
+try:
+    subprocess.run(cmd, env=env, check=True)
+finally:
+    done.set()
 
 # Free disk space from intermediate checkpoints now that merged-bf16 is saved.
 shutil.rmtree("/content/out/checkpoints", ignore_errors=True)
@@ -273,7 +286,7 @@ PY
 # 8. Smoke-test fine-tuned model on all 5 issue #258 Italian queries + eval probes
 # ---------------------------------------------------------------------------
 log "Step 3/5: Running smoke tests on issue #258 Italian questions & v1 eval probes..."
-colab_cmd exec -s "$SESSION" <<'PY'
+colab_exec <<'PY'
 import gc, json, torch
 from pathlib import Path
 from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -328,7 +341,7 @@ PY
 # 9. Convert merged-bf16 -> BF16 GGUF -> Q6_K GGUF via llama.cpp
 # ---------------------------------------------------------------------------
 log "Step 4/5: Converting merged-bf16 to ${GGUF_NAME} (Q6_K) via llama.cpp..."
-colab_cmd exec -s "$SESSION" <<PY
+colab_exec <<PY
 import hashlib, os, subprocess, sys
 from pathlib import Path
 
@@ -382,7 +395,7 @@ PY
 # 10. Upload Q6_K GGUF + metadata to Hugging Face and wipe remote token
 # ---------------------------------------------------------------------------
 log "Step 5/5: Uploading ${GGUF_NAME} to Hugging Face (${HF_REPO})..."
-colab_cmd exec -s "$SESSION" <<PY
+colab_exec <<PY
 from pathlib import Path
 from huggingface_hub import HfApi
 
