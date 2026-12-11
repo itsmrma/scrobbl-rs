@@ -90,16 +90,17 @@ drive.mount("/content/drive")
 ```bash
 %%bash
 pip install -q --upgrade pip
-pip install -q \
-  "transformers>=4.51.1,<5.0.0" \
-  "peft>=0.14.0" \
+pip install -q --upgrade \
+  "transformers==4.51.3" \
+  "peft>=0.14.0,<0.16.0" \
   "accelerate>=1.3.0" \
   "datasets>=3.2.0" \
   "bitsandbytes>=0.45.0" \
   "safetensors>=0.4.5" \
-  "huggingface_hub>=0.28.0" \
-  "sentencepiece>=0.2.0" \
-  "protobuf>=4.25.0"
+  "huggingface_hub>=0.28.0,<1.0.0" \
+  "sentencepiece>=0.2.3" \
+  "protobuf>=7.36.1" \
+  "pyyaml>=5.1"
 
 # Optional (A100/L4 speedup): install FlashAttention-2 if wheel matches Colab's torch/CUDA
 pip install -q flash-attn --no-build-isolation || echo "FlashAttention-2 skipped; using PyTorch SDPA."
@@ -256,7 +257,7 @@ mkdir -p "$GGUF_OUT"
 if [ ! -d /content/llama.cpp ]; then
   git clone --depth 1 https://github.com/ggml-org/llama.cpp /content/llama.cpp
 fi
-pip install -q -r /content/llama.cpp/requirements/requirements-convert_hf_to_gguf.txt
+pip install -q --no-deps -e /content/llama.cpp/gguf-py
 cmake -S /content/llama.cpp -B /content/llama.cpp/build -DGGML_CUDA=OFF -DLLAMA_BUILD_TESTS=OFF
 cmake --build /content/llama.cpp/build --target llama-quantize -j "$(nproc)"
 

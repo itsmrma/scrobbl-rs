@@ -370,22 +370,28 @@ def main() -> None:
         DATA_DIR.mkdir(parents=True, exist_ok=True)
         run_cmd(["unzip", "-qo", str(zip_src), "-d", str(DATA_DIR)])
 
-        # Pin transformers==4.51.3 matching Nanbeige/Nanbeige4.3-3B modeling_nanbeige.py
+        # Pin transformers==4.51.3 matching Nanbeige/Nanbeige4.3-3B modeling_nanbeige.py.
+        # Explicitly upgrade protobuf>=7.36.1 to match sentencepiece's compiled protobuf gencode.
         run_cmd([sys.executable, "-m", "pip", "install", "-q", "--upgrade", "pip"])
         run_cmd(
             [
-                sys.executable, "-m", "pip", "install", "-q",
+                sys.executable, "-m", "pip", "install", "-q", "--upgrade",
                 "transformers==4.51.3",
                 "peft>=0.14.0,<0.16.0",
                 "accelerate>=1.3.0",
                 "datasets>=3.2.0",
                 "bitsandbytes>=0.45.0",
                 "safetensors>=0.4.5",
-                "huggingface_hub>=0.28.0",
-                "sentencepiece>=0.2.0",
-                "protobuf>=4.25.0",
+                "huggingface_hub>=0.28.0,<1.0.0",
+                "sentencepiece>=0.2.3",
+                "protobuf>=7.36.1",
+                "pyyaml>=5.1",
             ]
         )
+
+        # Verify bitsandbytes CUDA support upfront before starting training
+        import bitsandbytes as bnb
+        log(f"Verified bitsandbytes {bnb.__version__} loaded cleanly.")
 
         # Verify HF write access BEFORE spending hours training
         from huggingface_hub import HfApi
@@ -513,12 +519,9 @@ def main() -> None:
 
         if not llama_dir.exists():
             run_cmd(["git", "clone", "--depth", "1", "https://github.com/ggml-org/llama.cpp", str(llama_dir)])
-        run_cmd(
-            [
-                sys.executable, "-m", "pip", "install", "-q",
-                "-r", str(llama_dir / "requirements/requirements-convert_hf_to_gguf.txt"),
-            ]
-        )
+        # Install ONLY the bundled gguf-py package (--no-deps) so llama.cpp's legacy
+        # requirements.txt never downgrades protobuf/torch/transformers!
+        run_cmd([sys.executable, "-m", "pip", "install", "-q", "--no-deps", "-e", str(llama_dir / "gguf-py")])
         run_cmd(
             [
                 "cmake", "-S", str(llama_dir), "-B", str(llama_dir / "build"),
