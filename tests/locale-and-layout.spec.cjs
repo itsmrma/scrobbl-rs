@@ -206,13 +206,15 @@ test("SPA shell, 16px baseline parity, 200% root font-size scaling without overf
     await page.setViewportSize(viewport);
     for (const path of routes) {
       await page.goto(path);
-      await expect(page.locator("#main h1").first()).toBeVisible();
+      await expect(page.locator("#main h1:visible").first()).toBeVisible();
       await page.evaluate(() => {
         document.documentElement.style.fontSize = "200%";
       });
       const metrics = await page.evaluate(() => {
         const bodySize = parseFloat(getComputedStyle(document.body).fontSize);
-        const h1 = document.querySelector("#main h1");
+        const h1 =
+          document.querySelector("#main section:not([hidden]) h1") ||
+          document.querySelector("#main h1");
         const h1Size = h1 ? parseFloat(getComputedStyle(h1).fontSize) : 0;
         const btn = document.querySelector("button");
         const btnSize = btn ? parseFloat(getComputedStyle(btn).fontSize) : 0;
