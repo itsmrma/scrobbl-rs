@@ -290,7 +290,7 @@ test("Slice 3: Cover native button + lightbox, rating stars group, Overview cata
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
     "base64",
   );
-  await page.route("**/api/artwork**", (route) =>
+  await page.route("**/api/v1/artwork/**", (route) =>
     route.fulfill({
       status: 200,
       contentType: "image/png",
