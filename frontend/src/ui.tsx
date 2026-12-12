@@ -1,5 +1,12 @@
 import { queueArtwork, useArtworkRevision } from "./artwork-activity";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import type {
   ButtonHTMLAttributes,
   CSSProperties,
@@ -70,17 +77,21 @@ export function CopyButton({
   children: ReactNode;
   disabled?: boolean;
 }) {
-  const [copied, setCopied] = useState(false);
+  const [copiedCount, setCopiedCount] = useState(0);
   const [error, setError] = useState("");
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearTimer = () => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  };
   useEffect(() => {
-    setCopied(false);
+    clearTimer();
+    setCopiedCount(0);
     setError("");
+    return clearTimer;
   }, [value]);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 3000);
-    return () => clearTimeout(timer);
-  }, [copied]);
   return (
     <div className="copy-control">
       <button
@@ -89,11 +100,16 @@ export function CopyButton({
         disabled={disabled}
         onClick={async () => {
           setError("");
+          clearTimer();
           try {
             await navigator.clipboard.writeText(value);
-            setCopied(true);
+            setCopiedCount((c) => c + 1);
+            timerRef.current = setTimeout(() => {
+              timerRef.current = null;
+              setCopiedCount(0);
+            }, 3000);
           } catch {
-            setCopied(false);
+            setCopiedCount(0);
             setError("Could not copy. Select and copy the text manually.");
           }
         }}
@@ -102,10 +118,12 @@ export function CopyButton({
         {children}
       </button>
       <span className="copy-feedback" role="status">
-        {copied && (
+        {copiedCount > 0 && (
           <>
             <Icon>check</Icon>
-            <span className="visually-hidden">Copied</span>
+            <span className="visually-hidden">
+              {copiedCount % 2 === 0 ? "Copied\u00A0" : "Copied"}
+            </span>
           </>
         )}
       </span>
@@ -141,6 +159,53 @@ export function LoadingDots() {
   );
 }
 
+function isOutsideDialogRect(
+  event: { clientX: number; clientY: number },
+  dialog: HTMLDialogElement,
+): boolean {
+  const rect = dialog.getBoundingClientRect();
+  return (
+    event.clientX < rect.left ||
+    event.clientX > rect.right ||
+    event.clientY < rect.top ||
+    event.clientY > rect.bottom
+  );
+}
+
+/**
+ * Provides declarative `closedby="any"` light-dismiss plus a drag-safe
+ * pointerdown+pointerup fallback when `closedBy` is unsupported (e.g. Safari).
+ */
+export function useDialogLightDismiss(
+  dialogRef: RefObject<HTMLDialogElement | null>,
+  onClose: () => void,
+) {
+  const pointerDownOutside = useRef(false);
+  return {
+    closedby: "any" as const,
+    onPointerDown: (event: React.PointerEvent<HTMLDialogElement>) => {
+      const dialog = dialogRef.current;
+      pointerDownOutside.current =
+        !!dialog &&
+        event.target === dialog &&
+        isOutsideDialogRect(event, dialog);
+    },
+    onPointerUp: (event: React.PointerEvent<HTMLDialogElement>) => {
+      const wasOutside = pointerDownOutside.current;
+      pointerDownOutside.current = false;
+      const dialog = dialogRef.current;
+      if (!dialog || "closedBy" in dialog) return;
+      if (
+        wasOutside &&
+        event.target === dialog &&
+        isOutsideDialogRect(event, dialog)
+      ) {
+        onClose();
+      }
+    },
+  };
+}
+
 export function Cover({
   url,
   large = false,
@@ -164,6 +229,9 @@ export function Cover({
   const [zoomed, setZoomed] = useState(false);
   const marker = useRef<HTMLElement | null>(null);
   const lightboxRef = useRef<HTMLDialogElement>(null);
+  const lightboxDismiss = useDialogLightDismiss(lightboxRef, () =>
+    setZoomed(false),
+  );
 
   useEffect(() => {
     if (!zoomed) return;
@@ -260,15 +328,8 @@ export function Cover({
   const downloading =
     local && !failed && ready?.source !== source && cacheMiss === source;
 
-  return local && !failed && ready?.source === source ? (
-    <span
-      className={`cover image-frame ${large ? "large" : ""} ${!loaded ? "is-loading" : ""}`}
-    >
-      {!loaded && (
-        <span className="cover-loader" aria-hidden="true">
-          <Spinner size={large ? "lg" : "sm"} />
-        </span>
-      )}
+  const coverImage =
+    local && !failed && ready?.source === source ? (
       <img
         ref={(node) => {
           marker.current = node;
@@ -276,7 +337,7 @@ export function Cover({
             setLoaded(true);
           }
         }}
-        className={`cover-image ${large ? "zoomable" : ""} ${loaded ? "is-loaded" : ""}`}
+        className={`cover-image ${loaded ? "is-loaded" : ""}`}
         src={ready.src}
         alt=""
         width={large ? undefined : 44}
@@ -285,20 +346,6 @@ export function Cover({
         decoding={hero ? undefined : "async"}
         fetchPriority={hero ? "high" : undefined}
         referrerPolicy="no-referrer"
-        tabIndex={large ? 0 : undefined}
-        role={large ? "button" : undefined}
-        aria-label={large ? "View enlarged artwork" : undefined}
-        onClick={large ? () => setZoomed(true) : undefined}
-        onKeyDown={
-          large
-            ? (e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  setZoomed(true);
-                }
-              }
-            : undefined
-        }
         onLoad={() => setLoaded(true)}
         onError={() => {
           if (ready.src.endsWith("&cached=true")) {
@@ -309,15 +356,36 @@ export function Cover({
           setFailed(true);
         }}
       />
+    ) : null;
+
+  return coverImage && ready ? (
+    <span
+      className={`cover image-frame ${large ? "large" : ""} ${!loaded ? "is-loading" : ""}`}
+    >
+      {!loaded && (
+        <span className="cover-loader" aria-hidden="true">
+          <Spinner size={large ? "lg" : "sm"} />
+        </span>
+      )}
+      {large ? (
+        <button
+          type="button"
+          className="cover-zoom-trigger"
+          aria-label="View enlarged artwork"
+          onClick={() => setZoomed(true)}
+        >
+          {coverImage}
+        </button>
+      ) : (
+        coverImage
+      )}
       {children}
       {large && zoomed && (
         <dialog
           ref={lightboxRef}
           className="artwork-lightbox"
           aria-label="Enlarged artwork"
-          onClick={(event) => {
-            if (event.target === lightboxRef.current) setZoomed(false);
-          }}
+          {...lightboxDismiss}
           onCancel={(e) => {
             e.preventDefault();
             setZoomed(false);
@@ -509,45 +577,176 @@ const ToastContext = createContext<(message: string, error?: boolean) => void>(
 );
 export const useToast = () => useContext(ToastContext);
 
+type ToastTimerEntry = {
+  timer: ReturnType<typeof setTimeout> | null;
+  remaining: number;
+  startedAt: number | null;
+  hovered: boolean;
+  focused: boolean;
+};
+
 export function Toasts({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<
     { id: number; message: string; error: boolean }[]
   >([]);
   const next = useRef(0);
-  const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
-  useEffect(
-    () => () => {
-      timers.current.forEach(clearTimeout);
-    },
-    [],
-  );
-  const dismiss = (id: number) =>
-    setToasts((items) => items.filter((item) => item.id !== id));
+  const entries = useRef(new Map<number, ToastTimerEntry>());
+  const containerRef = useRef<HTMLDivElement>(null);
+  const buttonRefs = useRef(new Map<number, HTMLButtonElement>());
+  const priorFocusRef = useRef<HTMLElement | null>(null);
+  const pendingFocusRef = useRef<
+    { type: "toast"; id: number } | { type: "prior" } | null
+  >(null);
+
+  useEffect(() => {
+    const currentEntries = entries.current;
+    return () => {
+      currentEntries.forEach((entry) => {
+        if (entry.timer !== null) clearTimeout(entry.timer);
+      });
+      currentEntries.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending) return;
+    pendingFocusRef.current = null;
+    if (pending.type === "toast") {
+      buttonRefs.current.get(pending.id)?.focus();
+    } else if (priorFocusRef.current?.isConnected) {
+      priorFocusRef.current.focus();
+      priorFocusRef.current = null;
+    }
+  }, [toasts]);
+
+  const dismiss = (id: number, fromUser = false) => {
+    const entry = entries.current.get(id);
+    if (entry?.timer !== null && entry?.timer !== undefined) {
+      clearTimeout(entry.timer);
+    }
+    entries.current.delete(id);
+    setToasts((items) => {
+      const index = items.findIndex((item) => item.id === id);
+      const remaining = items.filter((item) => item.id !== id);
+      if (fromUser && index !== -1) {
+        if (remaining.length > 0) {
+          const nextItem = remaining[Math.min(index, remaining.length - 1)];
+          pendingFocusRef.current = { type: "toast", id: nextItem.id };
+        } else {
+          pendingFocusRef.current = { type: "prior" };
+        }
+      }
+      return remaining;
+    });
+  };
+
+  function startTimer(id: number, entry: ToastTimerEntry) {
+    if (entry.timer !== null || entry.hovered || entry.focused) return;
+    if (entry.remaining <= 0) {
+      dismiss(id);
+      return;
+    }
+    entry.startedAt = Date.now();
+    entry.timer = setTimeout(() => {
+      entry.timer = null;
+      dismiss(id);
+    }, entry.remaining);
+  }
+
+  function pauseTimer(id: number) {
+    const entry = entries.current.get(id);
+    if (!entry || entry.timer === null) return;
+    clearTimeout(entry.timer);
+    entry.timer = null;
+    if (entry.startedAt !== null) {
+      entry.remaining = Math.max(
+        0,
+        entry.remaining - (Date.now() - entry.startedAt),
+      );
+      entry.startedAt = null;
+    }
+  }
+
   function notify(message: string, error = false) {
     const id = next.current++;
+    const entry: ToastTimerEntry = {
+      timer: null,
+      remaining: 5000,
+      startedAt: null,
+      hovered: false,
+      focused: false,
+    };
+    entries.current.set(id, entry);
     setToasts((items) => [...items, { id, message, error }]);
-    const timer = setTimeout(() => {
-      dismiss(id);
-      timers.current.delete(timer);
-    }, 5000);
-    timers.current.add(timer);
+    startTimer(id, entry);
   }
+
   return (
     <ToastContext value={notify}>
       {children}
-      <div className="toasts" aria-live="polite" aria-relevant="additions">
+      <div
+        ref={containerRef}
+        className="toasts"
+        role="region"
+        aria-label="Notifications"
+        aria-live="polite"
+        aria-relevant="additions"
+        onFocusCapture={(event) => {
+          const related = event.relatedTarget;
+          if (
+            related instanceof HTMLElement &&
+            !containerRef.current?.contains(related)
+          ) {
+            priorFocusRef.current = related;
+          }
+        }}
+      >
         {toasts.map((item) => (
           <div
             className={`toast ${item.error ? "error" : ""}`}
             key={item.id}
             role="status"
+            onMouseEnter={() => {
+              const entry = entries.current.get(item.id);
+              if (!entry) return;
+              entry.hovered = true;
+              pauseTimer(item.id);
+            }}
+            onMouseLeave={() => {
+              const entry = entries.current.get(item.id);
+              if (!entry) return;
+              entry.hovered = false;
+              startTimer(item.id, entry);
+            }}
+            onFocusCapture={() => {
+              const entry = entries.current.get(item.id);
+              if (!entry) return;
+              entry.focused = true;
+              pauseTimer(item.id);
+            }}
+            onBlurCapture={(event) => {
+              if (
+                event.currentTarget.contains(event.relatedTarget as Node | null)
+              ) {
+                return;
+              }
+              const entry = entries.current.get(item.id);
+              if (!entry) return;
+              entry.focused = false;
+              startTimer(item.id, entry);
+            }}
           >
             <div>{item.message}</div>
             <button
+              ref={(node) => {
+                if (node) buttonRefs.current.set(item.id, node);
+                else buttonRefs.current.delete(item.id);
+              }}
               type="button"
               className="btn-icon icon-button"
               aria-label="Dismiss notification"
-              onClick={() => dismiss(item.id)}
+              onClick={() => dismiss(item.id, true)}
             >
               <Icon>close</Icon>
             </button>
@@ -571,27 +770,42 @@ export function Modal({
   className?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const lightDismiss = useDialogLightDismiss(ref, close);
+  const [previousFocus] = useState<HTMLElement | null>(() =>
+    document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null,
+  );
   useEffect(() => {
-    const focus = document.activeElement;
-    ref.current?.showModal();
+    const dialog = ref.current;
+    if (!dialog) return;
+    if (!dialog.open) dialog.showModal();
+    const target = dialog.querySelector<HTMLElement>("[data-autofocus]");
+    if (target) target.focus();
     return () => {
-      if (focus instanceof HTMLElement) focus.focus();
+      if (dialog.open) dialog.close();
+      if (
+        previousFocus &&
+        previousFocus.isConnected &&
+        document.activeElement !== previousFocus
+      ) {
+        previousFocus.focus();
+      }
     };
-  }, []);
+  }, [previousFocus]);
   return (
     <dialog
       ref={ref}
       className={className || undefined}
-      onClick={(e) => {
-        if (e.target === ref.current) close();
-      }}
+      {...lightDismiss}
       onCancel={(e) => {
         e.preventDefault();
         close();
       }}
-      aria-labelledby="dialog-title"
+      aria-labelledby={titleId}
     >
-      <h2 id="dialog-title">
+      <h2 id={titleId} className="dialog-title">
         {title}
         {!title.endsWith(".") && <span className="accent">.</span>}
       </h2>

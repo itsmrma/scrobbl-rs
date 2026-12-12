@@ -179,7 +179,7 @@ export function General({
             </button>
           </p>
         )}
-        <button className="primary" disabled={busy || !dirty}>
+        <button type="submit" className="primary" disabled={busy || !dirty}>
           {busy && (
             <span className="spinner-dot spinner-sm" aria-hidden="true" />
           )}
@@ -232,6 +232,7 @@ export function General({
           <ErrorText>{error}</ErrorText>
           <div className="connection-actions">
             <button
+              type="button"
               className="secondary"
               disabled={busy}
               onClick={() => setConfirm(false)}
@@ -239,6 +240,7 @@ export function General({
               Cancel
             </button>
             <button
+              type="button"
               className="primary"
               disabled={busy || !scope}
               onClick={() => void save(scope)}
@@ -296,6 +298,7 @@ export function Appearance({
           <div className="palette">
             {palette.map((color) => (
               <button
+                type="button"
                 key={color}
                 className="swatch"
                 style={{ background: color, color: ink(color) }}
@@ -335,6 +338,7 @@ export function Appearance({
             </p>
           )}
           <button
+            type="button"
             className="secondary"
             onClick={() => setAccent(defaultAccent)}
           >
@@ -759,7 +763,7 @@ function RefreshIntervals({
             }
           />
         </label>
-        <button className="secondary" disabled={busy || !dirty}>
+        <button type="submit" className="secondary" disabled={busy || !dirty}>
           Save intervals
         </button>
       </div>
@@ -883,6 +887,7 @@ export function SpotifyConnectedCard({
 
       <div className="connection-actions">
         <button
+          type="button"
           className="primary"
           disabled={busy || !status.connected || coolingDown}
           onClick={() =>
@@ -896,6 +901,7 @@ export function SpotifyConnectedCard({
         </button>
         {(coolingDown || status.collection === "error") && (
           <button
+            type="button"
             className="secondary"
             disabled={busy}
             onClick={() =>
@@ -1067,7 +1073,7 @@ export function SpotifyConnectedCard({
                 />
               </label>
             </div>
-            <button className="secondary" disabled={busy}>
+            <button type="submit" className="secondary" disabled={busy}>
               Save Spotify app
             </button>
           </form>
@@ -1081,6 +1087,7 @@ export function SpotifyConnectedCard({
             </p>
           </div>
           <button
+            type="button"
             className="secondary danger"
             disabled={busy || !status.connected}
             onClick={() =>
@@ -1280,7 +1287,7 @@ export function SpotifySetupWizard({
                     Stored on the server. Saved credentials are never returned
                     to the browser.
                   </p>
-                  <button className="secondary" disabled={busy}>
+                  <button type="submit" className="secondary" disabled={busy}>
                     Save Spotify app
                   </button>
                 </form>

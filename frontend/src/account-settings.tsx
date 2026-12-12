@@ -15,6 +15,7 @@ import {
 } from "./ui";
 import { PasswordFeedback, passwordChecks } from "./account";
 import { LifecycleScreen } from "./lifecycle-screen";
+import { describeIds, FieldError, useFormValidation } from "./validation";
 
 function useAccount() {
   return useLoad(api.account, "account", true, undefined, true);
@@ -110,6 +111,7 @@ export function AccountMenu({ logout }: { logout: () => void }) {
   return (
     <>
       <button
+        type="button"
         ref={trigger}
         className="icon-button account-trigger"
         aria-label={
@@ -154,6 +156,7 @@ export function AccountMenu({ logout }: { logout: () => void }) {
           </Link>
           <hr />
           <button
+            type="button"
             onClick={() => {
               close();
               setAction("restart");
@@ -162,6 +165,7 @@ export function AccountMenu({ logout }: { logout: () => void }) {
             <Icon>restart_alt</Icon>Restart application
           </button>
           <button
+            type="button"
             onClick={() => {
               close();
               setAction("stop");
@@ -171,6 +175,7 @@ export function AccountMenu({ logout }: { logout: () => void }) {
           </button>
           <hr />
           <button
+            type="button"
             onClick={async () => {
               try {
                 await api.logout();
@@ -203,6 +208,14 @@ export function AccountSettings() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const toast = useToast();
+  const profileValidation = useFormValidation<"email">();
+  const passwordValidation = useFormValidation<
+    "current" | "password" | "confirmation"
+  >();
+  const confirmCustomMessage = (nextConfirm: string, nextPassword: string) =>
+    nextConfirm && nextConfirm !== nextPassword
+      ? "The passwords do not match."
+      : "";
   const initialized = useRef(false);
   useLayoutEffect(() => {
     if (profile.data && !initialized.current) {
@@ -284,39 +297,81 @@ export function AccountSettings() {
               </div>
             </div>
             <form
+              noValidate
               onSubmit={(e) => {
                 e.preventDefault();
+                if (
+                  !profileValidation.validateForm(e.currentTarget, [
+                    { key: "email", name: "email" },
+                  ])
+                ) {
+                  return;
+                }
                 void save(() => api.saveAccount(name, email), "Profile saved.");
               }}
             >
-              <label>
+              <label htmlFor="account-username">
                 Username
                 <input
+                  id="account-username"
+                  name="username"
                   value={profile.data.username || ""}
                   readOnly
                   autoComplete="username"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
                 />
               </label>
-              <label>
+              <label htmlFor="account-name">
                 Display name
                 <input
+                  id="account-name"
+                  name="name"
                   value={name}
                   maxLength={80}
+                  autoComplete="name"
+                  enterKeyHint="next"
                   onChange={(e) => setName(e.target.value)}
                 />
               </label>
-              <label>
+              <label htmlFor="account-email">
                 Email (optional — used for Gravatar)
                 <input
+                  id="account-email"
+                  name="email"
                   type="email"
                   value={email}
                   maxLength={254}
                   placeholder="you@example.com"
                   autoComplete="email"
-                  onChange={(e) => setEmail(e.target.value)}
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  enterKeyHint="done"
+                  aria-invalid={
+                    profileValidation.getError("email") ? "true" : "false"
+                  }
+                  aria-describedby={describeIds(
+                    profileValidation.getError("email") &&
+                      "account-email-error",
+                  )}
+                  onBlur={(e) =>
+                    profileValidation.validateField("email", e.currentTarget)
+                  }
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (profileValidation.getError("email")) {
+                      profileValidation.validateField("email", e.currentTarget);
+                    }
+                  }}
+                />
+                <FieldError
+                  id="account-email-error"
+                  error={profileValidation.getError("email")}
                 />
               </label>
-              <button className="primary" disabled={busy}>
+              <button type="submit" className="primary" disabled={busy}>
                 <Icon>save</Icon>Save profile
               </button>
             </form>
@@ -330,8 +385,22 @@ export function AccountSettings() {
           stays signed in.
         </p>
         <form
+          noValidate
           onSubmit={(e) => {
             e.preventDefault();
+            if (
+              !passwordValidation.validateForm(e.currentTarget, [
+                { key: "current", name: "currentPassword" },
+                { key: "password", name: "newPassword" },
+                {
+                  key: "confirmation",
+                  name: "confirmPassword",
+                  customMessage: confirmCustomMessage(confirmation, password),
+                },
+              ])
+            ) {
+              return;
+            }
             if (password !== confirmation) {
               setError("The passwords do not match.");
               return;
@@ -341,40 +410,117 @@ export function AccountSettings() {
               setCurrent("");
               setPassword("");
               setConfirmation("");
+              passwordValidation.clearErrors();
             }, "Password changed. Other browser sessions have been signed out.");
           }}
         >
-          <label>
+          <label htmlFor="account-current-password">
             Current password
             <input
+              id="account-current-password"
+              name="currentPassword"
               type="password"
               autoComplete="current-password"
+              enterKeyHint="next"
               required
               value={current}
               maxLength={1024}
-              onChange={(e) => setCurrent(e.target.value)}
+              aria-invalid={
+                passwordValidation.getError("current") ? "true" : "false"
+              }
+              aria-describedby={describeIds(
+                passwordValidation.getError("current") &&
+                  "account-current-password-error",
+              )}
+              onBlur={(e) =>
+                passwordValidation.validateField("current", e.currentTarget)
+              }
+              onChange={(e) => {
+                setCurrent(e.target.value);
+                if (passwordValidation.getError("current")) {
+                  passwordValidation.validateField("current", e.currentTarget);
+                }
+              }}
+            />
+            <FieldError
+              id="account-current-password-error"
+              error={passwordValidation.getError("current")}
             />
           </label>
-          <label>
+          <label htmlFor="account-new-password">
             New password
             <input
+              id="account-new-password"
+              name="newPassword"
               type="password"
               autoComplete="new-password"
+              enterKeyHint="next"
               required
               value={password}
               maxLength={1024}
-              onChange={(e) => setPassword(e.target.value)}
+              aria-invalid={
+                passwordValidation.getError("password") ? "true" : "false"
+              }
+              aria-describedby={describeIds(
+                "password-guidance",
+                passwordValidation.getError("password") &&
+                  "account-new-password-error",
+              )}
+              onBlur={(e) =>
+                passwordValidation.validateField("password", e.currentTarget)
+              }
+              onChange={(e) => {
+                setPassword(e.target.value);
+                if (passwordValidation.getError("password")) {
+                  passwordValidation.validateField("password", e.currentTarget);
+                }
+              }}
+            />
+            <FieldError
+              id="account-new-password-error"
+              error={passwordValidation.getError("password")}
             />
           </label>
-          <label>
+          <label htmlFor="account-confirm-password">
             Confirm new password
             <input
+              id="account-confirm-password"
+              name="confirmPassword"
               type="password"
               autoComplete="new-password"
+              enterKeyHint="done"
               required
               value={confirmation}
               maxLength={1024}
-              onChange={(e) => setConfirmation(e.target.value)}
+              aria-invalid={
+                passwordValidation.getError("confirmation") ? "true" : "false"
+              }
+              aria-describedby={describeIds(
+                passwordValidation.getError("confirmation") &&
+                  "account-confirm-password-error",
+              )}
+              onBlur={(e) =>
+                passwordValidation.validateField(
+                  "confirmation",
+                  e.currentTarget,
+                  confirmCustomMessage(confirmation, password),
+                )
+              }
+              onChange={(e) => {
+                const next = e.target.value;
+                setConfirmation(next);
+                if (passwordValidation.getError("confirmation")) {
+                  passwordValidation.validateField(
+                    "confirmation",
+                    e.currentTarget,
+                    confirmCustomMessage(next, password),
+                  );
+                }
+              }}
+            />
+            <FieldError
+              id="account-confirm-password-error"
+              error={passwordValidation.getError("confirmation")}
             />
           </label>
           <PasswordFeedback
@@ -382,6 +528,7 @@ export function AccountSettings() {
             username={profile.data?.username || ""}
           />
           <button
+            type="submit"
             className="primary"
             disabled={
               busy ||
@@ -632,6 +779,7 @@ export function ApplicationSettings() {
             </p>
           </div>
           <button
+            type="button"
             className="btn btn-secondary secondary"
             onClick={() => setAction("restart")}
           >
@@ -647,6 +795,7 @@ export function ApplicationSettings() {
             </p>
           </div>
           <button
+            type="button"
             className="btn btn-danger secondary danger"
             onClick={() => setAction("stop")}
           >
@@ -701,10 +850,20 @@ function ApplicationDialog({
         running.
       </p>
       <div className="form-actions">
-        <button className="secondary" onClick={close}>
+        <button
+          type="button"
+          className="secondary"
+          autoFocus
+          data-autofocus=""
+          onClick={close}
+        >
           Cancel
         </button>
-        <button className="primary" onClick={() => void confirm()}>
+        <button
+          type="button"
+          className="primary"
+          onClick={() => void confirm()}
+        >
           {action === "restart" ? "Restart now" : "Stop now"}
         </button>
       </div>

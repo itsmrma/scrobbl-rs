@@ -828,6 +828,7 @@
 .chart-scroll {
   width: 100%;
   overflow-x: auto;
+  overscroll-behavior: contain;
   padding-bottom: 4px;
 }
 
