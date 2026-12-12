@@ -43,6 +43,7 @@
 .pattern-bars {
   max-height: 224px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   scrollbar-gutter: stable;
   padding-right: 8px;
   display: flex;

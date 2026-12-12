@@ -1,5 +1,12 @@
 import { queueArtwork, useArtworkRevision } from "./artwork-activity";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import type {
   ButtonHTMLAttributes,
   CSSProperties,
@@ -141,6 +148,53 @@ export function LoadingDots() {
   );
 }
 
+function isOutsideDialogRect(
+  event: { clientX: number; clientY: number },
+  dialog: HTMLDialogElement,
+): boolean {
+  const rect = dialog.getBoundingClientRect();
+  return (
+    event.clientX < rect.left ||
+    event.clientX > rect.right ||
+    event.clientY < rect.top ||
+    event.clientY > rect.bottom
+  );
+}
+
+/**
+ * Provides declarative `closedby="any"` light-dismiss plus a drag-safe
+ * pointerdown+pointerup fallback when `closedBy` is unsupported (e.g. Safari).
+ */
+export function useDialogLightDismiss(
+  dialogRef: RefObject<HTMLDialogElement | null>,
+  onClose: () => void,
+) {
+  const pointerDownOutside = useRef(false);
+  return {
+    closedby: "any" as const,
+    onPointerDown: (event: React.PointerEvent<HTMLDialogElement>) => {
+      const dialog = dialogRef.current;
+      pointerDownOutside.current =
+        !!dialog &&
+        event.target === dialog &&
+        isOutsideDialogRect(event, dialog);
+    },
+    onPointerUp: (event: React.PointerEvent<HTMLDialogElement>) => {
+      const wasOutside = pointerDownOutside.current;
+      pointerDownOutside.current = false;
+      const dialog = dialogRef.current;
+      if (!dialog || "closedBy" in dialog) return;
+      if (
+        wasOutside &&
+        event.target === dialog &&
+        isOutsideDialogRect(event, dialog)
+      ) {
+        onClose();
+      }
+    },
+  };
+}
+
 export function Cover({
   url,
   large = false,
@@ -162,6 +216,9 @@ export function Cover({
   const [zoomed, setZoomed] = useState(false);
   const marker = useRef<HTMLElement | null>(null);
   const lightboxRef = useRef<HTMLDialogElement>(null);
+  const lightboxDismiss = useDialogLightDismiss(lightboxRef, () =>
+    setZoomed(false),
+  );
 
   useEffect(() => {
     if (!zoomed) return;
@@ -291,9 +348,7 @@ export function Cover({
           ref={lightboxRef}
           className="artwork-lightbox"
           aria-label="Enlarged artwork"
-          onClick={(event) => {
-            if (event.target === lightboxRef.current) setZoomed(false);
-          }}
+          {...lightboxDismiss}
           onCancel={(e) => {
             e.preventDefault();
             setZoomed(false);
@@ -547,27 +602,42 @@ export function Modal({
   className?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const lightDismiss = useDialogLightDismiss(ref, close);
+  const [previousFocus] = useState<HTMLElement | null>(() =>
+    document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null,
+  );
   useEffect(() => {
-    const focus = document.activeElement;
-    ref.current?.showModal();
+    const dialog = ref.current;
+    if (!dialog) return;
+    if (!dialog.open) dialog.showModal();
+    const target = dialog.querySelector<HTMLElement>("[data-autofocus]");
+    if (target) target.focus();
     return () => {
-      if (focus instanceof HTMLElement) focus.focus();
+      if (dialog.open) dialog.close();
+      if (
+        previousFocus &&
+        previousFocus.isConnected &&
+        document.activeElement !== previousFocus
+      ) {
+        previousFocus.focus();
+      }
     };
-  }, []);
+  }, [previousFocus]);
   return (
     <dialog
       ref={ref}
       className={className || undefined}
-      onClick={(e) => {
-        if (e.target === ref.current) close();
-      }}
+      {...lightDismiss}
       onCancel={(e) => {
         e.preventDefault();
         close();
       }}
-      aria-labelledby="dialog-title"
+      aria-labelledby={titleId}
     >
-      <h2 id="dialog-title">
+      <h2 id={titleId} className="dialog-title">
         {title}
         {!title.endsWith(".") && <span className="accent">.</span>}
       </h2>

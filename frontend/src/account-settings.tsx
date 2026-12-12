@@ -281,10 +281,7 @@ export function AccountSettings() {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                void save(
-                  () => api.saveAccount(name, email),
-                  "Profile saved.",
-                );
+                void save(() => api.saveAccount(name, email), "Profile saved.");
               }}
             >
               <label>
@@ -699,7 +696,13 @@ function ApplicationDialog({
         running.
       </p>
       <div className="form-actions">
-        <button className="secondary" onClick={close}>
+        <button
+          type="button"
+          className="secondary"
+          autoFocus
+          data-autofocus=""
+          onClick={close}
+        >
           Cancel
         </button>
         <button className="primary" onClick={() => void confirm()}>

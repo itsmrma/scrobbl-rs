@@ -989,6 +989,7 @@ input.select-search {
   position: fixed;
   z-index: 950;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 5px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-strong);
@@ -1259,7 +1260,11 @@ dialog[open] {
   align-content: start;
 }
 
-dialog > #dialog-title {
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog > .dialog-title {
   padding-bottom: 12px;
   border-bottom: 1px solid var(--row-border);
   font-size: 20px;
@@ -1500,6 +1505,8 @@ dialog.widget-catalog-dialog {
 }
 
 dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
   background: rgb(19 21 27 / 74%);
   backdrop-filter: blur(4px);
 }
@@ -1673,6 +1680,17 @@ progress::-moz-progress-bar {
   place-items: center;
   padding: 24px 16px;
   background: var(--bg);
+}
+
+dialog.lifecycle-screen {
+  max-width: none;
+  max-height: none;
+  height: 100dvh;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  align-content: center;
 }
 
 .startup-card,
@@ -2036,6 +2054,7 @@ progress::-moz-progress-bar {
   border-right: 1px solid var(--border);
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior: contain;
   transition:
     width var(--motion-view) var(--ease-out),
     transform var(--motion-view) var(--ease-out);
@@ -2457,6 +2476,7 @@ footer {
   margin: 0;
   inset: auto;
   padding: 14px;
+  overscroll-behavior: contain;
   border-radius: var(--radius-lg);
   border: 1px solid var(--border-strong);
   background: var(--surface-overlay);
@@ -5058,6 +5078,7 @@ dialog.artwork-lightbox {
 .collection-runs > div {
   max-height: min(60vh, 520px);
   overflow-y: auto;
+  overscroll-behavior: contain;
   scrollbar-gutter: stable;
   padding: 0 12px 12px;
   display: grid;
@@ -6848,6 +6869,7 @@ dialog.artwork-lightbox {
   width: 100%;
   max-width: 100%;
   overflow-x: auto;
+  overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);

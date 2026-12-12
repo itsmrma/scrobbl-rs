@@ -372,6 +372,8 @@ function Shell({
           <aside
             ref={sidebar}
             inert={mobile && !mobileOpen}
+            role={mobile ? "dialog" : undefined}
+            aria-modal={mobile ? true : undefined}
             className="sidebar"
             id="navigation-panel"
           >
@@ -486,7 +488,7 @@ function Shell({
               setResizing(false);
             }}
           />
-          <div className="main-area">
+          <div className="main-area" inert={mobile && mobileOpen}>
             <header className="topbar">
               <button
                 ref={menu}
@@ -547,7 +549,7 @@ function Shell({
                 <AccountMenu logout={logout} />
               </div>
             </header>
-            <main id="main" tabIndex={-1} inert={mobile && mobileOpen}>
+            <main id="main" tabIndex={-1}>
               {page === "search" && (
                 <section className="page-container">
                   <SearchPage />

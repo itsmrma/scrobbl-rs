@@ -732,7 +732,10 @@ export function Recovery({
               {resetBusy ? "Deleting…" : "Delete everything"}
             </button>
             <button
+              type="button"
               className="secondary"
+              autoFocus
+              data-autofocus=""
               disabled={resetBusy}
               onClick={() => setResetOpen(false)}
             >
