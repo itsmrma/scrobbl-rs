@@ -5,9 +5,8 @@ const password = "a local browser test password 7!";
 async function login(page, path = "/dashboard") {
   const session = await (await page.request.get("/api/session")).json();
   await page.goto(path);
-  const usernameInput = page.getByLabel("Username", { exact: true });
-  if (await usernameInput.isVisible().catch(() => false)) {
-    await usernameInput.fill("owner");
+  if (!session.authenticated || session.setup_required) {
+    await page.getByLabel("Username", { exact: true }).fill("owner");
     await page.getByLabel("Password", { exact: true }).fill(password);
     if (session.setup_required) {
       await page.getByLabel("Confirm password").fill(password);

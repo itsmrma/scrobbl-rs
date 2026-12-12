@@ -589,5 +589,20 @@ async fn ready_and_pre_boot_responses_include_aligned_security_headers() {
         let res = ready_app.clone().oneshot(req).await.unwrap();
         assert_security_headers(res.headers());
     }
+    for path in ["/auth/spotify/callback", "/spotify/connect-result/test"] {
+        let req = Request::builder()
+            .method("GET")
+            .uri(path)
+            .header("host", "127.0.0.1:3210")
+            .body(Body::empty())
+            .unwrap();
+        let res = ready_app.clone().oneshot(req).await.unwrap();
+        assert_eq!(
+            res.headers()
+                .get("cross-origin-opener-policy")
+                .and_then(|v| v.to_str().ok()),
+            Some("unsafe-none")
+        );
+    }
     state.storage.close().await;
 }

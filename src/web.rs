@@ -510,7 +510,16 @@ async fn security(State(state): State<AppState>, request: Request<Body>, next: N
             secure_cookies,
         );
     }
-    finish_security_response(next.run(request).await, secure_cookies)
+    let is_oauth_popup_return = request.uri().path() == "/auth/spotify/callback"
+        || request.uri().path().starts_with("/spotify/connect-result/");
+    let mut response = finish_security_response(next.run(request).await, secure_cookies);
+    if is_oauth_popup_return {
+        response.headers_mut().insert(
+            axum::http::HeaderName::from_static("cross-origin-opener-policy"),
+            HeaderValue::from_static("unsafe-none"),
+        );
+    }
+    response
 }
 pub use crate::consultation::Filters;
 use crate::consultation::selection_at;
