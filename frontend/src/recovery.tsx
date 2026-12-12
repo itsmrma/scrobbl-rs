@@ -746,6 +746,8 @@ export function Recovery({
             <button
               type="button"
               className="secondary"
+              autoFocus
+              data-autofocus=""
               disabled={resetBusy}
               onClick={() => setResetOpen(false)}
             >

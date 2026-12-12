@@ -56,6 +56,7 @@ import {
   Icon,
   number,
   SegmentedControl,
+  useDialogLightDismiss,
   useTopbarCustomize,
 } from "./ui";
 import type { Style } from "./ui";
@@ -3087,6 +3088,8 @@ export function WidgetCatalogDialog({
   onAdd: (item: (typeof CATALOG_ITEMS)[number]) => void;
 }) {
   const catalogDialogRef = useRef<HTMLDialogElement>(null);
+  const catalogTitleId = useId();
+  const catalogDismiss = useDialogLightDismiss(catalogDialogRef, onClose);
 
   useEffect(() => {
     const dialog = catalogDialogRef.current;
@@ -3116,11 +3119,12 @@ export function WidgetCatalogDialog({
     <dialog
       ref={catalogDialogRef}
       className="modal widget-catalog-dialog"
-      aria-label="Add widget"
+      aria-labelledby={catalogTitleId}
+      {...catalogDismiss}
       onClose={onClose}
     >
       <div className="dialog-header">
-        <h2>Add widget</h2>
+        <h2 id={catalogTitleId}>Add widget</h2>
         <button
           type="button"
           className="icon-button"

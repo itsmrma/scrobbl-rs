@@ -38,6 +38,7 @@ const isolatedFiles = [
   "tests/activities-redesign.spec.cjs",
   "tests/locale-and-layout.spec.cjs",
   "tests/forced-colors-and-motion.spec.cjs",
+  "tests/modal-hardening.spec.cjs",
 ];
 
 console.log("==> Running serial journey suite (workers: 1)...");

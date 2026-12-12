@@ -703,7 +703,13 @@ function ApplicationDialog({
         running.
       </p>
       <div className="form-actions">
-        <button type="button" className="secondary" onClick={close}>
+        <button
+          type="button"
+          className="secondary"
+          autoFocus
+          data-autofocus=""
+          onClick={close}
+        >
           Cancel
         </button>
         <button

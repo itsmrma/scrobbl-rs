@@ -130,7 +130,12 @@ export function ImportFiles({
             >
               <Icon>delete_outline</Icon> Delete listens
             </Button>
-            <Button variant="secondary" onClick={() => setFile(null)}>
+            <Button
+              variant="secondary"
+              autoFocus
+              data-autofocus=""
+              onClick={() => setFile(null)}
+            >
               Cancel
             </Button>
           </div>
@@ -159,7 +164,12 @@ export function ImportFiles({
             >
               <Icon>delete_sweep</Icon> Delete all imported listens
             </Button>
-            <Button variant="secondary" onClick={() => setAllOpen(false)}>
+            <Button
+              variant="secondary"
+              autoFocus
+              data-autofocus=""
+              onClick={() => setAllOpen(false)}
+            >
               Cancel
             </Button>
           </div>
