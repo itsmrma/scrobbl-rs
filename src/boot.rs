@@ -293,6 +293,7 @@ pub fn standalone_splash_html(status: &BootStatus) -> String {
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="text-scale" content="scale" />
     <meta name="color-scheme" content="dark light" />
     <meta name="apple-mobile-web-app-title" content="scrobbl.rs" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
@@ -330,6 +331,7 @@ pub fn standalone_splash_html(status: &BootStatus) -> String {
         padding: 0;
         width: 100%;
         min-height: 100vh;
+        min-height: 100dvh;
         background: var(--splash-bg);
         color: var(--splash-text);
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -338,6 +340,7 @@ pub fn standalone_splash_html(status: &BootStatus) -> String {
         display: grid;
         place-items: center;
         min-height: 100vh;
+        min-height: 100dvh;
         padding: 24px;
       }}
       .splash-card {{
@@ -356,7 +359,7 @@ pub fn standalone_splash_html(status: &BootStatus) -> String {
         gap: 12px;
       }}
       .splash-brand {{
-        font-size: 20px;
+        font-size: 1.25rem;
         font-weight: 600;
         letter-spacing: -0.035em;
         line-height: 1.2;
@@ -367,14 +370,14 @@ pub fn standalone_splash_html(status: &BootStatus) -> String {
         align-items: center;
         padding: 4px 10px;
         border-radius: 999px;
-        font-size: 12px;
+        font-size: 0.75rem;
         font-weight: 600;
         background: var(--splash-surface-raised);
         border: 1px solid var(--splash-border);
         color: var(--splash-muted);
       }}
       .splash-status {{
-        font-size: 14px;
+        font-size: 0.875rem;
         color: var(--splash-text);
         margin: 0;
         line-height: 1.5;
@@ -408,13 +411,13 @@ pub fn standalone_splash_html(status: &BootStatus) -> String {
         border: 1px solid var(--splash-error);
       }}
       .splash-error-title {{
-        font-size: 14px;
+        font-size: 0.875rem;
         font-weight: 600;
         color: var(--splash-error);
         margin: 0 0 8px;
       }}
       .splash-error-message {{
-        font-size: 12px;
+        font-size: 0.75rem;
         color: var(--splash-text);
         margin: 0;
         line-height: 1.5;
@@ -433,7 +436,7 @@ pub fn standalone_splash_html(status: &BootStatus) -> String {
         justify-content: center;
         padding: 10px 15px;
         min-height: 44px;
-        font-size: 13px;
+        font-size: 0.8125rem;
         font-weight: 600;
         border-radius: 8px;
         background: var(--splash-surface);
@@ -513,4 +516,37 @@ pub fn standalone_splash_html(status: &BootStatus) -> String {
 </html>
 "#
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn standalone_splash_html_supports_text_scale_color_scheme_and_dvh() {
+        let html = standalone_splash_html(&BootStatus::default());
+        assert!(
+            html.contains(r#"<meta name="text-scale" content="scale" />"#),
+            "pre-boot splash must opt into OS text-scale"
+        );
+        assert!(
+            html.contains("color-scheme: dark light;"),
+            "pre-boot splash must declare dark light color-scheme"
+        );
+        assert!(
+            html.contains("@media (prefers-color-scheme: light)"),
+            "pre-boot splash must define light-mode splash tokens"
+        );
+        assert!(
+            html.contains("min-height: 100dvh;"),
+            "pre-boot splash must use 100dvh for dynamic viewport height"
+        );
+        assert!(
+            html.contains("font-size: 1.25rem;")
+                && html.contains("font-size: 0.75rem;")
+                && html.contains("font-size: 0.875rem;")
+                && html.contains("font-size: 0.8125rem;"),
+            "pre-boot splash typography should use rem units"
+        );
+    }
 }
