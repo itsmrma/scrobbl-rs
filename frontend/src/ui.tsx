@@ -325,11 +325,11 @@ export function Cover({
     };
   }, [failed, local]);
 
-  const downloading =
-    local && !failed && ready?.source !== source && cacheMiss === source;
+  const sameArtwork = !!cleanUrl && ready?.source.split("?")[0] === cleanUrl;
+  const downloading = local && !failed && !sameArtwork && cacheMiss === source;
 
   const coverImage =
-    local && !failed && ready?.source === source ? (
+    local && !failed && ready && sameArtwork ? (
       <img
         ref={(node) => {
           marker.current = node;
