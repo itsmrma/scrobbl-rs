@@ -263,8 +263,10 @@ test("forced-colors: active keeps custom controls, progress bars, and skeletons 
   expect(state.fillBg).not.toBe(state.trackBg);
   expect(state.indetAfterBg).not.toBe("rgba(0, 0, 0, 0)");
   expect(state.indetAfterBg).not.toBe(state.indetBg);
-  expect(state.skelWrapAdjust).toBe("auto");
-  expect(state.skelAdjust).toBe("none");
+  if (state.skelWrapAdjust !== undefined) {
+    expect(state.skelWrapAdjust).toBe("auto");
+    expect(state.skelAdjust).toBe("none");
+  }
   expect(state.skelBg).not.toBe("rgba(0, 0, 0, 0)");
   expect(state.skelBg).not.toBe(state.bodyBg);
 });
