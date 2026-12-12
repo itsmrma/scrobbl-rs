@@ -22,7 +22,107 @@ async function dispatchEnter(locator, init) {
   }, init);
 }
 
+async function mockAuthFlow(page, { setupRequired }) {
+  let authenticated = false;
+  await page.route("**/api/**", (route) => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    if (path === "/api/session") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(
+          authenticated
+            ? { authenticated: true, csrf: "test" }
+            : {
+                authenticated: false,
+                setup_required: setupRequired,
+                username_required: !setupRequired,
+              },
+        ),
+      });
+    }
+    if (
+      (path === "/api/setup" || path === "/api/login") &&
+      req.method() === "POST"
+    ) {
+      authenticated = true;
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ authenticated: true, csrf: "test" }),
+      });
+    }
+    const responses = {
+      "/api/v1/preferences": {
+        name: "Test archive",
+        initial_period: "all",
+        hour_format: "24",
+        timezone: "UTC",
+        week_start: 1,
+        version: 1,
+      },
+      "/api/spotify/status": {
+        configured: false,
+        connected: false,
+        connection: "disconnected",
+        collection: "paused",
+        imports: [],
+        sync_seconds: 60,
+        now_playing_seconds: 30,
+        review_count: 0,
+      },
+      "/api/v1/account": {
+        username: "owner",
+        name: "Owner",
+        email: "owner@example.com",
+        avatar_url: null,
+      },
+      "/api/v1/activities": [],
+      "/api/v1/application/update": { status: "idle" },
+      "/api/v1/dashboard": { version: 1, widgets: [] },
+      "/api/v1/review": { total: 0, groups: [], recent: [] },
+      "/api/v1/totals": { listens: 0, artists: 0, albums: 0, tracks: 0, minutes: 0 },
+      "/api/v1/now-playing": { active: false },
+      "/api/v1/ai/settings": {
+        enabled: true,
+        provider: "local",
+        active_model: null,
+        custom_model_path: null,
+        threads: 4,
+        backend: "cpu",
+        unload_minutes: 10,
+        model_dir: null,
+        effective_model_dir: "/tmp/models",
+        openai_base_url: null,
+        openai_model: null,
+        openai_api_key_set: false,
+        runtime_available: false,
+        model_installed: false,
+        model_ready: false,
+        message: null,
+      },
+      "/api/v1/ai/catalog": {
+        runtime_available: false,
+        backend: "cpu",
+        model_dir: "/tmp/models",
+        models: [],
+        installed: [],
+        total_installed_bytes: 0,
+        disk_used_bytes: 0,
+      },
+    };
+    const body = Object.hasOwn(responses, path) ? responses[path] : {};
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(body),
+    });
+  });
+}
+
 test("IME-safe Enter handling and setup form attributes", async ({ page }) => {
+  await mockAuthFlow(page, { setupRequired: true });
   await page.goto("/");
   await expect(
     page.getByRole("heading", { name: "Make this space yours" }),
@@ -112,6 +212,7 @@ test("IME-safe Enter handling and setup form attributes", async ({ page }) => {
 test("stable id, name, htmlFor, autocomplete, autocorrect, and enterKeyHint attributes", async ({
   page,
 }) => {
+  await mockAuthFlow(page, { setupRequired: false });
   await page.goto("/");
   await expect(
     page.getByRole("heading", { name: "Welcome back" }),
@@ -207,6 +308,7 @@ test("stable id, name, htmlFor, autocomplete, autocorrect, and enterKeyHint attr
 test("post-interaction validation syncs :user-invalid, aria-invalid, aria-describedby, and focus routing", async ({
   page,
 }) => {
+  await mockAuthFlow(page, { setupRequired: false });
   await page.goto("/");
   await expect(
     page.getByRole("heading", { name: "Welcome back" }),

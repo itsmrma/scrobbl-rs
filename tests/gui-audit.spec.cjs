@@ -4132,7 +4132,7 @@ test("library search opens every music kind and keeps the query on return", asyn
     const main = await page.locator(".library-search").boundingBox();
     expect(Math.abs(form.width - main.width)).toBeLessThan(1);
     await query.focus();
-    await expect(query).toHaveCSS("outline-style", "none");
+    await expect(query).toHaveCSS("outline-color", "rgba(0, 0, 0, 0)");
     await expect(page.locator(".library-search-form")).toHaveCSS(
       "outline-style",
       "none",
