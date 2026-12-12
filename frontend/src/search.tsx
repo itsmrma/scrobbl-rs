@@ -207,51 +207,52 @@ export function SearchPage() {
         Find an artist, album or track in your archive.
       </Heading>
       <div className="library-search-box">
-        <form
-          role="search"
-          className="library-search-form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            change(draft.trim(), kind);
-          }}
-        >
-          <label htmlFor="library-query" className="visually-hidden">
-            Artist, album or track name
-          </label>
-          <Icon>search</Icon>
-          <input
-            ref={inputRef}
-            id="library-query"
-            type="search"
-            name="q"
-            value={draft}
-            maxLength={300}
-            autoFocus
-            placeholder="Artist, album or track name"
-            autoComplete="off"
-            onChange={(event) => setDraft(event.target.value)}
-          />
-          <div className="library-search-controls">
-            {pendingAutoSearch && <Spinner />}
-            {draft.length > 0 && (
-              <button
-                type="button"
-                className="secondary search-clear-btn"
-                aria-label="Clear search"
-                onClick={() => {
-                  setDraft("");
-                  change("", kind);
-                  inputRef.current?.focus();
-                }}
-              >
-                <Icon>close</Icon>
+        <search>
+          <form
+            className="library-search-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              change(draft.trim(), kind);
+            }}
+          >
+            <label htmlFor="library-query" className="visually-hidden">
+              Artist, album or track name
+            </label>
+            <Icon>search</Icon>
+            <input
+              ref={inputRef}
+              id="library-query"
+              type="search"
+              name="q"
+              value={draft}
+              maxLength={300}
+              autoFocus
+              placeholder="Artist, album or track name"
+              autoComplete="off"
+              onChange={(event) => setDraft(event.target.value)}
+            />
+            <div className="library-search-controls">
+              {pendingAutoSearch && <Spinner />}
+              {draft.length > 0 && (
+                <button
+                  type="button"
+                  className="secondary search-clear-btn"
+                  aria-label="Clear search"
+                  onClick={() => {
+                    setDraft("");
+                    change("", kind);
+                    inputRef.current?.focus();
+                  }}
+                >
+                  <Icon>close</Icon>
+                </button>
+              )}
+              <button type="submit" className="secondary search-submit-btn">
+                Search
               </button>
-            )}
-            <button type="submit" className="secondary search-submit-btn">
-              Search
-            </button>
-          </div>
-        </form>
+            </div>
+          </form>
+        </search>
       </div>
       <SegmentedControl
         className="search-type-filters"

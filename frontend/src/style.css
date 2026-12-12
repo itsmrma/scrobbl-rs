@@ -287,7 +287,7 @@ a:focus-visible {
   padding: 0;
   margin: -1px;
   overflow: hidden;
-  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
   white-space: nowrap;
   border: 0;
 }
@@ -1584,6 +1584,11 @@ dialog::backdrop {
   animation: toast-progress 5s linear forwards;
 }
 
+.toast:hover .toast-time,
+.toast:focus-within .toast-time {
+  animation-play-state: paused;
+}
+
 .toast.error .toast-time {
   background: var(--danger);
 }
@@ -2073,13 +2078,13 @@ progress::-moz-progress-bar {
   padding: 4px 10px 0;
 }
 
-.sidebar nav[aria-label="Main navigation"] {
+.sidebar nav[aria-label="Main"] {
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
-.sidebar nav[aria-label="Main navigation"] a {
+.sidebar nav[aria-label="Main"] a {
   position: relative;
   display: flex;
   align-items: center;
@@ -2098,17 +2103,17 @@ progress::-moz-progress-bar {
     transform var(--motion-fast) var(--ease-out);
 }
 
-.sidebar nav[aria-label="Main navigation"] a:hover {
+.sidebar nav[aria-label="Main"] a:hover {
   background: var(--row-bg);
   color: var(--text);
 }
 
-.sidebar nav[aria-label="Main navigation"] a:active,
+.sidebar nav[aria-label="Main"] a:active,
 .sidebar button:active:not(:disabled) {
   transform: scale(0.98);
 }
 
-.sidebar nav[aria-label="Main navigation"] a:active {
+.sidebar nav[aria-label="Main"] a:active {
   background: var(--surface-raised);
 }
 
@@ -2120,7 +2125,7 @@ progress::-moz-progress-bar {
     transform var(--motion-fast) var(--ease-out);
 }
 
-.sidebar nav[aria-label="Main navigation"] a.active {
+.sidebar nav[aria-label="Main"] a.active {
   background: var(--surface-raised);
   color: var(--text);
   border-color: var(--row-border);
@@ -2150,7 +2155,7 @@ progress::-moz-progress-bar {
   gap: 8px;
 }
 
-.app-layout.collapsed .sidebar nav[aria-label="Main navigation"] a {
+.app-layout.collapsed .sidebar nav[aria-label="Main"] a {
   justify-content: center;
   padding: 8px;
 }
@@ -3205,8 +3210,8 @@ dialog.artwork-lightbox {
   visibility: hidden;
 }
 
-.review-indicator:hover [role="tooltip"],
-.review-indicator:focus-within [role="tooltip"] {
+.review-indicator:not(.is-dismissed):hover [role="tooltip"],
+.review-indicator:not(.is-dismissed):focus-within [role="tooltip"] {
   visibility: visible;
 }
 
@@ -6297,7 +6302,7 @@ dialog.artwork-lightbox {
     display: inline;
   }
 
-  .app-layout.collapsed .sidebar nav[aria-label="Main navigation"] a {
+  .app-layout.collapsed .sidebar nav[aria-label="Main"] a {
     justify-content: flex-start;
     padding: 8px 12px;
   }

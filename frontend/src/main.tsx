@@ -364,6 +364,7 @@ function Shell({
           </a>
           {mobileOpen && (
             <button
+              type="button"
               className="sidebar-backdrop"
               aria-label="Close navigation"
               onClick={() => setMobileOpen(false)}
@@ -383,6 +384,7 @@ function Shell({
                 </span>
               </Link>
               <button
+                type="button"
                 className="btn btn-icon icon-button desktop-collapse"
                 aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
                 aria-expanded={!collapsed}
@@ -391,6 +393,7 @@ function Shell({
                 <Icon>{collapsed ? "chevron_right" : "chevron_left"}</Icon>
               </button>
               <button
+                type="button"
                 className="btn btn-icon icon-button mobile-close"
                 aria-label="Close navigation"
                 onClick={() => setMobileOpen(false)}
@@ -399,7 +402,7 @@ function Shell({
               </button>
             </div>
             <p className="sidebar-section-label nav-copy">Your library</p>
-            <nav aria-label="Main navigation">
+            <nav aria-label="Main">
               {nav.map(([to, key, label, icon]) => (
                 <Link
                   key={to}
@@ -489,6 +492,7 @@ function Shell({
           <div className="main-area">
             <header className="topbar">
               <button
+                type="button"
                 ref={menu}
                 className="btn btn-icon icon-button mobile-menu"
                 aria-label="Open navigation"

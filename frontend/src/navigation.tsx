@@ -39,7 +39,10 @@ function destination(path: string) {
     if (selected && selected.startsWith("/") && !selected.startsWith("//")) {
       // Restore the screen's own filters, but with the period chosen since.
       const url = new URL(selected, location.origin);
-      if (url.searchParams.has("period") && applySharedPeriod(url.searchParams)) {
+      if (
+        url.searchParams.has("period") &&
+        applySharedPeriod(url.searchParams)
+      ) {
         const qs = url.searchParams.toString();
         return qs ? `${url.pathname}?${qs}` : url.pathname;
       }
@@ -107,6 +110,7 @@ export function BackButton({ fallback }: { fallback: string }) {
   const current = navigationState();
   return (
     <button
+      type="button"
       className="btn btn-ghost music-back"
       aria-label="Back"
       onClick={() => {
