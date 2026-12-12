@@ -223,7 +223,8 @@ a:hover {
 }
 
 a:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   border-radius: var(--radius-xs);
   box-shadow:
     0 0 0 2px var(--bg),
@@ -449,9 +450,17 @@ dialog {
     scroll-behavior: auto !important;
   }
 
-  .skeleton-block::after {
+  .skeleton-block,
+  .skeleton-block::after,
+  .loading-dots span {
     animation-name: none !important;
     animation-duration: 0s !important;
+  }
+
+  .spinner-dot,
+  .connect-spinner,
+  .lifecycle-loader .material-icons-outlined {
+    animation-duration: 6s !important;
   }
 }
 
@@ -519,7 +528,8 @@ button:focus-visible,
 .btn:focus-visible,
 a.button:focus-visible,
 summary:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   box-shadow:
     0 0 0 2px var(--bg),
     0 0 0 4px var(--focus);
@@ -714,7 +724,8 @@ textarea {
 
 input:not([type="checkbox"]):not([type="radio"]):focus-visible,
 textarea:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   border-color: var(--focus);
   box-shadow: 0 0 0 2px color-mix(in oklab, var(--focus) 28%, transparent);
 }
@@ -780,7 +791,8 @@ input[type="checkbox"]:not(.switch):hover:not(:disabled) {
 }
 
 input[type="checkbox"]:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   box-shadow:
     0 0 0 2px var(--bg),
     0 0 0 4px var(--focus);
@@ -832,7 +844,8 @@ input[type="radio"]:hover:not(:disabled) {
 }
 
 input[type="radio"]:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   box-shadow:
     0 0 0 2px var(--bg),
     0 0 0 4px var(--focus);
@@ -1058,7 +1071,6 @@ input.select-search {
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
-  outline: none;
   transition:
     background-color var(--motion-fast) var(--ease-out),
     color var(--motion-fast) var(--ease-out),
@@ -1085,11 +1097,11 @@ input.select-search {
   color: var(--text);
   border-color: var(--border-strong);
   box-shadow: var(--shadow-sm);
-  outline: none;
 }
 
 .segmented-option:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   box-shadow:
     0 0 0 2px var(--bg),
     0 0 0 4px var(--focus);
@@ -1926,6 +1938,8 @@ progress::-moz-progress-bar {
 }
 
 .password-field:has(input:focus-visible) {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   border-color: var(--focus);
   box-shadow: 0 0 0 2px color-mix(in oklab, var(--focus) 28%, transparent);
 }
@@ -2172,7 +2186,13 @@ progress::-moz-progress-bar {
   background: color-mix(in oklab, var(--accent) 45%, transparent);
 }
 
-.sidebar-resizer:focus-visible,
+.sidebar-resizer:focus-visible {
+  transition-delay: 0ms;
+  background: color-mix(in oklab, var(--accent) 45%, transparent);
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+}
+
 .sidebar-resizer:active {
   transition-delay: 0ms;
   background: color-mix(in oklab, var(--accent) 45%, transparent);
@@ -5198,7 +5218,6 @@ dialog.artwork-lightbox {
   border-radius: calc(var(--radius-md) - 3px);
   background: transparent;
   color: var(--muted);
-  outline: none;
 }
 
 .review-views button[aria-pressed="true"],
@@ -5206,7 +5225,15 @@ dialog.artwork-lightbox {
   background: transparent;
   color: var(--text);
   font-weight: 600;
-  outline: none;
+}
+
+.review-views button:focus-visible,
+.review-views .segmented-option:focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  box-shadow:
+    0 0 0 2px var(--bg),
+    0 0 0 4px var(--focus);
 }
 
 .review-views button:enabled:hover,
@@ -6854,7 +6881,8 @@ dialog.artwork-lightbox {
 }
 
 .ask-table-wrap:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   box-shadow: 0 0 0 2px var(--focus);
 }
 
@@ -7723,7 +7751,8 @@ dialog.artwork-lightbox {
 }
 
 .ask-sql-code:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   border-color: var(--focus);
   box-shadow: 0 0 0 2px var(--focus);
 }
@@ -8152,6 +8181,101 @@ dialog.artwork-lightbox {
   gap: 4px;
   min-width: 0;
   flex: 1 1 240px;
+}
+
+@media (forced-colors: active) {
+  a:focus-visible,
+  button:focus-visible,
+  .btn:focus-visible,
+  a.button:focus-visible,
+  summary:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible,
+  .segmented-option:focus-visible,
+  .review-views button:focus-visible,
+  .review-views .segmented-option:focus-visible,
+  .password-field:has(input:focus-visible),
+  .sidebar-resizer:focus-visible,
+  .ask-table-wrap:focus-visible,
+  .ask-sql-code:focus-visible,
+  .chart-scroll:focus-visible,
+  .chart-segment:focus-visible,
+  .pattern-row:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  .sidebar-resizer:focus-visible {
+    outline-offset: -2px;
+  }
+
+  input[type="checkbox"]:not(.switch),
+  input[type="radio"],
+  input.switch {
+    border-color: ButtonText;
+    background: Canvas;
+  }
+
+  input[type="checkbox"]:not(.switch)::before {
+    border-color: HighlightText;
+  }
+
+  input[type="checkbox"]:not(.switch):checked,
+  input[type="radio"]:checked,
+  input.switch:checked {
+    border-color: Highlight;
+    background: Highlight;
+  }
+
+  input[type="radio"]::before {
+    background: HighlightText;
+  }
+
+  input.switch::before {
+    background: ButtonText;
+  }
+
+  input.switch:checked::before {
+    background: HighlightText;
+  }
+
+  input[type="checkbox"]:not(.switch):disabled,
+  input[type="radio"]:disabled,
+  input.switch:disabled {
+    border-color: GrayText;
+  }
+
+  input.switch:disabled::before {
+    background: GrayText;
+  }
+
+  progress,
+  .progress-indeterminate,
+  .startup-progress-track,
+  .recovery-progress-track {
+    border: 1px solid ButtonText;
+    background: Canvas;
+  }
+
+  progress::-webkit-progress-bar {
+    background: Canvas;
+  }
+
+  progress::-webkit-progress-value,
+  progress::-moz-progress-bar,
+  .progress-indeterminate::after,
+  .startup-progress-fill,
+  .recovery-progress-fill,
+  .recovery-progress-panel.is-completed .recovery-progress-fill {
+    background: Highlight;
+  }
+
+  .skeleton-block {
+    forced-color-adjust: none;
+    background: GrayText;
+    opacity: 0.35;
+  }
 }
 
 .about-update-copy p {
