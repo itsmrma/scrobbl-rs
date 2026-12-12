@@ -55,7 +55,12 @@ function Avatar({
   return (
     <span className={`account-avatar ${large ? "large" : ""}`}>
       {profile?.avatar_url ? (
-        <img src={profile.avatar_url} alt="" />
+        <img
+          src={profile.avatar_url}
+          alt=""
+          width={large ? 64 : 28}
+          height={large ? 64 : 28}
+        />
       ) : (
         <Icon>person</Icon>
       )}
@@ -281,10 +286,7 @@ export function AccountSettings() {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                void save(
-                  () => api.saveAccount(name, email),
-                  "Profile saved.",
-                );
+                void save(() => api.saveAccount(name, email), "Profile saved.");
               }}
             >
               <label>

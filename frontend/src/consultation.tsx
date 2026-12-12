@@ -2847,7 +2847,7 @@ export function useLayoutEditor({
   const handleReset = () => {
     setLayout({
       version: layout.version,
-      widgets: JSON.parse(JSON.stringify(defaultLayout.widgets)),
+      widgets: structuredClone(defaultLayout.widgets),
     });
   };
 
@@ -4690,7 +4690,7 @@ export function MusicPage({
       <ErrorText>{result.error}</ErrorText>
       {result.data ? (
         <div className="music-heading" data-header-size={headerSize}>
-          <Cover url={result.data.cover_url} large>
+          <Cover url={result.data.cover_url} large hero>
             <ArtworkCredits url={result.data.cover_url} />
           </Cover>
           <div className="music-header-content" ref={introduction}>

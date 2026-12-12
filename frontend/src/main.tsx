@@ -151,7 +151,7 @@ function Shell({
   async function refresh() {
     await Promise.all([
       api
-        .spotify()
+        .spotify({ priority: "low" })
         .then((data) => {
           if (alive.current) {
             setStatus(data);
@@ -162,7 +162,7 @@ function Shell({
           if (alive.current) setStatusError(e.message);
         }),
       api
-        .activities()
+        .activities(0, "", { priority: "low" })
         .then(async (data) => {
           if (!alive.current) return;
           setJobs(data);

@@ -101,7 +101,7 @@ export function NowPlayingPage() {
       ) : data ? (
         <>
           <div className="music-heading">
-            <Cover url={data.cover_url} large />
+            <Cover url={data.cover_url} large hero />
             <Heading title={data.title}>
               Track by {data.artists.map((artist) => artist.name).join(", ")}
             </Heading>

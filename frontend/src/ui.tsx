@@ -144,10 +144,12 @@ export function LoadingDots() {
 export function Cover({
   url,
   large = false,
+  hero = false,
   children,
 }: {
   url?: string | null;
   large?: boolean;
+  hero?: boolean;
   children?: ReactNode;
 }) {
   const [failed, setFailed] = useState(false);
@@ -186,7 +188,25 @@ export function Cover({
   }, [ready?.src]);
 
   useEffect(() => {
-    if (!local || !source || !marker.current) return;
+    if (!local || !source) return;
+    if (hero) {
+      if (cacheMiss !== source) {
+        setReady({ source, src: `${source}&cached=true` });
+        return;
+      }
+      let current = true;
+      void queueArtwork(source, true)
+        .then((blob) => {
+          if (current) setReady({ source, src: URL.createObjectURL(blob) });
+        })
+        .catch(() => {
+          if (current) setFailed(true);
+        });
+      return () => {
+        current = false;
+      };
+    }
+    if (!marker.current) return;
     let pending = false;
     let current = true;
     const observer = new IntersectionObserver(
@@ -214,7 +234,7 @@ export function Cover({
       current = false;
       observer.disconnect();
     };
-  }, [local, source, cacheMiss, cleanUrl]);
+  }, [local, source, cacheMiss, cleanUrl, hero]);
 
   useEffect(() => setFailed(false), [cleanUrl, globalRevision]);
 
@@ -259,7 +279,11 @@ export function Cover({
         className={`cover-image ${large ? "zoomable" : ""} ${loaded ? "is-loaded" : ""}`}
         src={ready.src}
         alt=""
-        loading="eager"
+        width={large ? undefined : 44}
+        height={large ? undefined : 44}
+        loading={hero ? "eager" : "lazy"}
+        decoding={hero ? undefined : "async"}
+        fetchPriority={hero ? "high" : undefined}
         referrerPolicy="no-referrer"
         tabIndex={large ? 0 : undefined}
         role={large ? "button" : undefined}
