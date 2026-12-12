@@ -56,7 +56,12 @@ function Avatar({
   return (
     <span className={`account-avatar ${large ? "large" : ""}`}>
       {profile?.avatar_url ? (
-        <img src={profile.avatar_url} alt="" />
+        <img
+          src={profile.avatar_url}
+          alt=""
+          width={large ? 64 : 28}
+          height={large ? 64 : 28}
+        />
       ) : (
         <Icon>person</Icon>
       )}

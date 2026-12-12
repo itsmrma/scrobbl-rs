@@ -2962,6 +2962,23 @@ dialog.artwork-lightbox {
   }
 }
 
+/* Defer off-screen layout/paint for below-the-fold rows while preserving
+   scrollbar stability and sequential keyboard reachability. */
+.listens-list > .listen-row:nth-child(n + 12) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 84px;
+}
+
+.ranking-list > .ranking-row:nth-child(n + 12) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 76px;
+}
+
+.activities-list > .activity-row:nth-child(n + 12) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 96px;
+}
+
 /* Listen Rows */
 /* Every grid that places the cover sizes its first column with this same
    variable, so the artwork can never overlap the title next to it. */

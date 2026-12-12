@@ -412,7 +412,11 @@ pub(crate) fn apply_security_headers(headers: &mut HeaderMap, secure_cookies: bo
     headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     headers.insert(
         axum::http::HeaderName::from_static("permissions-policy"),
-        HeaderValue::from_static("camera=(), microphone=(), geolocation=(), interest-cohort=()"),
+        HeaderValue::from_static("camera=(), microphone=(), geolocation=()"),
+    );
+    headers.insert(
+        axum::http::HeaderName::from_static("cross-origin-opener-policy"),
+        HeaderValue::from_static("same-origin-allow-popups"),
     );
     headers.insert(
         axum::http::HeaderName::from_static("cross-origin-resource-policy"),

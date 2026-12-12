@@ -733,7 +733,7 @@ export function Activities({
   const [listPage, setListPage] = useState(0);
   const [kind, setKind] = useState("");
   const history = useLoad<Activity[]>(
-    () => api.activities(listPage, kind),
+    () => api.activities(listPage, kind, { priority: "low" }),
     `${listPage}:${kind}`,
     !id && (!!listPage || !!kind),
     3000,
