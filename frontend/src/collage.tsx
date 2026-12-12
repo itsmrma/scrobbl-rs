@@ -258,6 +258,7 @@ export function Collage({
           </Select>
         </label>
         <button
+          type="button"
           className="secondary"
           disabled={busy || !tiles.length}
           onClick={download}

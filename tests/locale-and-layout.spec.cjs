@@ -147,3 +147,92 @@ test("desktop full-width layout, heading spacing, mobile baseline, and strict En
     expect(overflow, `Expected no horizontal overflow on ${path}`).toBe(false);
   }
 });
+
+test("SPA shell, 16px baseline parity, 200% root font-size scaling without overflow, and dynamic viewport units", async ({
+  italianLocaleApp: { page, context },
+}) => {
+  // 1. Verify SPA HTML entry shell (meta text-scale, color-scheme: dark light, light tokens, 100dvh)
+  const indexRes = await context.request.get("/");
+  expect(indexRes.status()).toBe(200);
+  const indexHtml = await indexRes.text();
+  expect(indexHtml).toContain('<meta name="text-scale" content="scale" />');
+  expect(indexHtml).toMatch(/color-scheme:\s*(dark light|light dark)/);
+  expect(indexHtml).toMatch(/@media\s*\(prefers-color-scheme:\s*light\)/);
+  expect(indexHtml).toMatch(/min-height:\s*100dvh/);
+
+  // Complete setup so authenticated routes render
+  await page.goto("/");
+  await page.getByLabel("Username", { exact: true }).fill("owner");
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByLabel("Confirm password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Create your archive" }).click();
+  await expect(
+    page.getByRole("heading", { name: /Your listening, at a glance/ }),
+  ).toBeVisible();
+
+  // 2. Verify 16px baseline parity on desktop (1440x900) and mobile (390x844)
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const desktopBaseline = await page.evaluate(() => {
+    const bodySize = getComputedStyle(document.body).fontSize;
+    const h1 = document.querySelector("h1");
+    const h1Size = h1 ? getComputedStyle(h1).fontSize : null;
+    const rootSize = getComputedStyle(document.documentElement).fontSize;
+    return { rootSize, bodySize, h1Size };
+  });
+  expect(desktopBaseline.rootSize).toBe("16px");
+  expect(desktopBaseline.bodySize).toBe("14px");
+  expect(desktopBaseline.h1Size).toBe("40px");
+
+  // Verify compiled stylesheet avoids rigid 100vw / 60vh
+  const cssRes = await context.request.get("/style.css");
+  expect(cssRes.status()).toBe(200);
+  const cssText = await cssRes.text();
+  expect(cssText).not.toMatch(/100vw|60vh/);
+
+  // 3. Verify 200% root font-size scaling across key routes on desktop and mobile with zero horizontal overflow
+  const routes = [
+    "/",
+    "/history",
+    "/rankings/artists",
+    "/ask",
+    "/activities",
+    "/settings/general",
+    "/settings/application",
+  ];
+  for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport);
+    for (const path of routes) {
+      await page.goto(path);
+      await page.evaluate(() => {
+        document.documentElement.style.fontSize = "200%";
+      });
+      const metrics = await page.evaluate(() => {
+        const bodySize = parseFloat(getComputedStyle(document.body).fontSize);
+        const h1 = document.querySelector("h1");
+        const h1Size = h1 ? parseFloat(getComputedStyle(h1).fontSize) : 0;
+        const btn = document.querySelector("button");
+        const btnSize = btn ? parseFloat(getComputedStyle(btn).fontSize) : 0;
+        const overflow =
+          document.documentElement.scrollWidth > window.innerWidth;
+        return { bodySize, h1Size, btnSize, overflow };
+      });
+      expect(metrics.bodySize, `${path} body font-size at 200%`).toBeCloseTo(
+        28,
+        1,
+      );
+      expect(metrics.h1Size, `${path} h1 font-size at 200%`).toBeGreaterThanOrEqual(
+        50,
+      );
+      expect(metrics.btnSize, `${path} button font-size at 200%`).toBeGreaterThanOrEqual(
+        24,
+      );
+      expect(
+        metrics.overflow,
+        `Expected no horizontal overflow at 200% on ${path} (${viewport.width}x${viewport.height})`,
+      ).toBe(false);
+    }
+  }
+});

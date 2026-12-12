@@ -383,7 +383,7 @@ export function Auth({
               <button
                 type="button"
                 className="btn-icon icon-button"
-                aria-label={show ? "Hide password" : "Show password"}
+                aria-label="Show password"
                 aria-pressed={show}
                 onClick={() => setShow(!show)}
               >
