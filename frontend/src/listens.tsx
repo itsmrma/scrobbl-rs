@@ -1,13 +1,37 @@
 import type { Listen, Preferences } from "./generated";
-import { useId } from "react";
+import { useEffect, useId, useState } from "react";
 import { Cover, date, duration, formatSources, Icon } from "./ui";
 import { Link } from "./navigation";
 import { musicLink } from "./selection";
 import type { Kind } from "./selection";
 function ReviewIndicator() {
   const id = useId();
+  const [active, setActive] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
+  useEffect(() => {
+    if (!active) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setDismissed(true);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [active]);
   return (
-    <span className="review-indicator">
+    <span
+      className={`review-indicator${dismissed ? " is-dismissed" : ""}`}
+      onMouseEnter={() => setActive(true)}
+      onMouseLeave={() => {
+        setActive(false);
+        setDismissed(false);
+      }}
+      onFocusCapture={() => setActive(true)}
+      onBlurCapture={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          setActive(false);
+          setDismissed(false);
+        }
+      }}
+    >
       <Link
         to="/review"
         aria-label="Possible duplicate — review record"
@@ -15,7 +39,7 @@ function ReviewIndicator() {
       >
         <Icon>warning_amber</Icon>
       </Link>
-      <span id={id} role="tooltip" aria-label="Possible duplicate">
+      <span id={id} role="tooltip">
         Possible duplicate · Review record
       </span>
     </span>

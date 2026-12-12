@@ -184,6 +184,7 @@ export function SpotifyConnectButton({
   return (
     <>
       <button
+        type="button"
         className={connected ? "secondary" : "primary"}
         disabled={disabled || flow !== null}
         onClick={() => void start()}
@@ -202,6 +203,7 @@ export function SpotifyConnectButton({
           <div className="connection-actions">
             {(flow === "error" || flow === "interrupted") && (
               <button
+                type="button"
                 className="primary"
                 disabled={cancelling}
                 onClick={() => void start()}
@@ -210,6 +212,7 @@ export function SpotifyConnectButton({
               </button>
             )}
             <button
+              type="button"
               className="secondary"
               disabled={flow === "opening" || cancelling}
               onClick={() => void cancel()}
