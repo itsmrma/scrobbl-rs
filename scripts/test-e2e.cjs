@@ -37,6 +37,7 @@ const isolatedFiles = [
   "tests/e2e-server.spec.cjs",
   "tests/activities-redesign.spec.cjs",
   "tests/locale-and-layout.spec.cjs",
+  "tests/forms-a11y.spec.cjs",
 ];
 
 console.log("==> Running serial journey suite (workers: 1)...");
