@@ -250,6 +250,7 @@ function ProviderForm({
       <ErrorText>{error}</ErrorText>
       <div className="form-actions">
         <button
+          type="submit"
           className="btn btn-primary primary button"
           disabled={busy || !dirty}
         >

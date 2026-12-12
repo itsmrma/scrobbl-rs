@@ -144,7 +144,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: 0.8125rem;
   color: var(--muted);
 }
 
@@ -163,7 +163,7 @@
 }
 
 .dashboard-header-size-label {
-  font-size: 13px;
+  font-size: 0.8125rem;
   color: var(--muted);
 }
 
@@ -206,7 +206,7 @@
   background: var(--row-bg);
   color: var(--text);
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
@@ -261,12 +261,12 @@
   min-width: 44px;
   min-height: 44px;
   padding: 6px 10px;
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .widget-period-badge {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 600;
   padding: 2px 8px;
   max-width: 100%;
@@ -306,7 +306,7 @@
 }
 
 .catalog-item-info p {
-  font-size: 13px;
+  font-size: 0.8125rem;
   color: var(--muted);
 }
 
@@ -385,7 +385,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
   color: var(--muted);
 }
@@ -396,7 +396,7 @@
   width: 100%;
   min-height: 38px;
   font-family: var(--font-display);
-  font-size: 38px;
+  font-size: 2.375rem;
   font-weight: 600;
   line-height: 1.15;
   letter-spacing: -0.04em;
@@ -408,7 +408,7 @@
 .time-composition {
   display: block;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 0.75rem;
   line-height: 1.45;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
@@ -459,7 +459,7 @@
 
 .overview-ranking-panel .panel-title a,
 .widget-recent-listens .panel-title a {
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
   color: var(--muted);
   text-decoration: none;
@@ -534,14 +534,14 @@
   text-align: left;
   justify-items: start;
   overflow: hidden;
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .dashboard-widget .overview-rankings .rank-metrics {
   justify-content: flex-start;
   flex-wrap: nowrap;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: 0.75rem;
   min-width: 0;
 }
 
@@ -704,7 +704,7 @@
   border: 1px dashed var(--row-border);
   color: var(--muted);
   text-align: center;
-  font-size: 13px;
+  font-size: 0.8125rem;
   overflow-wrap: anywhere;
 }
 
@@ -777,13 +777,13 @@
   flex-wrap: wrap;
   gap: 8px;
   font-family: var(--font-display);
-  font-size: 15px;
+  font-size: 0.9375rem;
   font-weight: 600;
 }
 
 .chart-readout small,
 .chart-readout span {
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--muted);
   overflow-wrap: anywhere;
 }
@@ -794,7 +794,7 @@
   background: var(--surface-raised);
   border: 1px solid var(--border-strong);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 600;
   color: var(--muted);
 }
@@ -804,7 +804,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--muted);
 }
 
@@ -833,7 +833,8 @@
 }
 
 .chart-scroll:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   border-radius: var(--radius-sm);
   box-shadow: 0 0 0 2px var(--focus);
 }
@@ -915,14 +916,14 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11px;
+  font-size: 0.6875rem;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 
 .chart-segment > small.chart-bar-value {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 0.6875rem;
   color: var(--text);
 }
 
@@ -955,7 +956,7 @@
   background: var(--row-bg);
   border: 1px solid var(--row-border);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 600;
   max-width: 100%;
 }
@@ -1024,7 +1025,7 @@
 
 .now-playing-title {
   font-family: var(--font-display);
-  font-size: 16px;
+  font-size: 1rem;
   font-weight: 600;
   text-decoration: none;
   overflow: hidden;
@@ -1045,7 +1046,7 @@
 }
 
 .now-playing-artists {
-  font-size: 14px;
+  font-size: 0.875rem;
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1053,7 +1054,7 @@
 }
 
 .now-playing-album {
-  font-size: 13px;
+  font-size: 0.8125rem;
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1071,7 +1072,7 @@
   align-items: center;
   justify-content: space-between;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
@@ -1108,11 +1109,11 @@
 
 .now-playing-resting-title {
   font-weight: 600;
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 
 .now-playing-resting-subtitle {
-  font-size: 13px;
+  font-size: 0.8125rem;
   color: var(--muted);
 }
 
@@ -1146,7 +1147,7 @@
 
 .stat-number {
   font-family: var(--font-display);
-  font-size: 38px;
+  font-size: 2.375rem;
   font-weight: 600;
   line-height: 1;
   letter-spacing: -0.04em;
@@ -1154,13 +1155,13 @@
 }
 
 .stat-label {
-  font-size: 13px;
+  font-size: 0.8125rem;
   color: var(--muted);
 }
 
 .stat-secondary {
   font-family: var(--font-mono);
-  font-size: 14px;
+  font-size: 0.875rem;
   font-weight: 600;
 }
 
@@ -1193,7 +1194,7 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px 16px;
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .discovery-legend-item {
@@ -1243,7 +1244,7 @@
   min-height: 44px;
   padding: 4px 10px;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .calendar-heatmap-wrapper {
@@ -1302,7 +1303,7 @@
   align-items: center;
   justify-content: flex-end;
   gap: 4px;
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 /* --------------------------------------------------------------------------
@@ -1336,14 +1337,14 @@
 }
 
 .milestone-label {
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 600;
   color: var(--muted);
 }
 
 .milestone-value {
   font-family: var(--font-display);
-  font-size: 16px;
+  font-size: 1rem;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1371,7 +1372,7 @@
   border-radius: var(--radius-control);
   background: var(--row-bg);
   border: 1px solid var(--row-border);
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .threshold-count {
@@ -1585,6 +1586,7 @@
   .stat,
   .dashboard-widget .stats-grid .stat,
   .dashboard-widget .widget-totals .stats-grid .stat {
+    min-width: 0;
     min-height: 0;
     gap: 4px;
   }
@@ -1594,15 +1596,16 @@
   }
 
   .stat > span {
-    font-size: 11px;
+    font-size: 0.6875rem;
     gap: 2px 4px;
-    flex-wrap: nowrap;
-    white-space: nowrap;
+    flex-wrap: wrap;
+    white-space: normal;
+    overflow-wrap: break-word;
   }
 
   .stat > strong {
     min-height: 0;
-    font-size: 20px;
+    font-size: 1.25rem;
     white-space: nowrap;
     overflow-wrap: normal;
   }
@@ -1634,11 +1637,11 @@
   }
 
   .stat > span {
-    font-size: 10.5px;
+    font-size: 0.65625rem;
   }
 
   .stat > strong {
-    font-size: 17px;
+    font-size: 1.0625rem;
   }
 }
 
@@ -1705,13 +1708,13 @@
 }
 
 .on-this-day-year-num {
-  font-size: 16px;
+  font-size: 1rem;
   font-weight: 700;
 }
 
 .on-this-day-year-stats {
   flex: 1 1 auto;
-  font-size: 13px;
+  font-size: 0.8125rem;
   min-width: 0;
 }
 
@@ -1730,7 +1733,7 @@
 }
 
 .on-this-day-group-label {
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 600;
 }
 
@@ -1751,7 +1754,7 @@
   border-radius: 999px;
   color: var(--text);
   text-decoration: none;
-  font-size: 13px;
+  font-size: 0.8125rem;
   max-width: 100%;
   min-width: 0;
 }
@@ -1808,11 +1811,11 @@
 
 .top-rated-name {
   font-weight: 600;
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 
 .top-rated-subtitle {
-  font-size: 12.5px;
+  font-size: 0.78125rem;
 }
 
 .top-rated-scores {
@@ -1827,7 +1830,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
 }
 
@@ -1838,11 +1841,11 @@
 }
 
 .top-rated-star-icons .material-icons {
-  font-size: 15px;
+  font-size: 0.9375rem;
 }
 
 .top-rated-plays {
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 @container (min-width: 560px) {
@@ -1895,7 +1898,7 @@
   align-items: baseline;
   gap: 4px 8px;
   margin: 0;
-  font-size: 13px;
+  font-size: 0.8125rem;
   color: var(--muted);
 }
 
@@ -1938,14 +1941,14 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 600;
   color: var(--muted);
   min-width: 0;
 }
 
 .period-comparison-value {
-  font-size: 24px;
+  font-size: 1.5rem;
   line-height: 1.15;
   font-weight: 700;
   color: var(--text);
@@ -1954,7 +1957,7 @@
 }
 
 .period-comparison-prev {
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--muted);
   min-width: 0;
 }
@@ -1965,7 +1968,7 @@
   gap: 3px;
   padding: 2px 8px;
   border-radius: 999px;
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 600;
   line-height: 1.4;
   white-space: nowrap;
@@ -2023,6 +2026,6 @@
   }
 
   .period-comparison-value {
-    font-size: 20px;
+    font-size: 1.25rem;
   }
 }

@@ -487,6 +487,7 @@ function Pager({
       ) : (
         <div className="pagination">
           <button
+            type="button"
             className="secondary"
             disabled={page <= 1}
             onClick={() => change(page - 1)}
@@ -498,6 +499,7 @@ function Pager({
             {total === 1 ? "result" : "results"}
           </span>
           <button
+            type="button"
             className="secondary"
             disabled={page * pageSize >= total}
             onClick={() => change(page + 1)}
@@ -783,7 +785,11 @@ function RankingsPanel({
               }}
               maxLength={500}
             />
-            <button className="secondary icon-button" aria-label="Search">
+            <button
+              type="submit"
+              className="secondary icon-button"
+              aria-label="Search"
+            >
               <Icon>search</Icon>
             </button>
           </form>
@@ -835,6 +841,7 @@ function RankingsPanel({
               aria-label="Card size"
             >
               <button
+                type="button"
                 className="icon-button"
                 aria-label="Smaller cards"
                 disabled={cardSize === 100}
@@ -854,6 +861,7 @@ function RankingsPanel({
                     : "Large"}
               </output>
               <button
+                type="button"
                 className="icon-button"
                 aria-label="Larger cards"
                 disabled={cardSize === 220}
@@ -3149,9 +3157,7 @@ export function WidgetCatalogDialog({
               <button
                 type="button"
                 className="button secondary"
-                aria-label={
-                  template === "home" ? undefined : `Add ${catalogName(item)}`
-                }
+                aria-label={`Add ${catalogName(item)}`}
                 onClick={() => onAdd(item)}
               >
                 <Icon>add</Icon> Add
@@ -4274,6 +4280,7 @@ export function HistoryPage({
               <input
                 type="checkbox"
                 role="switch"
+                {...({ switch: "" } as Record<string, string>)}
                 className="switch"
                 checked={params.get("status") === "all"}
                 onChange={(e) =>
@@ -4289,7 +4296,7 @@ export function HistoryPage({
             </label>
           </div>
           <div className="history-filter-actions">
-            <button className="primary">
+            <button type="submit" className="primary">
               <Icon>search</Icon>Search
             </button>
             <button

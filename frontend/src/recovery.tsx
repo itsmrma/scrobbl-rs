@@ -366,6 +366,7 @@ export function Recovery({
           {asset.state === "ready" && asset.format === "zip" && (
             <>
               <button
+                type="button"
                 className="secondary"
                 disabled={busy || restarting}
                 onClick={() =>
@@ -382,6 +383,7 @@ export function Recovery({
                   : "Verify backup"}
               </button>
               <button
+                type="button"
                 className="secondary"
                 disabled={busy || restarting}
                 onClick={() => {
@@ -400,6 +402,7 @@ export function Recovery({
           </Link>
           {asset.state !== "pending" && (
             <button
+              type="button"
               className="secondary danger"
               disabled={busy || restarting}
               onClick={() =>
@@ -437,6 +440,7 @@ export function Recovery({
             configuration is kept separately.
           </p>
           <button
+            type="button"
             className="primary"
             disabled={busy || restarting}
             onClick={() =>
@@ -465,6 +469,7 @@ export function Recovery({
         </p>
         <div className="connection-actions">
           <button
+            type="button"
             className="primary"
             disabled={busy || restarting}
             onClick={() =>
@@ -479,6 +484,7 @@ export function Recovery({
             {busyAction === "backup" ? "Queueing backup…" : "Create backup"}
           </button>
           <button
+            type="button"
             className="secondary"
             disabled={busy || restarting}
             onClick={() => input.current?.click()}
@@ -630,7 +636,11 @@ export function Recovery({
             {selection.q ? `; matching “${selection.q}”` : "; all metadata"}.
             Deleted listens are excluded.
           </p>
-          <button className="primary" disabled={busy || restarting}>
+          <button
+            type="submit"
+            className="primary"
+            disabled={busy || restarting}
+          >
             <Icon>file_download</Icon>
             {busyAction === "export" ? "Queueing export…" : "Create export"}
           </button>
@@ -687,6 +697,7 @@ export function Recovery({
         </p>
         <div className="connection-actions">
           <button
+            type="button"
             className="danger"
             disabled={busy || restarting}
             onClick={() => {
@@ -725,6 +736,7 @@ export function Recovery({
           <ErrorText>{resetError}</ErrorText>
           <div className="form-actions">
             <button
+              type="button"
               className="danger"
               disabled={!resetConfirmed || resetBusy}
               onClick={() => void wipeArchive()}
@@ -854,6 +866,7 @@ export function Recovery({
             </label>
             <ErrorText>{error}</ErrorText>
             <button
+              type="submit"
               className="primary"
               disabled={
                 busy ||

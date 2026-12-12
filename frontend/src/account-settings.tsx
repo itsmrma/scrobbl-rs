@@ -105,6 +105,7 @@ export function AccountMenu({ logout }: { logout: () => void }) {
   return (
     <>
       <button
+        type="button"
         ref={trigger}
         className="icon-button account-trigger"
         aria-label={
@@ -149,6 +150,7 @@ export function AccountMenu({ logout }: { logout: () => void }) {
           </Link>
           <hr />
           <button
+            type="button"
             onClick={() => {
               close();
               setAction("restart");
@@ -157,6 +159,7 @@ export function AccountMenu({ logout }: { logout: () => void }) {
             <Icon>restart_alt</Icon>Restart application
           </button>
           <button
+            type="button"
             onClick={() => {
               close();
               setAction("stop");
@@ -166,6 +169,7 @@ export function AccountMenu({ logout }: { logout: () => void }) {
           </button>
           <hr />
           <button
+            type="button"
             onClick={async () => {
               try {
                 await api.logout();
@@ -311,7 +315,7 @@ export function AccountSettings() {
                   onChange={(e) => setEmail(e.target.value)}
                 />
               </label>
-              <button className="primary" disabled={busy}>
+              <button type="submit" className="primary" disabled={busy}>
                 <Icon>save</Icon>Save profile
               </button>
             </form>
@@ -377,6 +381,7 @@ export function AccountSettings() {
             username={profile.data?.username || ""}
           />
           <button
+            type="submit"
             className="primary"
             disabled={
               busy ||
@@ -627,6 +632,7 @@ export function ApplicationSettings() {
             </p>
           </div>
           <button
+            type="button"
             className="btn btn-secondary secondary"
             onClick={() => setAction("restart")}
           >
@@ -642,6 +648,7 @@ export function ApplicationSettings() {
             </p>
           </div>
           <button
+            type="button"
             className="btn btn-danger secondary danger"
             onClick={() => setAction("stop")}
           >
@@ -705,7 +712,11 @@ function ApplicationDialog({
         >
           Cancel
         </button>
-        <button className="primary" onClick={() => void confirm()}>
+        <button
+          type="button"
+          className="primary"
+          onClick={() => void confirm()}
+        >
           {action === "restart" ? "Restart now" : "Stop now"}
         </button>
       </div>
