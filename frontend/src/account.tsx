@@ -1,7 +1,9 @@
 import { useState } from "react";
+import type { FocusEvent } from "react";
 import { api, setCsrf } from "./api";
 import { useAppearance } from "./preferences";
 import { ErrorText, Icon, Wordmark } from "./ui";
+import { describeIds, FieldError, useFormValidation } from "./validation";
 
 export function passwordChecks(password: string, username = "") {
   const compact = password.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
@@ -86,27 +88,48 @@ export function PasswordFeedback({
 function Username({
   value,
   change,
+  enterKeyHint = "next",
+  error,
+  onBlur,
+  onClearIfValid,
 }: {
   value: string;
   change: (s: string) => void;
+  enterKeyHint?: "next" | "done";
+  error?: string;
+  onBlur?: (e: FocusEvent<HTMLInputElement>) => void;
+  onClearIfValid?: (el: HTMLInputElement) => void;
 }) {
   return (
-    <label>
+    <label htmlFor="auth-username">
       Username
       <input
+        id="auth-username"
+        name="username"
         aria-label="Username"
         value={value}
-        onChange={(e) => change(e.target.value)}
+        onChange={(e) => {
+          change(e.target.value);
+          onClearIfValid?.(e.currentTarget);
+        }}
+        onBlur={onBlur}
         autoComplete="username"
+        autoCorrect="off"
         autoCapitalize="none"
         spellCheck={false}
+        enterKeyHint={enterKeyHint}
         required
         minLength={3}
         maxLength={40}
         pattern="[a-zA-Z0-9._\-]+"
         autoFocus
-        aria-describedby="username-hint"
+        aria-invalid={error ? "true" : "false"}
+        aria-describedby={describeIds(
+          "username-hint",
+          error && "auth-username-error",
+        )}
       />
+      <FieldError id="auth-username-error" error={error} />
       <small id="username-hint">
         3–40 letters, numbers, dots, underscores or hyphens. Not case sensitive.
       </small>
@@ -118,6 +141,7 @@ export function UsernameSetup({ done }: { done: () => Promise<void> }) {
   const [username, setUsername] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const validation = useFormValidation<"username">();
   return (
     <div className="auth-layout">
       <div className="auth-story">
@@ -142,8 +166,16 @@ export function UsernameSetup({ done }: { done: () => Promise<void> }) {
           listens and settings remain untouched.
         </p>
         <form
+          noValidate
           onSubmit={async (e) => {
             e.preventDefault();
+            if (
+              !validation.validateForm(e.currentTarget, [
+                { key: "username", name: "username" },
+              ])
+            ) {
+              return;
+            }
             setBusy(true);
             setError("");
             try {
@@ -156,7 +188,20 @@ export function UsernameSetup({ done }: { done: () => Promise<void> }) {
             }
           }}
         >
-          <Username value={username} change={setUsername} />
+          <Username
+            value={username}
+            change={setUsername}
+            enterKeyHint="done"
+            error={validation.getError("username")}
+            onBlur={(e) =>
+              validation.validateField("username", e.currentTarget)
+            }
+            onClearIfValid={(el) => {
+              if (validation.getError("username")) {
+                validation.validateField("username", el);
+              }
+            }}
+          />
           <ErrorText>{error}</ErrorText>
           <button
             type="submit"
@@ -187,7 +232,14 @@ export function Auth({
   const [show, setShow] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const validation = useFormValidation<
+    "username" | "password" | "confirmation"
+  >();
   const valid = passwordChecks(password, username).every((c) => c.met);
+  const confirmCustomMessage = (nextConfirm: string, nextPassword: string) =>
+    nextConfirm && nextConfirm !== nextPassword
+      ? "The passwords do not match."
+      : "";
   return (
     <div className="auth-layout">
       <div className="auth-story">
@@ -226,10 +278,12 @@ export function Auth({
           </p>
         )}
         <form
+          noValidate
           onKeyDown={(e) => {
             if (
               e.key === "Enter" &&
               !e.nativeEvent.isComposing &&
+              e.nativeEvent.keyCode !== 229 &&
               e.target instanceof HTMLInputElement
             ) {
               e.preventDefault();
@@ -242,6 +296,25 @@ export function Auth({
           }}
           onSubmit={async (e) => {
             e.preventDefault();
+            const fields: Array<{
+              key: "username" | "password" | "confirmation";
+              name: string;
+              customMessage?: string;
+            }> = [];
+            if (setup || usernameRequired) {
+              fields.push({ key: "username", name: "username" });
+            }
+            fields.push({ key: "password", name: "password" });
+            if (setup) {
+              fields.push({
+                key: "confirmation",
+                name: "passwordConfirmation",
+                customMessage: confirmCustomMessage(confirmation, password),
+              });
+            }
+            if (!validation.validateForm(e.currentTarget, fields)) {
+              return;
+            }
             setBusy(true);
             setError("");
             try {
@@ -253,6 +326,7 @@ export function Auth({
               setCsrf(result.csrf);
               setPassword("");
               setConfirmation("");
+              validation.clearErrors();
               await done();
             } catch (e) {
               setError(e instanceof Error ? e.message : String(e));
@@ -262,20 +336,49 @@ export function Auth({
           }}
         >
           {(setup || usernameRequired) && (
-            <Username value={username} change={setUsername} />
+            <Username
+              value={username}
+              change={setUsername}
+              enterKeyHint="next"
+              error={validation.getError("username")}
+              onBlur={(e) =>
+                validation.validateField("username", e.currentTarget)
+              }
+              onClearIfValid={(el) => {
+                if (validation.getError("username")) {
+                  validation.validateField("username", el);
+                }
+              }}
+            />
           )}
           <div className="password-control">
             <label htmlFor="auth-password">Password</label>
             <div className="password-field">
               <input
                 id="auth-password"
+                name="password"
                 type={show ? "text" : "password"}
                 value={password}
                 required
                 maxLength={1024}
                 autoComplete={setup ? "new-password" : "current-password"}
-                onChange={(e) => setPassword(e.target.value)}
-                aria-describedby={setup ? "password-guidance" : undefined}
+                enterKeyHint={setup ? "next" : "done"}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  if (validation.getError("password")) {
+                    validation.validateField("password", e.currentTarget);
+                  }
+                }}
+                onBlur={(e) =>
+                  validation.validateField("password", e.currentTarget)
+                }
+                aria-invalid={
+                  validation.getError("password") ? "true" : "false"
+                }
+                aria-describedby={describeIds(
+                  setup && "password-guidance",
+                  validation.getError("password") && "auth-password-error",
+                )}
               />
               <button
                 type="button"
@@ -287,19 +390,54 @@ export function Auth({
                 <Icon>{show ? "visibility_off" : "visibility"}</Icon>
               </button>
             </div>
+            <FieldError
+              id="auth-password-error"
+              error={validation.getError("password")}
+            />
           </div>
           {setup && (
             <>
               <PasswordFeedback password={password} username={username} />
-              <label>
+              <label htmlFor="auth-password-confirm">
                 Confirm password
                 <input
+                  id="auth-password-confirm"
+                  name="passwordConfirmation"
                   type={show ? "text" : "password"}
                   value={confirmation}
                   required
                   maxLength={1024}
                   autoComplete="new-password"
-                  onChange={(e) => setConfirmation(e.target.value)}
+                  enterKeyHint="done"
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setConfirmation(next);
+                    if (validation.getError("confirmation")) {
+                      validation.validateField(
+                        "confirmation",
+                        e.currentTarget,
+                        confirmCustomMessage(next, password),
+                      );
+                    }
+                  }}
+                  onBlur={(e) =>
+                    validation.validateField(
+                      "confirmation",
+                      e.currentTarget,
+                      confirmCustomMessage(confirmation, password),
+                    )
+                  }
+                  aria-invalid={
+                    validation.getError("confirmation") ? "true" : "false"
+                  }
+                  aria-describedby={describeIds(
+                    validation.getError("confirmation") &&
+                      "auth-password-confirm-error",
+                  )}
+                />
+                <FieldError
+                  id="auth-password-confirm-error"
+                  error={validation.getError("confirmation")}
                 />
               </label>
               {confirmation && (

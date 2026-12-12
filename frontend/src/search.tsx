@@ -229,6 +229,10 @@ export function SearchPage() {
               autoFocus
               placeholder="Artist, album or track name"
               autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              enterKeyHint="search"
               onChange={(event) => setDraft(event.target.value)}
             />
             <div className="library-search-controls">

@@ -733,6 +733,46 @@ textarea:focus-visible {
   box-shadow: 0 0 0 2px color-mix(in oklab, var(--focus) 28%, transparent);
 }
 
+input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not(
+    [type="file"]
+  ):user-invalid,
+input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not(
+    [type="file"]
+  )[aria-invalid="true"],
+textarea:user-invalid,
+textarea[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not(
+    [type="file"]
+  ):user-invalid:focus-visible,
+input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not(
+    [type="file"]
+  )[aria-invalid="true"]:focus-visible,
+textarea:user-invalid:focus-visible,
+textarea[aria-invalid="true"]:focus-visible {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--danger) 28%, transparent);
+}
+
+.password-field:has(input:user-invalid),
+.password-field:has(input[aria-invalid="true"]) {
+  border-color: var(--danger);
+}
+
+.password-field:has(input:user-invalid):has(input:focus-visible),
+.password-field:has(input[aria-invalid="true"]):has(input:focus-visible) {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--danger) 28%, transparent);
+}
+
+.field-error {
+  color: var(--danger);
+  font-size: 12px;
+  font-weight: 500;
+}
+
 input[readonly] {
   opacity: 0.85;
 }
