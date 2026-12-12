@@ -137,6 +137,9 @@ export function Select({
         ?.scrollIntoView({ block: "nearest" });
   }, [active, open, uid]);
   function keyboard(event: KeyboardEvent<HTMLElement>) {
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
+      return;
+    }
     const { key } = event;
     if (key === "Tab") {
       setOpen(false);

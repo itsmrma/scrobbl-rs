@@ -499,9 +499,8 @@ export function AiSettingsSection() {
         </div>
         <p>
           Ask questions in natural language about your listening archive. Use
-          the fine-tuned local model on CPU, or connect an OpenAI-compatible
-          API for larger models. All SQL runs locally inside a read-only
-          sandbox.
+          the fine-tuned local model on CPU, or connect an OpenAI-compatible API
+          for larger models. All SQL runs locally inside a read-only sandbox.
         </p>
         <p className="field-hint">
           AI is off by default. Local models load lazily on the first question
@@ -938,7 +937,12 @@ export function AiSettingsSection() {
               <Icon>delete_outline</Icon>
               Delete model
             </Button>
-            <Button variant="secondary" onClick={() => setDeleteTarget(null)}>
+            <Button
+              variant="secondary"
+              autoFocus
+              data-autofocus=""
+              onClick={() => setDeleteTarget(null)}
+            >
               Cancel
             </Button>
           </div>

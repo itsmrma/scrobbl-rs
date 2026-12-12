@@ -531,3 +531,78 @@ async fn early_tcp_bind_responds_before_full_database_ready() {
     let _ = server.await;
     state.storage.close().await;
 }
+
+fn assert_security_headers(headers: &axum::http::HeaderMap) {
+    assert_eq!(
+        headers
+            .get("cross-origin-opener-policy")
+            .and_then(|v| v.to_str().ok()),
+        Some("same-origin-allow-popups")
+    );
+    let permissions = headers
+        .get("permissions-policy")
+        .and_then(|v| v.to_str().ok())
+        .expect("permissions-policy header must be present");
+    assert!(
+        !permissions.contains("interest-cohort"),
+        "permissions-policy must not contain retired interest-cohort token: {permissions}"
+    );
+    let csp = headers
+        .get("content-security-policy")
+        .and_then(|v| v.to_str().ok())
+        .expect("content-security-policy header must be present");
+    for directive in [
+        "object-src 'none'",
+        "frame-ancestors 'none'",
+        "base-uri 'none'",
+    ] {
+        assert!(
+            csp.contains(directive),
+            "content-security-policy missing `{directive}`: {csp}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn ready_and_pre_boot_responses_include_aligned_security_headers() {
+    let boot = scrobbl_rs::boot::BootManager::new();
+    let boot_app = scrobbl_rs::boot::router(boot);
+    for path in ["/", "/api/boot-status", "/api/session"] {
+        let req = Request::builder()
+            .method("GET")
+            .uri(path)
+            .header("host", "127.0.0.1:3210")
+            .body(Body::empty())
+            .unwrap();
+        let res = boot_app.clone().oneshot(req).await.unwrap();
+        assert_security_headers(res.headers());
+    }
+
+    let (_dir, state, ready_app) = deployment("http://127.0.0.1:3210").await;
+    for path in ["/api/session", "/api/nonexistent"] {
+        let req = Request::builder()
+            .method("GET")
+            .uri(path)
+            .header("host", "127.0.0.1:3210")
+            .body(Body::empty())
+            .unwrap();
+        let res = ready_app.clone().oneshot(req).await.unwrap();
+        assert_security_headers(res.headers());
+    }
+    for path in ["/auth/spotify/callback", "/spotify/connect-result/test"] {
+        let req = Request::builder()
+            .method("GET")
+            .uri(path)
+            .header("host", "127.0.0.1:3210")
+            .body(Body::empty())
+            .unwrap();
+        let res = ready_app.clone().oneshot(req).await.unwrap();
+        assert_eq!(
+            res.headers()
+                .get("cross-origin-opener-policy")
+                .and_then(|v| v.to_str().ok()),
+            Some("unsafe-none")
+        );
+    }
+    state.storage.close().await;
+}

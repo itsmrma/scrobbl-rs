@@ -444,7 +444,7 @@ export function ActivityMenu({
         type="button"
         ref={trigger}
         className="icon-button activity-trigger"
-        aria-label={`Activities: ${count} active`}
+        aria-label={`Activities: ${count} active${error || failures ? ", needs attention" : ""}`}
         aria-expanded={open}
         popoverTarget="activity-menu"
         onClick={(event) => {
@@ -459,10 +459,7 @@ export function ActivityMenu({
           </span>
         )}
         {(error || failures) && (
-          <span
-            className="activity-attention"
-            aria-label="Activities need attention"
-          />
+          <span className="activity-attention" aria-hidden="true" />
         )}
       </button>
       <div
@@ -736,7 +733,7 @@ export function Activities({
   const [listPage, setListPage] = useState(0);
   const [kind, setKind] = useState("");
   const history = useLoad<Activity[]>(
-    () => api.activities(listPage, kind),
+    () => api.activities(listPage, kind, { priority: "low" }),
     `${listPage}:${kind}`,
     !id && (!!listPage || !!kind),
     3000,
@@ -1137,6 +1134,7 @@ export function Activities({
                       : []
                   ).map((action) => (
                     <button
+                      type="button"
                       key={action}
                       className="secondary"
                       disabled={busy}
@@ -1193,6 +1191,7 @@ export function Activities({
                   ))}
                   {job.kind === "artwork" && !isActive(job) && (
                     <button
+                      type="button"
                       className="secondary"
                       disabled={busy}
                       onClick={handleBackfill}
@@ -1219,6 +1218,7 @@ export function Activities({
                   <h3>Invalid source rows (page {issuesPage + 1})</h3>
                   <div className="connection-actions">
                     <button
+                      type="button"
                       className="secondary"
                       disabled={issuesPage === 0}
                       onClick={() => setIssuesPage((p) => p - 1)}
@@ -1226,6 +1226,7 @@ export function Activities({
                       Previous errors
                     </button>
                     <button
+                      type="button"
                       className="secondary"
                       disabled={(issuesPage + 1) * 100 >= job.invalid}
                       onClick={() => setIssuesPage((p) => p + 1)}
@@ -1460,6 +1461,7 @@ export function Activities({
                     <div className="activity-row-actions">
                       {isActive(job) && (
                         <button
+                          type="button"
                           className="secondary icon-button activity-cancel"
                           aria-label={`Cancel ${activityName(job)}`}
                           title="Cancel activity"
@@ -1564,6 +1566,7 @@ export function Activities({
           )}
           <div className="connection-actions">
             <button
+              type="button"
               className="secondary"
               disabled={listPage === 0}
               onClick={() => setListPage((p) => p - 1)}
@@ -1572,6 +1575,7 @@ export function Activities({
             </button>
             <span>Page {listPage + 1}</span>
             <button
+              type="button"
               className="secondary"
               disabled={visibleJobs.length < 100}
               onClick={() => setListPage((p) => p + 1)}

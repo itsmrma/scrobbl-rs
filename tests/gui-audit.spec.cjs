@@ -1534,7 +1534,7 @@ test("duplicate indicators preserve history density and the primary divider stay
     .getByRole("link", { name: "Possible duplicate — review record" });
   await warning.hover();
   await expect(
-    page.getByRole("tooltip", { name: "Possible duplicate" }),
+    page.getByRole("tooltip", { name: "Possible duplicate · Review record" }),
   ).toBeVisible();
   await page.screenshot({
     path: "test-results/gui-ninth-history-warning.png",
@@ -4098,7 +4098,7 @@ test("library search opens every music kind and keeps the query on return", asyn
   page,
 }) => {
   await login(page, "/search");
-  const nav = page.getByRole("navigation", { name: "Main navigation" });
+  const nav = page.getByRole("navigation", { name: "Main", exact: true });
   expect(
     await nav
       .getByRole("link")
@@ -4132,7 +4132,7 @@ test("library search opens every music kind and keeps the query on return", asyn
     const main = await page.locator(".library-search").boundingBox();
     expect(Math.abs(form.width - main.width)).toBeLessThan(1);
     await query.focus();
-    await expect(query).toHaveCSS("outline-style", "none");
+    await expect(query).toHaveCSS("outline-color", "rgba(0, 0, 0, 0)");
     await expect(page.locator(".library-search-form")).toHaveCSS(
       "outline-style",
       "none",
