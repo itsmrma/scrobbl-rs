@@ -166,6 +166,7 @@ test("Slice 2: keyboard-safe Toasts (region, pause on hover/focus, focus restora
   // Manual dismiss of a focused toast with another toast remaining moves focus to the next toast
   await page.getByLabel("Instance name").fill("Toast one");
   await saveBtn.click();
+  await expect(page.locator(".toast")).toHaveCount(1);
   await page.clock.runFor(500);
   await page.getByLabel("Instance name").fill("Toast two");
   await saveBtn.click();

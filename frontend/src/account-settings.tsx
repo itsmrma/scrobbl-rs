@@ -15,7 +15,12 @@ import {
 } from "./ui";
 import { PasswordFeedback, passwordChecks } from "./account";
 import { LifecycleScreen } from "./lifecycle-screen";
-import { describeIds, FieldError, useFormValidation } from "./validation";
+import {
+  confirmCustomMessage,
+  describeIds,
+  FieldError,
+  useFormValidation,
+} from "./validation";
 
 function useAccount() {
   return useLoad(api.account, "account", true, undefined, true);
@@ -212,10 +217,6 @@ export function AccountSettings() {
   const passwordValidation = useFormValidation<
     "current" | "password" | "confirmation"
   >();
-  const confirmCustomMessage = (nextConfirm: string, nextPassword: string) =>
-    nextConfirm && nextConfirm !== nextPassword
-      ? "The passwords do not match."
-      : "";
   const initialized = useRef(false);
   useLayoutEffect(() => {
     if (profile.data && !initialized.current) {

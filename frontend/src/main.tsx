@@ -373,8 +373,8 @@ function Shell({
           <aside
             ref={sidebar}
             inert={mobile && !mobileOpen}
-            role={mobile ? "dialog" : undefined}
-            aria-modal={mobile ? true : undefined}
+            role={mobile && mobileOpen ? "dialog" : undefined}
+            aria-modal={mobile && mobileOpen ? true : undefined}
             className="sidebar"
             id="navigation-panel"
           >

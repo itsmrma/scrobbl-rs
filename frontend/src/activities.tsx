@@ -1226,7 +1226,7 @@ export function Activities({
                       Previous errors
                     </button>
                     <button
-                      type="submit"
+                      type="button"
                       className="secondary"
                       disabled={(issuesPage + 1) * 100 >= job.invalid}
                       onClick={() => setIssuesPage((p) => p + 1)}

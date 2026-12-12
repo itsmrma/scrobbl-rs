@@ -127,7 +127,7 @@ export function NameGroup({ kind, id }: { kind: string; id: string }) {
               Page {page} of {Math.max(1, Math.ceil(result.data.total / 24))}
             </span>
             <button
-              type="submit"
+              type="button"
               className="secondary"
               disabled={busy || page * 24 >= result.data.total}
               onClick={() => {

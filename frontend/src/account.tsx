@@ -3,7 +3,12 @@ import type { FocusEvent } from "react";
 import { api, setCsrf } from "./api";
 import { useAppearance } from "./preferences";
 import { ErrorText, Icon, Wordmark } from "./ui";
-import { describeIds, FieldError, useFormValidation } from "./validation";
+import {
+  confirmCustomMessage,
+  describeIds,
+  FieldError,
+  useFormValidation,
+} from "./validation";
 
 export function passwordChecks(password: string, username = "") {
   const compact = password.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
@@ -236,10 +241,6 @@ export function Auth({
     "username" | "password" | "confirmation"
   >();
   const valid = passwordChecks(password, username).every((c) => c.met);
-  const confirmCustomMessage = (nextConfirm: string, nextPassword: string) =>
-    nextConfirm && nextConfirm !== nextPassword
-      ? "The passwords do not match."
-      : "";
   return (
     <div className="auth-layout">
       <div className="auth-story">

@@ -769,7 +769,7 @@ textarea[aria-invalid="true"]:focus-visible {
 
 .field-error {
   color: var(--danger);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 500;
 }
 

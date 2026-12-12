@@ -96,6 +96,15 @@ export function useFormValidation<K extends string>() {
   };
 }
 
+export function confirmCustomMessage(
+  nextConfirm: string,
+  nextPassword: string,
+): string {
+  return nextConfirm && nextConfirm !== nextPassword
+    ? "The passwords do not match."
+    : "";
+}
+
 export function FieldError({ id, error }: { id: string; error?: string }) {
   return error ? (
     <small id={id} className="field-error">

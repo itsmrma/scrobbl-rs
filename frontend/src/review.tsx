@@ -171,7 +171,7 @@ function Trash({
               </button>
               <span>Page {page + 1}</span>
               <button
-                type="submit"
+                type="button"
                 className="secondary"
                 disabled={busy || (page + 1) * 50 >= result.data.total}
                 onClick={() => setPage((p) => p + 1)}
@@ -611,7 +611,7 @@ export function ReviewPage({
                 </button>
                 <span>Page {page + 1}</span>
                 <button
-                  type="submit"
+                  type="button"
                   className="secondary"
                   disabled={busy || (page + 1) * 50 >= result.data.total}
                   onClick={() => setPage((p) => p + 1)}
@@ -666,7 +666,7 @@ export function ReviewPage({
                         </button>
                         <span>Page {decisionsPage + 1}</span>
                         <button
-                          type="submit"
+                          type="button"
                           className="secondary"
                           disabled={
                             busy ||

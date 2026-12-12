@@ -40,6 +40,8 @@ const isolatedFiles = [
   "tests/forms-a11y.spec.cjs",
   "tests/forced-colors-and-motion.spec.cjs",
   "tests/modal-hardening.spec.cjs",
+  "tests/web-platform-315.spec.cjs",
+  "tests/web-platform-319.spec.cjs",
 ];
 
 console.log("==> Running serial journey suite (workers: 1)...");
