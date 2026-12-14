@@ -391,15 +391,17 @@ async fn icons_font() -> impl IntoResponse {
         include_bytes!("../static/dist/material-icons.woff2").as_slice(),
     )
 }
-pub(crate) fn apply_security_headers(headers: &mut HeaderMap, secure_cookies: bool) {
+pub(crate) fn apply_security_headers_with_csp(
+    headers: &mut HeaderMap,
+    secure_cookies: bool,
+    csp: &'static str,
+) {
     if !headers.contains_key(header::CACHE_CONTROL) {
         headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     }
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(
-            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob:; object-src 'none'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
-        ),
+        HeaderValue::from_static(csp),
     );
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
@@ -412,7 +414,11 @@ pub(crate) fn apply_security_headers(headers: &mut HeaderMap, secure_cookies: bo
     headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     headers.insert(
         axum::http::HeaderName::from_static("permissions-policy"),
-        HeaderValue::from_static("camera=(), microphone=(), geolocation=(), interest-cohort=()"),
+        HeaderValue::from_static("camera=(), microphone=(), geolocation=()"),
+    );
+    headers.insert(
+        axum::http::HeaderName::from_static("cross-origin-opener-policy"),
+        HeaderValue::from_static("same-origin-allow-popups"),
     );
     headers.insert(
         axum::http::HeaderName::from_static("cross-origin-resource-policy"),
@@ -424,6 +430,14 @@ pub(crate) fn apply_security_headers(headers: &mut HeaderMap, secure_cookies: bo
             HeaderValue::from_static("max-age=63072000; includeSubDomains"),
         );
     }
+}
+
+pub(crate) fn apply_security_headers(headers: &mut HeaderMap, secure_cookies: bool) {
+    apply_security_headers_with_csp(
+        headers,
+        secure_cookies,
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob:; object-src 'none'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+    );
 }
 
 fn finish_security_response(mut response: Response, secure_cookies: bool) -> Response {
@@ -496,7 +510,16 @@ async fn security(State(state): State<AppState>, request: Request<Body>, next: N
             secure_cookies,
         );
     }
-    finish_security_response(next.run(request).await, secure_cookies)
+    let is_oauth_popup_return = request.uri().path() == "/auth/spotify/callback"
+        || request.uri().path().starts_with("/spotify/connect-result/");
+    let mut response = finish_security_response(next.run(request).await, secure_cookies);
+    if is_oauth_popup_return {
+        response.headers_mut().insert(
+            axum::http::HeaderName::from_static("cross-origin-opener-policy"),
+            HeaderValue::from_static("unsafe-none"),
+        );
+    }
+    response
 }
 pub use crate::consultation::Filters;
 use crate::consultation::selection_at;

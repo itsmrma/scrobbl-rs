@@ -19,7 +19,7 @@ type Tile = {
 export function collageTiles(items: Ranking[], byTime: boolean): Tile[] {
   const weight = (item: Ranking) =>
     Math.max(1, byTime ? item.listened_ms : item.plays);
-  const rows = [...items].sort((a, b) => weight(b) - weight(a));
+  const rows = items.toSorted((a, b) => weight(b) - weight(a));
   function partition(
     rows: Ranking[],
     x: number,
@@ -258,6 +258,7 @@ export function Collage({
           </Select>
         </label>
         <button
+          type="button"
           className="secondary"
           disabled={busy || !tiles.length}
           onClick={download}

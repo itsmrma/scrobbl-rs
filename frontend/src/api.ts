@@ -135,7 +135,10 @@ export async function downloadArtwork(path: string): Promise<Blob> {
   }
 }
 
-type RequestOptions = RequestInit & { notifyDataChanged?: boolean };
+type RequestOptions = RequestInit & {
+  notifyDataChanged?: boolean;
+  priority?: "high" | "low" | "auto";
+};
 
 async function request<T>(
   path: string,
@@ -302,7 +305,11 @@ export const api = {
   application: () => request<ApplicationInfo>("/api/v1/application"),
   onThisDay: () => request<OnThisDay>("/api/v1/on-this-day"),
   topRated: () => request<TopRated>("/api/v1/top-rated"),
-  updateStatus: () => request<UpdateStatus>("/api/v1/application/update"),
+  updateStatus: (options?: RequestOptions) =>
+    request<UpdateStatus>("/api/v1/application/update", {
+      priority: "low",
+      ...options,
+    }),
   checkUpdate: () => post<UpdateStatus>("/api/v1/application/update/check"),
   controlApplication: (action: "restart" | "stop") =>
     post("/api/v1/application", { action, confirmed: true }),
@@ -518,7 +525,8 @@ export const api = {
     }),
   askSql: (payload: AskSqlRequest) =>
     post<AskResponse>("/api/v1/ask/sql", payload),
-  spotify: () => request<SpotifyStatus>("/api/spotify/status"),
+  spotify: (options?: RequestOptions) =>
+    request<SpotifyStatus>("/api/spotify/status", options),
   saveSpotifyIntervals: (intervals: SpotifyIntervals) =>
     post<SpotifyIntervals>("/api/spotify/intervals", intervals),
   nowPlaying: () => request<NowPlaying | null>("/api/spotify/now-playing"),
@@ -558,9 +566,10 @@ export const api = {
     post<{ ok: boolean }>("/api/v1/recovery/reset", { confirm: true }),
   importSpotify: (form: FormData) =>
     post<ImportResponse>("/api/import/spotify", form),
-  activities: (page = 0, kind = "") =>
+  activities: (page = 0, kind = "", options?: RequestOptions) =>
     request<Activity[]>(
       `/api/v1/activities${page || kind ? `?page=${page}&kind=${encodeURIComponent(kind)}` : ""}`,
+      options,
     ),
   activity: (id: string, issuesPage = 0) =>
     request<ActivityDetail>(

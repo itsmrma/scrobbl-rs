@@ -39,6 +39,7 @@ function Stars({
       <div className="rating-options">
         <div
           className="rating-stars"
+          role="group"
           aria-label="Star rating"
           onPointerLeave={() => setPreview(null)}
         >
@@ -360,7 +361,11 @@ export function MusicEdit({ kind, id }: { kind: Kind; id: string }) {
               <Stars value={rating} change={setRating} disabled={busy} />
               <ErrorText>{error}</ErrorText>
               <div className="connection-actions">
-                <button className="btn btn-primary primary" disabled={busy}>
+                <button
+                  type="submit"
+                  className="btn btn-primary primary"
+                  disabled={busy}
+                >
                   {busy ? "Saving…" : "Save details"}
                 </button>
                 <Link
@@ -478,6 +483,7 @@ export function MusicEdit({ kind, id }: { kind: Kind; id: string }) {
                 </label>
                 <div className="connection-actions">
                   <button
+                    type="submit"
                     className="btn btn-primary primary"
                     disabled={busy || (!file && !url)}
                   >

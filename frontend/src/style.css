@@ -135,10 +135,13 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-sans);
-  font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+}
+
+body {
+  font-size: 0.875rem;
 }
 
 #root {
@@ -161,21 +164,21 @@ h4 {
 }
 
 h1 {
-  font-size: clamp(28px, 3vw, 40px);
+  font-size: clamp(1.75rem, 1.2rem + 1.5vw, 2.5rem);
   letter-spacing: -0.035em;
 }
 
 h2 {
-  font-size: 20px;
+  font-size: 1.25rem;
   letter-spacing: -0.01em;
 }
 
 h3 {
-  font-size: 16px;
+  font-size: 1rem;
 }
 
 h4 {
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 
 p {
@@ -187,7 +190,7 @@ small,
 .subtle,
 .field-hint {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 0.75rem;
   line-height: 1.45;
 }
 
@@ -204,7 +207,7 @@ code {
   border-radius: var(--radius-xs);
   background: var(--surface-raised);
   border: 1px solid var(--border);
-  font-size: 12px;
+  font-size: 0.75rem;
   overflow-wrap: anywhere;
 }
 
@@ -223,7 +226,8 @@ a:hover {
 }
 
 a:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   border-radius: var(--radius-xs);
   box-shadow:
     0 0 0 2px var(--bg),
@@ -240,7 +244,7 @@ a:focus-visible {
   align-items: baseline;
   font-family: var(--font-display);
   font-weight: 600;
-  font-size: 20px;
+  font-size: 1.25rem;
   letter-spacing: -0.035em;
   color: var(--text);
 }
@@ -252,7 +256,7 @@ a:focus-visible {
 .sidebar-section-label {
   margin: 0;
   padding: 4px 12px;
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 600;
   color: var(--muted);
 }
@@ -264,7 +268,7 @@ a:focus-visible {
   font-family: "Material Icons Outlined";
   font-weight: normal;
   font-style: normal;
-  font-size: 20px;
+  font-size: 1.25rem;
   line-height: 1;
   letter-spacing: normal;
   text-transform: none;
@@ -287,7 +291,7 @@ a:focus-visible {
   padding: 0;
   margin: -1px;
   overflow: hidden;
-  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
   white-space: nowrap;
   border: 0;
 }
@@ -449,9 +453,17 @@ dialog {
     scroll-behavior: auto !important;
   }
 
-  .skeleton-block::after {
+  .skeleton-block,
+  .skeleton-block::after,
+  .loading-dots span {
     animation-name: none !important;
     animation-duration: 0s !important;
+  }
+
+  .spinner-dot,
+  .connect-spinner,
+  .lifecycle-loader .material-icons-outlined {
+    animation-duration: 6s !important;
   }
 }
 
@@ -478,7 +490,7 @@ a.button {
   background: var(--surface-raised);
   color: var(--text);
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
   line-height: 1.2;
   text-decoration: none;
@@ -519,7 +531,8 @@ button:focus-visible,
 .btn:focus-visible,
 a.button:focus-visible,
 summary:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   box-shadow:
     0 0 0 2px var(--bg),
     0 0 0 4px var(--focus);
@@ -583,7 +596,7 @@ a.button.secondary,
   min-height: 44px;
   padding: 8px 14px;
   border-radius: var(--radius-control);
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
 }
 
@@ -671,7 +684,7 @@ label {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
   color: var(--text);
   min-width: 0;
@@ -700,7 +713,7 @@ textarea {
   background: var(--surface-raised);
   color: var(--text);
   font-family: var(--font-sans);
-  font-size: 14px;
+  font-size: 0.875rem;
   line-height: 1.4;
   transition:
     border-color var(--motion-fast) var(--ease-out),
@@ -714,9 +727,50 @@ textarea {
 
 input:not([type="checkbox"]):not([type="radio"]):focus-visible,
 textarea:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   border-color: var(--focus);
   box-shadow: 0 0 0 2px color-mix(in oklab, var(--focus) 28%, transparent);
+}
+
+input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not(
+    [type="file"]
+  ):user-invalid,
+input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not(
+    [type="file"]
+  )[aria-invalid="true"],
+textarea:user-invalid,
+textarea[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not(
+    [type="file"]
+  ):user-invalid:focus-visible,
+input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not(
+    [type="file"]
+  )[aria-invalid="true"]:focus-visible,
+textarea:user-invalid:focus-visible,
+textarea[aria-invalid="true"]:focus-visible {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--danger) 28%, transparent);
+}
+
+.password-field:has(input:user-invalid),
+.password-field:has(input[aria-invalid="true"]) {
+  border-color: var(--danger);
+}
+
+.password-field:has(input:user-invalid):has(input:focus-visible),
+.password-field:has(input[aria-invalid="true"]):has(input:focus-visible) {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--danger) 28%, transparent);
+}
+
+.field-error {
+  color: var(--danger);
+  font-size: 0.75rem;
+  font-weight: 500;
 }
 
 input[readonly] {
@@ -724,7 +778,7 @@ input[readonly] {
 }
 
 input[type="file"] {
-  font-size: 13px;
+  font-size: 0.8125rem;
   color: var(--muted);
   max-width: 100%;
 }
@@ -780,7 +834,8 @@ input[type="checkbox"]:not(.switch):hover:not(:disabled) {
 }
 
 input[type="checkbox"]:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   box-shadow:
     0 0 0 2px var(--bg),
     0 0 0 4px var(--focus);
@@ -832,7 +887,8 @@ input[type="radio"]:hover:not(:disabled) {
 }
 
 input[type="radio"]:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   box-shadow:
     0 0 0 2px var(--bg),
     0 0 0 4px var(--focus);
@@ -901,7 +957,7 @@ label.switch-field > span {
 
 label.switch-field small {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 400;
 }
 
@@ -936,7 +992,7 @@ fieldset {
 
 legend {
   padding: 0 6px;
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 600;
   color: var(--muted);
 }
@@ -989,6 +1045,7 @@ input.select-search {
   position: fixed;
   z-index: 950;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 5px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-strong);
@@ -1005,7 +1062,7 @@ input.select-search {
   padding: 8px 10px;
   border-radius: var(--radius-sm);
   color: var(--text);
-  font-size: 13px;
+  font-size: 0.8125rem;
   cursor: pointer;
   transition: background-color var(--motion-fast) var(--ease-out);
 }
@@ -1026,7 +1083,7 @@ input.select-search {
 .select-empty {
   padding: 10px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 /* Segmented Control (44px touch targets, zero fluorescent outline) */
@@ -1055,10 +1112,9 @@ input.select-search {
   background: transparent;
   color: var(--muted);
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
   cursor: pointer;
-  outline: none;
   transition:
     background-color var(--motion-fast) var(--ease-out),
     color var(--motion-fast) var(--ease-out),
@@ -1085,11 +1141,11 @@ input.select-search {
   color: var(--text);
   border-color: var(--border-strong);
   box-shadow: var(--shadow-sm);
-  outline: none;
 }
 
 .segmented-option:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   box-shadow:
     0 0 0 2px var(--bg),
     0 0 0 4px var(--focus);
@@ -1170,7 +1226,7 @@ input.select-search {
   background: var(--surface-raised);
   border: 1px solid var(--border);
   color: var(--text);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 600;
   line-height: 1.3;
 }
@@ -1215,7 +1271,7 @@ div.warning {
   background: var(--warning-surface);
   border: 1px solid color-mix(in oklab, var(--warning) 35%, var(--border));
   color: var(--text);
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 p.warning:empty {
@@ -1229,7 +1285,7 @@ p.warning:empty {
   background: var(--danger-surface);
   border: 1px solid color-mix(in oklab, var(--danger) 40%, var(--border));
   color: var(--danger);
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 500;
 }
 
@@ -1241,7 +1297,7 @@ p.warning:empty {
 /* Modals & Dialogs */
 dialog,
 dialog.modal {
-  width: min(640px, calc(100vw - 28px));
+  width: min(640px, calc(100dvw - 28px));
   max-height: calc(100dvh - 32px);
   margin: auto;
   padding: 24px;
@@ -1259,10 +1315,14 @@ dialog[open] {
   align-content: start;
 }
 
-dialog > #dialog-title {
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog > .dialog-title {
   padding-bottom: 12px;
   border-bottom: 1px solid var(--row-border);
-  font-size: 20px;
+  font-size: 1.25rem;
 }
 
 dialog form {
@@ -1279,7 +1339,7 @@ dialog form {
 
 dialog.image-picker-dialog,
 dialog.widget-catalog-dialog {
-  width: min(820px, calc(100vw - 28px));
+  width: min(820px, calc(100dvw - 28px));
 }
 
 .unavailable-artwork-page {
@@ -1424,7 +1484,7 @@ dialog.widget-catalog-dialog {
 }
 
 .unavailable-artwork-saved-badge .material-icons-outlined {
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 
 .unavailable-artwork-name {
@@ -1463,7 +1523,7 @@ dialog.widget-catalog-dialog {
 }
 
 .unavailable-artwork-empty .material-icons-outlined {
-  font-size: 36px;
+  font-size: 2.25rem;
   color: var(--success, #22c55e);
 }
 
@@ -1500,6 +1560,8 @@ dialog.widget-catalog-dialog {
 }
 
 dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
   background: rgb(19 21 27 / 74%);
   backdrop-filter: blur(4px);
 }
@@ -1550,7 +1612,7 @@ dialog::backdrop {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  width: min(400px, calc(100vw - 28px));
+  width: min(400px, calc(100dvw - 28px));
   pointer-events: none;
 }
 
@@ -1582,6 +1644,11 @@ dialog::backdrop {
   background: var(--accent);
   transform-origin: left center;
   animation: toast-progress 5s linear forwards;
+}
+
+.toast:hover .toast-time,
+.toast:focus-within .toast-time {
+  animation-play-state: paused;
 }
 
 .toast.error .toast-time {
@@ -1675,6 +1742,17 @@ progress::-moz-progress-bar {
   background: var(--bg);
 }
 
+dialog.lifecycle-screen {
+  max-width: none;
+  max-height: none;
+  height: 100dvh;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  align-content: center;
+}
+
 .startup-card,
 .lifecycle-card {
   width: min(560px, 100%);
@@ -1710,7 +1788,7 @@ progress::-moz-progress-bar {
   background: var(--surface-raised);
   border: 1px solid var(--border);
   color: var(--muted);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 600;
 }
 
@@ -1727,7 +1805,7 @@ progress::-moz-progress-bar {
 }
 
 .lifecycle-loader .material-icons-outlined {
-  font-size: 16px;
+  font-size: 1rem;
   animation: spin 1.2s linear infinite;
 }
 
@@ -1738,14 +1816,14 @@ progress::-moz-progress-bar {
 
 .startup-hero h1,
 .lifecycle-card h1 {
-  font-size: clamp(28px, 3vw, 40px);
+  font-size: clamp(1.75rem, 1.2rem + 1.5vw, 2.5rem);
 }
 
 .startup-subtitle,
 .lifecycle-status,
 .lifecycle-details {
   color: var(--muted);
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 
 .lifecycle-status {
@@ -1754,7 +1832,7 @@ progress::-moz-progress-bar {
 }
 
 .lifecycle-subtext {
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--muted);
 }
 
@@ -1825,11 +1903,11 @@ progress::-moz-progress-bar {
 }
 
 .startup-stage-copy strong {
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .startup-stage-copy small {
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .startup-footer,
@@ -1841,7 +1919,7 @@ progress::-moz-progress-bar {
   flex-wrap: wrap;
   padding-top: 12px;
   border-top: 1px solid var(--border);
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--muted);
 }
 
@@ -1873,12 +1951,12 @@ progress::-moz-progress-bar {
 }
 
 .auth-story h1 {
-  font-size: clamp(28px, 3vw, 40px);
+  font-size: clamp(1.75rem, 1.2rem + 1.5vw, 2.5rem);
   max-width: 18ch;
 }
 
 .auth-story p {
-  font-size: 15px;
+  font-size: 0.9375rem;
   color: var(--muted);
   max-width: 48ch;
 }
@@ -1889,7 +1967,7 @@ progress::-moz-progress-bar {
   display: grid;
   gap: 8px;
   color: var(--muted);
-  font-size: 14px;
+  font-size: 0.875rem;
   max-width: 48ch;
 }
 
@@ -1926,6 +2004,8 @@ progress::-moz-progress-bar {
 }
 
 .password-field:has(input:focus-visible) {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   border-color: var(--focus);
   box-shadow: 0 0 0 2px color-mix(in oklab, var(--focus) 28%, transparent);
 }
@@ -1979,7 +2059,7 @@ progress::-moz-progress-bar {
 }
 
 .password-guidance li .material-icons-outlined {
-  font-size: 18px;
+  font-size: 1.125rem;
 }
 
 .password-guidance li.requirement-met {
@@ -1996,7 +2076,7 @@ progress::-moz-progress-bar {
 }
 
 .password-match .material-icons-outlined {
-  font-size: 18px;
+  font-size: 1.125rem;
   flex-shrink: 0;
 }
 
@@ -2036,6 +2116,7 @@ progress::-moz-progress-bar {
   border-right: 1px solid var(--border);
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior: contain;
   transition:
     width var(--motion-view) var(--ease-out),
     transform var(--motion-view) var(--ease-out);
@@ -2073,13 +2154,13 @@ progress::-moz-progress-bar {
   padding: 4px 10px 0;
 }
 
-.sidebar nav[aria-label="Main navigation"] {
+.sidebar nav[aria-label="Main"] {
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
-.sidebar nav[aria-label="Main navigation"] a {
+.sidebar nav[aria-label="Main"] a {
   position: relative;
   display: flex;
   align-items: center;
@@ -2098,17 +2179,17 @@ progress::-moz-progress-bar {
     transform var(--motion-fast) var(--ease-out);
 }
 
-.sidebar nav[aria-label="Main navigation"] a:hover {
+.sidebar nav[aria-label="Main"] a:hover {
   background: var(--row-bg);
   color: var(--text);
 }
 
-.sidebar nav[aria-label="Main navigation"] a:active,
+.sidebar nav[aria-label="Main"] a:active,
 .sidebar button:active:not(:disabled) {
   transform: scale(0.98);
 }
 
-.sidebar nav[aria-label="Main navigation"] a:active {
+.sidebar nav[aria-label="Main"] a:active {
   background: var(--surface-raised);
 }
 
@@ -2120,7 +2201,7 @@ progress::-moz-progress-bar {
     transform var(--motion-fast) var(--ease-out);
 }
 
-.sidebar nav[aria-label="Main navigation"] a.active {
+.sidebar nav[aria-label="Main"] a.active {
   background: var(--surface-raised);
   color: var(--text);
   border-color: var(--row-border);
@@ -2150,7 +2231,7 @@ progress::-moz-progress-bar {
   gap: 8px;
 }
 
-.app-layout.collapsed .sidebar nav[aria-label="Main navigation"] a {
+.app-layout.collapsed .sidebar nav[aria-label="Main"] a {
   justify-content: center;
   padding: 8px;
 }
@@ -2172,7 +2253,13 @@ progress::-moz-progress-bar {
   background: color-mix(in oklab, var(--accent) 45%, transparent);
 }
 
-.sidebar-resizer:focus-visible,
+.sidebar-resizer:focus-visible {
+  transition-delay: 0ms;
+  background: color-mix(in oklab, var(--accent) 45%, transparent);
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+}
+
 .sidebar-resizer:active {
   transition-delay: 0ms;
   background: color-mix(in oklab, var(--accent) 45%, transparent);
@@ -2243,7 +2330,7 @@ progress::-moz-progress-bar {
 }
 
 .sidebar-now.artwork-expanded .playback-copy > a {
-  font-size: 16px;
+  font-size: 1rem;
 }
 
 .playback-copy {
@@ -2265,7 +2352,7 @@ progress::-moz-progress-bar {
 }
 
 .playback-copy > span {
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2283,7 +2370,7 @@ progress::-moz-progress-bar {
   align-items: center;
   justify-content: space-between;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 0.6875rem;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
@@ -2315,7 +2402,7 @@ progress::-moz-progress-bar {
 }
 
 .topbar-breadcrumb {
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
   color: var(--muted);
   overflow: hidden;
@@ -2348,7 +2435,7 @@ progress::-moz-progress-bar {
   background: color-mix(in oklab, var(--accent) 14%, var(--surface-raised));
   border: 1px solid color-mix(in oklab, var(--accent) 45%, var(--border-strong));
   color: var(--text);
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   text-decoration: none;
@@ -2390,7 +2477,7 @@ progress::-moz-progress-bar {
 
 .page-heading p {
   color: var(--muted);
-  font-size: 14px;
+  font-size: 0.875rem;
   overflow-wrap: anywhere;
 }
 
@@ -2407,7 +2494,7 @@ footer {
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  font-size: 13px;
+  font-size: 0.8125rem;
   color: var(--muted);
 }
 
@@ -2433,7 +2520,7 @@ footer {
   background: var(--accent);
   color: var(--accent-ink);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 600;
   display: inline-flex;
   align-items: center;
@@ -2457,6 +2544,7 @@ footer {
   margin: 0;
   inset: auto;
   padding: 14px;
+  overscroll-behavior: contain;
   border-radius: var(--radius-lg);
   border: 1px solid var(--border-strong);
   background: var(--surface-overlay);
@@ -2466,7 +2554,7 @@ footer {
 
 .activity-menu {
   position: fixed;
-  width: min(380px, calc(100vw - 28px));
+  width: min(380px, calc(100dvw - 28px));
   overflow-y: auto;
 }
 
@@ -2484,7 +2572,7 @@ footer {
   position: fixed;
   top: 64px;
   right: 16px;
-  width: min(260px, calc(100vw - 28px));
+  width: min(260px, calc(100dvw - 28px));
 }
 
 .activity-menu-heading,
@@ -2503,7 +2591,7 @@ footer {
 .activity-menu-empty {
   margin: 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .account-menu-heading {
@@ -2524,7 +2612,7 @@ footer {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
   text-decoration: none;
 }
@@ -2541,7 +2629,7 @@ footer {
 
 .activity-menu-empty {
   color: var(--muted);
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .sidebar-job {
@@ -2594,7 +2682,7 @@ footer {
   color: var(--text);
   text-decoration: none;
   font-weight: 500;
-  font-size: 13px;
+  font-size: 0.8125rem;
   transition:
     background-color var(--motion-fast) var(--ease-out),
     transform var(--motion-fast) var(--ease-out);
@@ -2759,7 +2847,7 @@ footer {
 
 .image-credits {
   position: fixed;
-  width: min(352px, calc(100vw - 28px));
+  width: min(352px, calc(100dvw - 28px));
   display: none;
   flex-direction: column;
   gap: 8px;
@@ -2784,7 +2872,7 @@ footer {
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .image-credit-link {
@@ -2794,7 +2882,7 @@ footer {
 }
 
 dialog.artwork-lightbox {
-  width: min(760px, calc(100vw - 28px));
+  width: min(760px, calc(100dvw - 28px));
   padding: 16px;
   background: var(--surface-overlay);
   border: 1px solid var(--border-strong);
@@ -2874,6 +2962,23 @@ dialog.artwork-lightbox {
   }
 }
 
+/* Defer off-screen layout/paint for below-the-fold rows while preserving
+   scrollbar stability and sequential keyboard reachability. */
+.listens-list > .listen-row:nth-child(n + 12) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 84px;
+}
+
+.ranking-list > .ranking-row:nth-child(n + 12) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 76px;
+}
+
+.activities-list > .activity-row:nth-child(n + 12) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 96px;
+}
+
 /* Listen Rows */
 /* Every grid that places the cover sizes its first column with this same
    variable, so the artwork can never overlap the title next to it. */
@@ -2909,12 +3014,12 @@ dialog.artwork-lightbox {
 }
 
 .listen-row .listen-heading > a {
-  font-size: clamp(13px, calc(var(--listen-cover-size, 44px) * 0.25), 16px);
+  font-size: clamp(0.8125rem, calc(var(--listen-cover-size, 44px) * 0.25), 1rem);
   line-height: 1.35;
 }
 
 .listen-row .listen-artists {
-  font-size: clamp(11px, calc(var(--listen-cover-size, 44px) * 0.19), 13px);
+  font-size: clamp(0.6875rem, calc(var(--listen-cover-size, 44px) * 0.19), 0.8125rem);
 }
 
 .listen-title {
@@ -2954,7 +3059,7 @@ dialog.artwork-lightbox {
 
 .listen-album {
   min-width: 0;
-  font-size: 13px;
+  font-size: 0.8125rem;
   color: var(--muted);
   overflow-wrap: anywhere;
 }
@@ -2962,7 +3067,7 @@ dialog.artwork-lightbox {
 .listen-date {
   display: grid;
   gap: 1px;
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-variant-numeric: tabular-nums;
   min-width: 0;
 }
@@ -2973,7 +3078,7 @@ dialog.artwork-lightbox {
   text-align: right;
   justify-items: end;
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -3154,13 +3259,13 @@ dialog.artwork-lightbox {
 }
 
 .listen-details dt {
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--muted);
 }
 
 .listen-details dd {
   margin: 2px 0 0;
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
@@ -3187,7 +3292,7 @@ dialog.artwork-lightbox {
 }
 
 .review-indicator .material-icons-outlined {
-  font-size: 16px;
+  font-size: 1rem;
 }
 
 .review-indicator [role="tooltip"] {
@@ -3201,12 +3306,12 @@ dialog.artwork-lightbox {
   border-radius: 6px;
   background: var(--surface-raised);
   color: var(--text);
-  font-size: 12px;
+  font-size: 0.75rem;
   visibility: hidden;
 }
 
-.review-indicator:hover [role="tooltip"],
-.review-indicator:focus-within [role="tooltip"] {
+.review-indicator:not(.is-dismissed):hover [role="tooltip"],
+.review-indicator:not(.is-dismissed):focus-within [role="tooltip"] {
   visibility: visible;
 }
 
@@ -3234,7 +3339,7 @@ dialog.artwork-lightbox {
 
 .rank-number {
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
@@ -3307,7 +3412,7 @@ dialog.artwork-lightbox {
   white-space: nowrap;
   justify-content: flex-end;
   gap: 6px;
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .rank-plays,
@@ -3317,7 +3422,7 @@ dialog.artwork-lightbox {
 
 .time-composition {
   display: block;
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
@@ -3383,7 +3488,7 @@ dialog.artwork-lightbox {
   background: rgb(19 21 27 / 84%);
   color: #f2f3f7;
   border: 1px solid var(--border-strong);
-  font-size: 11px;
+  font-size: 0.6875rem;
   text-align: center;
 }
 
@@ -3391,14 +3496,14 @@ dialog.artwork-lightbox {
   justify-items: start;
   text-align: left;
   margin-top: auto;
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .music-card .rank-metrics {
   flex-wrap: wrap;
   white-space: normal;
   justify-content: flex-start;
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 /* Rankings Toolbar, Categories & Pagination */
@@ -3448,7 +3553,7 @@ dialog.artwork-lightbox {
   align-items: center;
   gap: 4px;
   min-height: 44px;
-  font-size: 13px;
+  font-size: 0.8125rem;
   color: var(--muted);
 }
 
@@ -3462,7 +3567,7 @@ dialog.artwork-lightbox {
 
 .result-count {
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 0.8125rem;
   color: var(--muted);
 }
 
@@ -3552,7 +3657,7 @@ dialog.artwork-lightbox {
 .card-size-control output {
   min-width: 58px;
   text-align: center;
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
 }
 
@@ -3586,13 +3691,13 @@ dialog.artwork-lightbox {
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-variant-numeric: tabular-nums;
 }
 
 .pagination-summary {
   color: var(--muted);
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -3613,7 +3718,7 @@ dialog.artwork-lightbox {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
   color: var(--text);
 }
@@ -3667,7 +3772,7 @@ dialog.artwork-lightbox {
   background: var(--surface-raised);
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 600;
   line-height: 1;
   display: inline-flex;
@@ -3691,7 +3796,7 @@ dialog.artwork-lightbox {
   background: var(--surface-overlay);
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-md);
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 400;
   color: var(--text);
 }
@@ -3713,14 +3818,14 @@ dialog.artwork-lightbox {
 }
 
 .time-explanation-breakdown dt {
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 600;
   color: var(--muted);
 }
 
 .time-explanation-breakdown dd {
   margin: 0;
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
   color: var(--text);
 }
@@ -3731,7 +3836,7 @@ dialog.artwork-lightbox {
 .music-heading {
   --music-header-scale: 1;
   --music-mobile-cover-scale: 1;
-  --music-h1-size: calc(clamp(28px, 3vw, 40px) * var(--music-header-scale));
+  --music-h1-size: calc(clamp(1.75rem, 1.2rem + 1.5vw, 2.5rem) * var(--music-header-scale));
   display: grid;
   grid-template-columns: var(--music-artwork-size, 220px) minmax(0, 1fr);
   gap: 24px;
@@ -3768,7 +3873,7 @@ dialog.artwork-lightbox {
   }
 
   .music-heading[data-header-size="small"] .music-rank {
-    font-size: 14px;
+    font-size: 0.875rem;
   }
 
   .music-heading[data-header-size="small"] :is(.star-button, .rating-clear) {
@@ -3780,7 +3885,7 @@ dialog.artwork-lightbox {
 
   .music-heading[data-header-size="small"] .star-button .material-icons,
   .music-heading[data-header-size="small"] .rating-clear .material-icons {
-    font-size: 17px;
+    font-size: 1.0625rem;
   }
 
   .music-heading[data-header-size="small"] .music-personal .rating-stars {
@@ -3791,7 +3896,7 @@ dialog.artwork-lightbox {
     :is(.music-toolbar :is(.btn, .select-trigger), .music-back) {
     min-height: 30px;
     padding-block: 4px;
-    font-size: 13px;
+    font-size: 0.8125rem;
   }
 
   .music-heading[data-header-size="small"] .music-personal-pending {
@@ -3844,7 +3949,7 @@ dialog.artwork-lightbox {
 .music-rank {
   margin: 0;
   font-family: var(--font-mono);
-  font-size: calc(20px * var(--music-header-scale, 1));
+  font-size: calc(1.25rem * var(--music-header-scale, 1));
   font-weight: 600;
   line-height: 1;
   color: var(--muted);
@@ -4063,7 +4168,7 @@ dialog.artwork-lightbox {
 
 .original-value {
   overflow-wrap: anywhere;
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .artwork-visual {
@@ -4152,7 +4257,7 @@ dialog.artwork-lightbox {
   border-radius: var(--radius-control);
   background: color-mix(in oklab, var(--accent) 12%, var(--surface-raised));
   border: 1px solid color-mix(in oklab, var(--accent) 42%, var(--border-strong));
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .image-picker-section {
@@ -4193,7 +4298,7 @@ dialog.artwork-lightbox {
   border-radius: var(--radius-control);
   background: var(--row-bg);
   border: 1px solid var(--row-border);
-  font-size: 13px;
+  font-size: 0.8125rem;
   color: var(--muted);
 }
 
@@ -4259,7 +4364,7 @@ dialog.artwork-lightbox {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: 0.8125rem;
   color: var(--muted);
 }
 
@@ -4345,7 +4450,7 @@ dialog.artwork-lightbox {
   border-radius: var(--radius-xs);
   background: var(--accent);
   color: var(--accent-ink);
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 700;
   z-index: 2;
 }
@@ -4406,7 +4511,7 @@ dialog.artwork-lightbox {
   border-radius: var(--radius-xs);
   background: rgb(19 21 27 / 84%);
   color: #f2f3f7;
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 600;
 }
 
@@ -4431,14 +4536,14 @@ dialog.artwork-lightbox {
 }
 
 .image-candidate-meta strong {
-  font-size: 13px;
+  font-size: 0.8125rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .image-candidate-meta small {
-  font-size: 12px;
+  font-size: 0.75rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -4550,7 +4655,7 @@ dialog.artwork-lightbox {
 }
 
 .filter-toggle-label {
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
   color: var(--muted);
 }
@@ -4816,7 +4921,7 @@ dialog.artwork-lightbox {
   padding: 6px 10px;
   border-radius: var(--radius-sm);
   background: var(--surface-raised);
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .search-editions ul {
@@ -4875,7 +4980,7 @@ dialog.artwork-lightbox {
 }
 
 .activities-summary strong {
-  font-size: 20px;
+  font-size: 1.25rem;
   font-family: var(--font-display);
 }
 
@@ -5014,7 +5119,7 @@ dialog.artwork-lightbox {
 
 .activity-results strong {
   font-family: var(--font-display);
-  font-size: 20px;
+  font-size: 1.25rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -5056,8 +5161,9 @@ dialog.artwork-lightbox {
 }
 
 .collection-runs > div {
-  max-height: min(60vh, 520px);
+  max-height: min(60dvh, 520px);
   overflow-y: auto;
+  overscroll-behavior: contain;
   scrollbar-gutter: stable;
   padding: 0 12px 12px;
   display: grid;
@@ -5198,7 +5304,6 @@ dialog.artwork-lightbox {
   border-radius: calc(var(--radius-md) - 3px);
   background: transparent;
   color: var(--muted);
-  outline: none;
 }
 
 .review-views button[aria-pressed="true"],
@@ -5206,7 +5311,15 @@ dialog.artwork-lightbox {
   background: transparent;
   color: var(--text);
   font-weight: 600;
-  outline: none;
+}
+
+.review-views button:focus-visible,
+.review-views .segmented-option:focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  box-shadow:
+    0 0 0 2px var(--bg),
+    0 0 0 4px var(--focus);
 }
 
 .review-views button:enabled:hover,
@@ -5298,7 +5411,7 @@ dialog.artwork-lightbox {
 }
 
 .review-evidence small .material-icons-outlined {
-  font-size: 14px;
+  font-size: 0.875rem;
   margin-right: 4px;
   vertical-align: -2px;
 }
@@ -5325,7 +5438,7 @@ dialog.artwork-lightbox {
 }
 
 .automatic-review > summary h2 {
-  font-size: 14px;
+  font-size: 0.875rem;
   margin: 0;
 }
 
@@ -5349,7 +5462,7 @@ dialog.artwork-lightbox {
 
 .automatic-review-body {
   padding: 0 20px 16px;
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .automatic-review-body > :first-child {
@@ -5382,7 +5495,7 @@ dialog.artwork-lightbox {
   background: var(--success-surface);
   border: 1px solid color-mix(in oklab, var(--success) 38%, var(--border));
   color: var(--text);
-  font-size: 13px;
+  font-size: 0.8125rem;
   line-height: 1.45;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -5522,7 +5635,7 @@ dialog.artwork-lightbox {
   padding: 4px 6px;
   background: rgb(19 21 27 / 76%);
   color: #f2f3f7;
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -5550,7 +5663,7 @@ dialog.artwork-lightbox {
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: baseline;
   gap: 12px;
-  font-size: 13px;
+  font-size: 0.8125rem;
   text-decoration: none;
 }
 
@@ -5600,7 +5713,7 @@ dialog.artwork-lightbox {
   border: 1px solid transparent;
   border-radius: var(--radius-control);
   color: var(--muted);
-  font-size: 14px;
+  font-size: 0.875rem;
   font-weight: 500;
   text-decoration: none;
   transition:
@@ -5611,7 +5724,7 @@ dialog.artwork-lightbox {
 }
 
 .settings-tabs a .material-icons-outlined {
-  font-size: 18px;
+  font-size: 1.125rem;
 }
 
 .settings-tabs a:hover {
@@ -5744,7 +5857,7 @@ dialog.artwork-lightbox {
   padding: 6px 12px;
   border-radius: var(--radius-control);
   font-weight: 600;
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .preview .preview-error {
@@ -5800,14 +5913,14 @@ dialog.artwork-lightbox {
   gap: 4px;
   min-height: 32px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 500;
   text-decoration: none;
   transition: color var(--motion-fast) var(--ease-out);
 }
 
 .text-link .material-icons-outlined {
-  font-size: 16px;
+  font-size: 1rem;
 }
 
 .text-link:hover {
@@ -5833,12 +5946,12 @@ dialog.artwork-lightbox {
 
 .connection-facts dt {
   color: var(--muted);
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .connection-facts dd {
   margin: 0;
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 500;
   text-align: right;
   font-variant-numeric: tabular-nums;
@@ -5848,13 +5961,13 @@ dialog.artwork-lightbox {
 .connection-timing > summary {
   cursor: pointer;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .connection-timing > p {
   margin: 8px 0 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .interval-fields {
@@ -5871,7 +5984,7 @@ dialog.artwork-lightbox {
 
 .application-action h4 {
   margin: 0;
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 
 .application-action p {
@@ -5914,13 +6027,13 @@ dialog.artwork-lightbox {
 }
 
 .connection-identity-copy .connection-title {
-  font-size: 16px;
+  font-size: 1rem;
   font-weight: 600;
   line-height: 1.2;
 }
 
 .connection-identity-copy .connection-collection {
-  font-size: 13px;
+  font-size: 0.8125rem;
   color: var(--muted);
 }
 
@@ -5932,7 +6045,7 @@ dialog.artwork-lightbox {
 }
 
 .connection-badge-copy small {
-  font-size: 11px;
+  font-size: 0.6875rem;
   opacity: 0.85;
 }
 
@@ -5990,7 +6103,7 @@ dialog.artwork-lightbox {
   background: var(--accent);
   color: var(--accent-ink);
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
   display: inline-flex;
   align-items: center;
@@ -6041,7 +6154,7 @@ dialog.artwork-lightbox {
   content: "expand_more" / "";
   margin-left: auto;
   font-family: "Material Icons Outlined";
-  font-size: 20px;
+  font-size: 1.25rem;
   font-weight: normal;
   line-height: 1;
   color: var(--muted);
@@ -6104,14 +6217,14 @@ dialog.artwork-lightbox {
 }
 
 .diagnostics dt {
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--muted);
   font-weight: 500;
 }
 
 .diagnostics dd {
   margin: 0;
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
@@ -6127,7 +6240,7 @@ dialog.artwork-lightbox {
   border-radius: var(--radius-md);
   background: var(--warning-surface);
   border: 1px solid color-mix(in oklab, var(--warning) 30%, var(--border));
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .spotify-credentials-edit {
@@ -6281,7 +6394,7 @@ dialog.artwork-lightbox {
     top: 0;
     left: 0;
     bottom: 0;
-    width: min(288px, 86vw);
+    width: min(288px, 86dvw);
     transform: translateX(-104%);
     visibility: hidden;
     z-index: 200;
@@ -6297,7 +6410,7 @@ dialog.artwork-lightbox {
     display: inline;
   }
 
-  .app-layout.collapsed .sidebar nav[aria-label="Main navigation"] a {
+  .app-layout.collapsed .sidebar nav[aria-label="Main"] a {
     justify-content: flex-start;
     padding: 8px 12px;
   }
@@ -6531,11 +6644,11 @@ dialog.artwork-lightbox {
   .ranking-toolbar .view-toggle .segmented-option {
     padding: 6px 4px;
     gap: 4px;
-    font-size: 12px;
+    font-size: 0.75rem;
   }
 
   .ranking-toolbar .view-toggle .segmented-option .material-icons {
-    font-size: 16px;
+    font-size: 1rem;
   }
 
   .ranking-row,
@@ -6679,7 +6792,7 @@ dialog.artwork-lightbox {
 .ask-eyebrow {
   margin: 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 500;
 }
 
@@ -6708,7 +6821,7 @@ dialog.artwork-lightbox {
   color: var(--text);
   cursor: pointer;
   font: inherit;
-  font-size: 13px;
+  font-size: 0.8125rem;
   text-align: left;
 }
 
@@ -6720,7 +6833,7 @@ dialog.artwork-lightbox {
 
 .ask-chip-label {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 500;
   white-space: nowrap;
 }
@@ -6733,7 +6846,7 @@ dialog.artwork-lightbox {
 
 .ask-chip .material-icons-outlined {
   color: var(--muted);
-  font-size: 16px;
+  font-size: 1rem;
 }
 
 .ask-chip-editor {
@@ -6741,7 +6854,7 @@ dialog.artwork-lightbox {
   gap: 8px;
   width: max-content;
   min-width: 240px;
-  max-width: min(340px, calc(100vw - 40px));
+  max-width: min(340px, calc(100dvw - 40px));
   margin-top: 8px;
   padding: 12px;
   border: 1px solid var(--border);
@@ -6765,7 +6878,7 @@ dialog.artwork-lightbox {
 
 .ask-result-headline {
   margin: 0;
-  font-size: 20px;
+  font-size: 1.25rem;
   font-weight: 600;
   line-height: 1.35;
   text-wrap: balance;
@@ -6773,7 +6886,7 @@ dialog.artwork-lightbox {
 
 .ask-result-value {
   margin: 0;
-  font-size: 38px;
+  font-size: 2.375rem;
   font-weight: 500;
   letter-spacing: -0.04em;
   line-height: 1;
@@ -6794,7 +6907,7 @@ dialog.artwork-lightbox {
 
 .ask-listen-title {
   margin: 0;
-  font-size: 16px;
+  font-size: 1rem;
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -6806,7 +6919,7 @@ dialog.artwork-lightbox {
 .ask-hint {
   margin: 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .ask-result-links {
@@ -6815,7 +6928,7 @@ dialog.artwork-lightbox {
   gap: 10px 16px;
   padding-top: 8px;
   border-top: 1px solid var(--border);
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
 }
 
@@ -6835,7 +6948,7 @@ dialog.artwork-lightbox {
   display: flex;
   justify-content: space-between;
   gap: 12px;
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .ask-chart {
@@ -6848,20 +6961,22 @@ dialog.artwork-lightbox {
   width: 100%;
   max-width: 100%;
   overflow-x: auto;
+  overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
 }
 
 .ask-table-wrap:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   box-shadow: 0 0 0 2px var(--focus);
 }
 
 .ask-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .ask-table th,
@@ -6873,7 +6988,7 @@ dialog.artwork-lightbox {
 
 .ask-table thead th {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 500;
   white-space: nowrap;
 }
@@ -6897,7 +7012,7 @@ dialog.artwork-lightbox {
 
 .ask-table tbody th a .icon,
 .ask-table tbody th a .material-icons-outlined {
-  font-size: 18px;
+  font-size: 1.125rem;
   color: var(--muted);
 }
 
@@ -6946,13 +7061,13 @@ dialog.artwork-lightbox {
   display: block;
   margin-top: 2px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 400;
 }
 
 .ask-candidate-kind {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 500;
 }
 
@@ -7001,7 +7116,7 @@ dialog.artwork-lightbox {
 }
 
 .ask-context-heading strong {
-  font-size: 16px;
+  font-size: 1rem;
   font-weight: 600;
   letter-spacing: -0.02em;
   text-wrap: balance;
@@ -7010,7 +7125,7 @@ dialog.artwork-lightbox {
 .ask-context-subject {
   overflow: hidden;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 400;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -7022,12 +7137,12 @@ dialog.artwork-lightbox {
   align-items: center;
   gap: 4px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 600;
 }
 
 .ask-context-action .material-icons-outlined {
-  font-size: 20px;
+  font-size: 1.25rem;
 }
 
 .ask-context-body {
@@ -7104,12 +7219,12 @@ dialog.artwork-lightbox {
   }
 
   .ask-result-value {
-    font-size: 32px;
+    font-size: 2rem;
     text-align: left;
   }
 
   .ask-result-headline {
-    font-size: 18px;
+    font-size: 1.125rem;
   }
 
   .ask-table th,
@@ -7178,7 +7293,7 @@ dialog.artwork-lightbox {
 
 .ai-toggle small {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 0.75rem;
   line-height: 1.45;
 }
 
@@ -7210,7 +7325,7 @@ dialog.artwork-lightbox {
 
 .ai-card-head h3 {
   margin: 0;
-  font-size: 16px;
+  font-size: 1rem;
   font-weight: 600;
   letter-spacing: -0.035em;
   min-width: 0;
@@ -7227,7 +7342,7 @@ dialog.artwork-lightbox {
 }
 
 .ai-provider-label {
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
   color: var(--text);
 }
@@ -7248,7 +7363,7 @@ dialog.artwork-lightbox {
   border: 1px solid var(--border);
   background: var(--surface-raised);
   color: var(--text);
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 600;
   line-height: 1.3;
   white-space: nowrap;
@@ -7279,13 +7394,13 @@ dialog.artwork-lightbox {
 
 .ai-facts dt {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 600;
 }
 
 .ai-facts dd {
   margin: 0;
-  font-size: 13px;
+  font-size: 0.8125rem;
   overflow-wrap: anywhere;
 }
 
@@ -7295,7 +7410,7 @@ dialog.artwork-lightbox {
   gap: 6px;
   margin: 0;
   color: var(--success);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 600;
 }
 
@@ -7314,7 +7429,7 @@ dialog.artwork-lightbox {
   align-items: center;
   justify-content: space-between;
   gap: 6px 12px;
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--muted);
 }
 
@@ -7371,7 +7486,7 @@ dialog.artwork-lightbox {
   border-radius: var(--radius-control);
   background: var(--bg);
   color: var(--text);
-  font-size: 12px;
+  font-size: 0.75rem;
   overflow-wrap: anywhere;
 }
 
@@ -7406,7 +7521,7 @@ dialog.artwork-lightbox {
 }
 
 .artwork-provider-copy small {
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 /* Application → About */
@@ -7416,7 +7531,7 @@ dialog.artwork-lightbox {
 }
 
 .about-wordmark {
-  font-size: 28px;
+  font-size: 1.75rem;
 }
 
 .about-identity p {
@@ -7436,7 +7551,7 @@ dialog.artwork-lightbox {
   gap: 4px;
   min-height: 32px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 500;
   text-decoration: none;
 }
@@ -7446,7 +7561,7 @@ dialog.artwork-lightbox {
 }
 
 .about-links .material-icons-outlined {
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 
 @media (max-width: 420px) {
@@ -7485,14 +7600,14 @@ dialog.artwork-lightbox {
     min-width: 0;
     padding: 6px 6px;
     gap: 4px;
-    font-size: 12px;
+    font-size: 0.75rem;
     white-space: nowrap;
   }
 
   .segmented-option > .material-icons-outlined,
   .segmented-option > .material-icons {
     flex: none;
-    font-size: 18px;
+    font-size: 1.125rem;
   }
 
   .segmented-label {
@@ -7550,11 +7665,11 @@ dialog.artwork-lightbox {
 .import-result-note {
   margin: 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .import-result-note {
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .import-stats {
@@ -7568,13 +7683,13 @@ dialog.artwork-lightbox {
 
 .import-stats dt {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .import-stats dd {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 20px;
+  font-size: 1.25rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -7589,12 +7704,12 @@ dialog.artwork-lightbox {
   align-items: baseline;
   flex-wrap: wrap;
   gap: 4px 10px;
-  font-size: 16px;
+  font-size: 1rem;
 }
 
 .import-files h4 small {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 400;
   overflow-wrap: anywhere;
 }
@@ -7623,13 +7738,13 @@ dialog.artwork-lightbox {
 }
 
 .import-file-main strong {
-  font-size: 14px;
+  font-size: 0.875rem;
   overflow-wrap: anywhere;
 }
 
 .import-file-main small {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -7639,7 +7754,7 @@ dialog.artwork-lightbox {
 
 .import-excluded summary {
   color: var(--muted);
-  font-size: 13px;
+  font-size: 0.8125rem;
   cursor: pointer;
   min-height: 32px;
 }
@@ -7650,7 +7765,7 @@ dialog.artwork-lightbox {
   gap: 12px;
   padding: 6px 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .import-excluded li span {
@@ -7713,7 +7828,7 @@ dialog.artwork-lightbox {
 .ask-sql-computed {
   margin: 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 0.8125rem;
   line-height: 1.45;
 }
 
@@ -7727,7 +7842,7 @@ dialog.artwork-lightbox {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
   cursor: pointer;
   color: var(--muted);
@@ -7750,13 +7865,14 @@ dialog.artwork-lightbox {
   background: var(--surface-raised);
   color: var(--text);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 0.75rem;
   line-height: 1.5;
   resize: vertical;
 }
 
 .ask-sql-code:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   border-color: var(--focus);
   box-shadow: 0 0 0 2px var(--focus);
 }
@@ -7787,7 +7903,7 @@ dialog.artwork-lightbox {
   gap: 8px;
   padding-bottom: 10px;
   border-bottom: 1px solid var(--border);
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .ai-answer-mode {
@@ -7796,7 +7912,7 @@ dialog.artwork-lightbox {
 }
 
 .ai-answer-mode-label {
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
   color: var(--muted);
 }
@@ -7890,7 +8006,7 @@ dialog.artwork-lightbox {
 
 .recovery-subsection h3 {
   margin: 0;
-  font-size: 14px;
+  font-size: 0.875rem;
   font-weight: 600;
 }
 
@@ -7935,7 +8051,7 @@ dialog.artwork-lightbox {
 
 .recovery-asset-meta {
   margin: 0;
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .recovery-active-jobs {
@@ -7980,7 +8096,7 @@ dialog.artwork-lightbox {
 
 .recovery-progress-pct {
   font-weight: 600;
-  font-size: 13px;
+  font-size: 0.8125rem;
   color: var(--text);
 }
 
@@ -8014,7 +8130,7 @@ dialog.artwork-lightbox {
 
 .recovery-progress-detail {
   margin: 0;
-  font-size: 13px;
+  font-size: 0.8125rem;
   color: var(--muted);
 }
 
@@ -8032,7 +8148,7 @@ dialog.artwork-lightbox {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--muted);
 }
 
@@ -8052,7 +8168,7 @@ dialog.artwork-lightbox {
   border-radius: var(--radius-sm);
   background: var(--surface);
   border: 1px solid var(--row-border);
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .recovery-step-item.is-active {
@@ -8119,7 +8235,7 @@ dialog.artwork-lightbox {
 
 .recovery-step-desc {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .recovery-progress-actions {
@@ -8164,7 +8280,7 @@ dialog.artwork-lightbox {
   border-radius: var(--radius-pill);
   background: color-mix(in oklab, var(--accent) 18%, transparent);
   color: var(--accent);
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 600;
 }
 
@@ -8185,6 +8301,101 @@ dialog.artwork-lightbox {
   gap: 4px;
   min-width: 0;
   flex: 1 1 240px;
+}
+
+@media (forced-colors: active) {
+  a:focus-visible,
+  button:focus-visible,
+  .btn:focus-visible,
+  a.button:focus-visible,
+  summary:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible,
+  .segmented-option:focus-visible,
+  .review-views button:focus-visible,
+  .review-views .segmented-option:focus-visible,
+  .password-field:has(input:focus-visible),
+  .sidebar-resizer:focus-visible,
+  .ask-table-wrap:focus-visible,
+  .ask-sql-code:focus-visible,
+  .chart-scroll:focus-visible,
+  .chart-segment:focus-visible,
+  .pattern-row:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  .sidebar-resizer:focus-visible {
+    outline-offset: -2px;
+  }
+
+  input[type="checkbox"]:not(.switch),
+  input[type="radio"],
+  input.switch {
+    border-color: ButtonText;
+    background: Canvas;
+  }
+
+  input[type="checkbox"]:not(.switch)::before {
+    border-color: HighlightText;
+  }
+
+  input[type="checkbox"]:not(.switch):checked,
+  input[type="radio"]:checked,
+  input.switch:checked {
+    border-color: Highlight;
+    background: Highlight;
+  }
+
+  input[type="radio"]::before {
+    background: HighlightText;
+  }
+
+  input.switch::before {
+    background: ButtonText;
+  }
+
+  input.switch:checked::before {
+    background: HighlightText;
+  }
+
+  input[type="checkbox"]:not(.switch):disabled,
+  input[type="radio"]:disabled,
+  input.switch:disabled {
+    border-color: GrayText;
+  }
+
+  input.switch:disabled::before {
+    background: GrayText;
+  }
+
+  progress,
+  .progress-indeterminate,
+  .startup-progress-track,
+  .recovery-progress-track {
+    border: 1px solid ButtonText;
+    background: Canvas;
+  }
+
+  progress::-webkit-progress-bar {
+    background: Canvas;
+  }
+
+  progress::-webkit-progress-value,
+  progress::-moz-progress-bar,
+  .progress-indeterminate::after,
+  .startup-progress-fill,
+  .recovery-progress-fill,
+  .recovery-progress-panel.is-completed .recovery-progress-fill {
+    background: Highlight;
+  }
+
+  .skeleton-block {
+    forced-color-adjust: none;
+    background: GrayText;
+    opacity: 0.35;
+  }
 }
 
 .about-update-copy p {

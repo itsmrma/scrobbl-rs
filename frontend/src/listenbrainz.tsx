@@ -188,7 +188,11 @@ export function ListenBrainzImport({
               label="Loading ListenBrainz upload limits…"
             />
           )}
-          <button className="primary" disabled={!!busy || !files?.length}>
+          <button
+            type="submit"
+            className="primary"
+            disabled={!!busy || !files?.length}
+          >
             {busy === "upload"
               ? "Uploading… Keep this page open until received"
               : "Upload ListenBrainz files"}
@@ -255,7 +259,11 @@ export function ListenBrainzImport({
               pages; uncertain coverage is reported with the ZIP action.
             </p>
           </details>
-          <button className="secondary" disabled={!!busy || !username.trim()}>
+          <button
+            type="submit"
+            className="secondary"
+            disabled={!!busy || !username.trim()}
+          >
             {busy === "fetch"
               ? "Saving activity…"
               : "Fetch public ListenBrainz listens"}
@@ -316,6 +324,7 @@ export function ListenBrainzOriginals({ id }: { id: string }) {
         incomplete or partial imports.
       </p>
       <button
+        type="button"
         className="secondary"
         disabled={busy}
         onClick={() => void load(0)}
@@ -353,6 +362,7 @@ export function ListenBrainzOriginals({ id }: { id: string }) {
           ))}
           <div className="connection-actions">
             <button
+              type="button"
               className="secondary"
               disabled={busy || offset === 0}
               onClick={() => void load(Math.max(0, offset - 10))}
@@ -360,6 +370,7 @@ export function ListenBrainzOriginals({ id }: { id: string }) {
               Previous original rows
             </button>
             <button
+              type="submit"
               className="secondary"
               disabled={busy || offset + 10 >= data.total}
               onClick={() => void load(offset + 10)}

@@ -607,8 +607,16 @@ function SqlTable({
   preferences: Preferences;
 }) {
   return (
-    <div className="ask-table-wrap" tabIndex={0}>
+    <div
+      className="ask-table-wrap"
+      tabIndex={0}
+      role="region"
+      aria-label={sql.title || "Query results table"}
+    >
       <table className="ask-table">
+        <caption className="visually-hidden">
+          {sql.title || "Query results"}
+        </caption>
         <thead>
           <tr>
             {sql.columns.map((column, index) => (
@@ -674,6 +682,7 @@ function SqlChart({
       <div
         className="chart-scroll"
         tabIndex={0}
+        role="region"
         aria-label={sql.title || "Chart result"}
       >
         <div className="chart-bars">
@@ -790,7 +799,7 @@ function SqlResultCard({
         <p className="ask-empty">No matching rows.</p>
       ) : isSingleValue ? (
         <>
-          <p className="ask-result-value" aria-label="Result value">
+          <p className="ask-result-value">
             {renderSqlCell(
               sql.rows[0][0],
               sql.columns[0]?.format,

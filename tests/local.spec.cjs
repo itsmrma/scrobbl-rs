@@ -80,7 +80,13 @@ test("owner setup, private history, imports, search, preferences and Spotify con
     "type",
     "text",
   );
-  await page.getByRole("button", { name: "Hide password" }).click();
+  await expect(
+    page.getByRole("button", { name: "Show password" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Show password" }).click();
+  await expect(
+    page.getByRole("button", { name: "Show password" }),
+  ).toHaveAttribute("aria-pressed", "false");
 
   await page
     .getByLabel("Password", { exact: true })

@@ -67,7 +67,7 @@ export function NameGroup({ kind, id }: { kind: string; id: string }) {
             onChange={(e) => setDraft(e.target.value)}
           />
         </label>
-        <button className="secondary" disabled={busy}>
+        <button type="submit" className="secondary" disabled={busy}>
           Search entries
         </button>
       </form>
@@ -113,6 +113,7 @@ export function NameGroup({ kind, id }: { kind: string; id: string }) {
           )}
           <div className="pagination">
             <button
+              type="button"
               className="secondary"
               disabled={busy || page === 1}
               onClick={() => {
@@ -126,6 +127,7 @@ export function NameGroup({ kind, id }: { kind: string; id: string }) {
               Page {page} of {Math.max(1, Math.ceil(result.data.total / 24))}
             </span>
             <button
+              type="button"
               className="secondary"
               disabled={busy || page * 24 >= result.data.total}
               onClick={() => {
@@ -138,6 +140,7 @@ export function NameGroup({ kind, id }: { kind: string; id: string }) {
           </div>
           <div className="connection-actions">
             <button
+              type="button"
               className="secondary"
               disabled={busy || !selected.length}
               onClick={() => void change("separate")}
@@ -146,6 +149,7 @@ export function NameGroup({ kind, id }: { kind: string; id: string }) {
             </button>
             {result.data.can_rejoin && (
               <button
+                type="button"
                 className="secondary"
                 disabled={busy || !selected.length}
                 onClick={() => void change("rejoin")}

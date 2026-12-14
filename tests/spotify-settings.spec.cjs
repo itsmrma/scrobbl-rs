@@ -146,7 +146,10 @@ test("Spotify intervals save on the server, survive reload and are shared; API k
       path: "docs/screenshots/spotify-interval-settings.png",
     });
   }
-  const navigation = page.getByRole("navigation", { name: "Main navigation" });
+  const navigation = page.getByRole("navigation", {
+    name: "Main",
+    exact: true,
+  });
   await expect(navigation.getByRole("link", { name: "API keys" })).toHaveCount(
     0,
   );
