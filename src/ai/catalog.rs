@@ -87,7 +87,7 @@ fn repo_license(repo: &str) -> License {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn qwen(
+fn curated_model(
     id: &str,
     name: &str,
     tier: &str,
@@ -140,27 +140,49 @@ pub fn catalog_backend_label() -> &'static str {
     }
 }
 
-/// The single curated Ask model: Qwen3.5 2B fine-tuned on scrobbl.rs SQL
-/// (`docs/ask-training.md`). Every Ask prompt, grammar and evaluation is tuned
-/// for Qwen3.5 2B; another `.gguf` can still be loaded as a custom local model.
+/// The curated Ask models: fine-tuned Nanbeige4.3 3B (`Q4_K_M` for CPU-only
+/// hosts and `Q6_K` for higher precision, Apache-2.0) for local Ask SQL
+/// generation (`docs/ask-training.md`,
+/// `docs/reports/ask-eval-sql-nanbeige4.3-3b.md`).
+/// Another `.gguf` (including a custom or fine-tuned build) can still be loaded
+/// as a custom local model.
 static BASE: LazyLock<Vec<CatalogModel>> = LazyLock::new(|| {
-    vec![qwen(
-        "qwen3.5-2b-q4_k_m",
-        "Qwen3.5 2B (Ask SQL)",
-        "default",
-        "available",
-        "Local model fine-tuned on scrobbl.rs Ask SQL generation: translates English and Italian questions into read-only SQLite queries.",
-        "itsmrma/scrobbl-ask-qwen3.5-2b-sql-GGUF",
-        "aa1c44ceda918948cb6f376cf0d05df7a2a3037e",
-        "scrobbl-ask-qwen3.5-2b-sql-Q4_K_M.gguf",
-        "a62c87f95a0b721bf1ddc6f7bdb5ada18fbe4fe5e33698ed8720b106cfefe50f",
-        1_274_396_512,
-        3 * GIB,
-        4 * GIB,
-        4,
-        true,
-        None,
-    )]
+    vec![
+        curated_model(
+            "nanbeige4.3-3b-q4_k_m",
+            "Nanbeige4.3 3B (Q4_K_M)",
+            "default",
+            "available",
+            "Recommended for CPU-only hosts: fine-tuned 3B Looped Transformer model (4-bit Q4_K_M quantization) for Ask SQL generation in English and Italian.",
+            "itsmrma/scrobbl-ask-nanbeige4.3-3b-sql-GGUF",
+            "1dd96059e884a07b6f8e4efe37770b72821860ca",
+            "scrobbl-ask-nanbeige4.3-3b-sql-Q4_K_M.gguf",
+            "b51a684cbc966f3810cd3da10f9b3ff44bccfbf10eeeb96be6d5dcd18873d643",
+            2_574_807_584,
+            4 * GIB,
+            6 * GIB,
+            4,
+            true,
+            None,
+        ),
+        curated_model(
+            "nanbeige4.3-3b-q6_k",
+            "Nanbeige4.3 3B (Q6_K)",
+            "quality",
+            "available",
+            "Fine-tuned 3B Looped Transformer model (6-bit Q6_K quantization) for Ask SQL generation: translates English and Italian questions into read-only SQLite queries.",
+            "itsmrma/scrobbl-ask-nanbeige4.3-3b-sql-GGUF",
+            "8615babf2de751ddc00034c15a6e639e495695d4",
+            "scrobbl-ask-nanbeige4.3-3b-sql-Q6_K.gguf",
+            "70e5a38b6b1755e64bdb9ffe817630e54de30b7e5831aad8e181de46d19e3f3c",
+            3_424_946_720,
+            6 * GIB,
+            8 * GIB,
+            4,
+            true,
+            None,
+        ),
+    ]
 });
 
 static TEST_MODELS: LazyLock<Mutex<Vec<CatalogModel>>> = LazyLock::new(|| Mutex::new(Vec::new()));
@@ -221,13 +243,13 @@ mod tests {
     }
 
     #[test]
-    fn the_catalog_offers_only_qwen_2b() {
+    fn the_catalog_offers_only_nanbeige_3b_models() {
         let ids: Vec<String> = all()
             .into_iter()
             .filter(|model| model.is_available())
             .map(|model| model.id)
             .collect();
-        assert_eq!(ids, ["qwen3.5-2b-q4_k_m"]);
+        assert_eq!(ids, ["nanbeige4.3-3b-q4_k_m", "nanbeige4.3-3b-q6_k"]);
         assert!(all().iter().all(|model| model.status == "available"));
     }
 }
