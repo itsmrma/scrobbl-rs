@@ -708,7 +708,7 @@ fn runtime_error(error: RuntimeError) -> AppError {
             "The local model is answering another question. Try again in a moment.".into(),
         ),
         RuntimeError::Timeout => AppError::BadRequest(
-            "The local model did not answer in time. Try a smaller question or a different local model."
+            "The local model did not answer in time. Try increasing AI threads in Settings or setting SCROBBL_ASK_TIMEOUT_MS, or try a simpler question."
                 .into(),
         ),
         RuntimeError::Cancelled => {

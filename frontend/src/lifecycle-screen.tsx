@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import type { BootStatus } from "./api";
 import { Icon, Wordmark } from "./ui";
@@ -33,6 +33,16 @@ export function LifecycleScreen({
   const [details, setDetails] = useState("");
   const [checking, setChecking] = useState(false);
   const [checkFeedback, setCheckFeedback] = useState("");
+  const dialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (!dialog.open) dialog.showModal();
+    return () => {
+      if (dialog.open) dialog.close();
+    };
+  }, []);
 
   useEffect(() => {
     if (action !== "restart") return;
@@ -95,13 +105,16 @@ export function LifecycleScreen({
   };
 
   return (
-    <div
+    <dialog
+      ref={dialogRef}
       className="lifecycle-screen"
-      role="dialog"
-      aria-modal="true"
+      closedby="none"
       aria-label={
         action === "restart" ? "Restart in progress" : "Application stopped"
       }
+      onCancel={(e) => {
+        e.preventDefault();
+      }}
     >
       <div className="startup-card lifecycle-card">
         <div className="startup-header">
@@ -185,6 +198,6 @@ export function LifecycleScreen({
           </div>
         )}
       </div>
-    </div>
+    </dialog>
   );
 }

@@ -959,7 +959,7 @@ test.describe("consultation", () => {
         .filter({
           has: page.getByRole("heading", { name: title, exact: true }),
         })
-        .getByRole("button", { name: "Add", exact: true })
+        .getByRole("button", { name: `Add ${title}`, exact: true })
         .click();
     }
     for (const type of [

@@ -43,8 +43,9 @@ test("canonical, og:url and og:image share the one production origin", async ({ 
   const sitemap = await request.get("/sitemap.xml");
   expect(sitemap.status()).toBe(200);
   const xml = await sitemap.text();
-  expect(xml.match(/<loc>/g)).toHaveLength(1);
+  expect(xml.match(/<loc>/g)).toHaveLength(2);
   expect(xml).toContain(`<loc>${canonical}</loc>`);
+  expect(xml).toContain(`<loc>${origin}/privacy</loc>`);
 });
 
 test("sharing metadata adds no external request", async ({ page }) => {

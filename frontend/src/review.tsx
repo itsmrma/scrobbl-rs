@@ -150,6 +150,7 @@ function Trash({
                 <small>Removed {date(item.trashed_at_ms, preferences)}</small>
               </div>
               <button
+                type="button"
                 className="secondary"
                 disabled={busy || !item.decision_id}
                 onClick={() => item.decision_id && restore(item.decision_id)}
@@ -161,6 +162,7 @@ function Trash({
           {(page > 0 || result.data.total > 50) && (
             <div className="pagination">
               <button
+                type="button"
                 className="secondary"
                 disabled={busy || page === 0}
                 onClick={() => setPage((p) => p - 1)}
@@ -169,6 +171,7 @@ function Trash({
               </button>
               <span>Page {page + 1}</span>
               <button
+                type="button"
                 className="secondary"
                 disabled={busy || (page + 1) * 50 >= result.data.total}
                 onClick={() => setPage((p) => p + 1)}
@@ -270,6 +273,7 @@ function Comparison({
       </div>
       <div className="review-actions">
         <button
+          type="button"
           className="secondary"
           disabled={busy}
           onClick={() => void decide(null)}
@@ -281,6 +285,7 @@ function Comparison({
         </button>
         {group.items.length > 1 && (
           <button
+            type="button"
             className="primary"
             disabled={busy || !selected}
             onClick={() => void decide(selected)}
@@ -419,6 +424,7 @@ export function ReviewPage({
           ]}
         />
         <button
+          type="button"
           className="secondary icon-button"
           aria-label="Refresh review"
           disabled={busy || !!decidingId}
@@ -539,6 +545,7 @@ export function ReviewPage({
                       for manual review
                     </span>
                     <button
+                      type="button"
                       className="primary"
                       disabled={busy || !!decidingId || !automatic.data.groups}
                       onClick={() =>
@@ -595,6 +602,7 @@ export function ReviewPage({
             {result.data && (page > 0 || result.data.total > 50) && (
               <div className="pagination">
                 <button
+                  type="button"
                   className="secondary"
                   disabled={busy || page === 0}
                   onClick={() => setPage((p) => p - 1)}
@@ -603,6 +611,7 @@ export function ReviewPage({
                 </button>
                 <span>Page {page + 1}</span>
                 <button
+                  type="button"
                   className="secondary"
                   disabled={busy || (page + 1) * 50 >= result.data.total}
                   onClick={() => setPage((p) => p + 1)}
@@ -630,6 +639,7 @@ export function ReviewPage({
                           <small>{date(decision.at_ms, preferences)}</small>
                         </span>
                         <button
+                          type="button"
                           className="secondary"
                           disabled={busy}
                           onClick={() =>
@@ -647,6 +657,7 @@ export function ReviewPage({
                       decisionsPage > 0) && (
                       <div className="pagination">
                         <button
+                          type="button"
                           className="secondary"
                           disabled={busy || decisionsPage === 0}
                           onClick={() => setDecisionsPage((p) => p - 1)}
@@ -655,6 +666,7 @@ export function ReviewPage({
                         </button>
                         <span>Page {decisionsPage + 1}</span>
                         <button
+                          type="button"
                           className="secondary"
                           disabled={
                             busy ||

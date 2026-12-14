@@ -101,7 +101,7 @@ export function NowPlayingPage() {
       ) : data ? (
         <>
           <div className="music-heading">
-            <Cover url={data.cover_url} large />
+            <Cover url={data.cover_url} large hero />
             <Heading title={data.title}>
               Track by {data.artists.map((artist) => artist.name).join(", ")}
             </Heading>
@@ -244,6 +244,7 @@ export function Now({
         <Cover url={data?.cover_url} />
         {data?.cover_url && (
           <button
+            type="button"
             className="icon-button now-expand-toggle nav-copy"
             aria-label={
               expanded
@@ -853,6 +854,7 @@ export function ImportPage({
             )}
             <ErrorText>{limits.error}</ErrorText>
             <button
+              type="submit"
               className="primary"
               disabled={busy || !files?.length || !limits.data}
             >
@@ -945,6 +947,7 @@ export function LibraryToolsMenu() {
   return (
     <div className="library-tools-wrapper">
       <button
+        type="button"
         ref={trigger}
         id="library-tools-trigger"
         className="icon-button library-tools-trigger"

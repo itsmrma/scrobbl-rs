@@ -3,6 +3,21 @@
   "name": "scrobbl-site",
   "compatibility_date": "2026-11-01",
   "routes": [{ "pattern": "scrobblrs.benassimatteo.dev", "custom_domain": true }],
+  "observability": {
+    "enabled": false,
+    "logs": {
+      "enabled": false,
+      "invocation_logs": false,
+      "persist": false
+    },
+    "traces": {
+      "enabled": false,
+      "persist": false
+    },
+    "issues": {
+      "enabled": false
+    }
+  },
   "assets": {
     "directory": "./public",
     "not_found_handling": "404-page"

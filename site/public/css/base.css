@@ -16,6 +16,15 @@ a { color: inherit; text-underline-offset: 3px; }
 .wrap { max-width: 1180px; margin: 0 auto; padding: 0 24px; }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
 
+.skip-link {
+  position: absolute; top: 10px; left: 16px; z-index: 20;
+  padding: 10px 15px; border-radius: 8px;
+  background: var(--accent); color: var(--accent-ink);
+  font: 600 13px var(--font); text-decoration: none;
+  transform: translateY(-200%);
+}
+.skip-link:focus { transform: translateY(0); }
+
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
   min-height: 44px; padding: 10px 15px; border-radius: 8px;

@@ -499,9 +499,8 @@ export function AiSettingsSection() {
         </div>
         <p>
           Ask questions in natural language about your listening archive. Use
-          the fine-tuned local model on CPU, or connect an OpenAI-compatible
-          API for larger models. All SQL runs locally inside a read-only
-          sandbox.
+          the fine-tuned local model on CPU, or connect an OpenAI-compatible API
+          for larger models. All SQL runs locally inside a read-only sandbox.
         </p>
         <p className="field-hint">
           AI is off by default. Local models load lazily on the first question
@@ -609,7 +608,7 @@ export function AiSettingsSection() {
                 <input
                   value={customModelPath}
                   onChange={(event) => setCustomModelPath(event.target.value)}
-                  placeholder="e.g. /models/my-qwen3.5.gguf or my-model/model.gguf"
+                  placeholder="e.g. /models/Nanbeige4.3-3B-Q6_K.gguf or my-model/model.gguf"
                   autoComplete="off"
                   spellCheck={false}
                 />
@@ -744,7 +743,8 @@ export function AiSettingsSection() {
               </span>
             </div>
             <p className="field-hint">
-              Default local SQL models (Qwen3.5) can be downloaded from this
+              The curated local SQL models (Nanbeige4.3 3B Q4_K_M / Q6_K) can be downloaded
+              from this
               curated catalog with pinned revisions and SHA-256 verification.
               You can also import any local <code>.gguf</code> model via a
               subfolder in <code>{catalog.model_dir}</code> or by setting the
@@ -938,7 +938,12 @@ export function AiSettingsSection() {
               <Icon>delete_outline</Icon>
               Delete model
             </Button>
-            <Button variant="secondary" onClick={() => setDeleteTarget(null)}>
+            <Button
+              variant="secondary"
+              autoFocus
+              data-autofocus=""
+              onClick={() => setDeleteTarget(null)}
+            >
               Cancel
             </Button>
           </div>
