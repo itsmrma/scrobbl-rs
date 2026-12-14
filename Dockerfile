@@ -9,7 +9,7 @@ COPY scripts/lint-frontend.cjs ./scripts/lint-frontend.cjs
 COPY scripts/frontend-notices.cjs ./scripts/frontend-notices.cjs
 RUN npm run build
 
-FROM rust:1.100.0-bookworm@sha256:ade39a710ef85f3506cffcfec3e8a24ba090badef1dff2fb798f71d878833fea AS build
+FROM rust:1.100.1-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85 AS build
 # cmake, clang, libclang-dev and python3 build the CPU-only llama.cpp runtime
 # behind the default `llama` feature. No GPU toolchain is installed.
 # `llama-cpp-2` uses default-features = false, so its OpenMP feature is off
