@@ -27,7 +27,7 @@ export function AskPage({
   const [response, setResponse] = useState<AskResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [followUp, setFollowUp] = useState(true);
+  const [followUp, setFollowUp] = useState(false);
   const [asked, setAsked] = useState("");
   const [sqlEditorOpen, setSqlEditorOpen] = useState(false);
   // The model's description of the query the owner edited and re-ran, kept so
@@ -222,8 +222,8 @@ export function AskPage({
 
       {status?.enabled && status.runtime_available && !status.model_ready && (
         <Notice title="No model is ready" tone="warning">
-          Download a local Qwen3.5 model or set a custom local GGUF model path
-          in AI settings before asking questions.
+          Download the local Nanbeige4.3 3B model or set a custom local GGUF
+          model path in AI settings before asking questions.
           <div className="ask-notice-action">
             <Link to="/settings/ai" className="btn btn-secondary secondary">
               <Icon>settings</Icon>

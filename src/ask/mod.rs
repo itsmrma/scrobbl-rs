@@ -311,6 +311,7 @@ pub struct Ask {
     pub local: bool,
     pub projection: projection::ProjectionGate,
     pub sql_limits: SandboxLimits,
+    pub inference_timeout: Duration,
     in_flight: Arc<InFlightAsks>,
 }
 
@@ -355,6 +356,7 @@ impl Ask {
             local: false,
             projection: projection::ProjectionGate::default(),
             sql_limits: sql_limits_from_env(),
+            inference_timeout: parser::inference_timeout(),
             in_flight: Arc::new(InFlightAsks::default()),
         }
     }
@@ -371,6 +373,7 @@ impl Ask {
             local: true,
             projection: projection::ProjectionGate::default(),
             sql_limits: sql_limits_from_env(),
+            inference_timeout: parser::inference_timeout(),
             in_flight: Arc::new(InFlightAsks::default()),
         }
     }
@@ -383,6 +386,7 @@ impl Ask {
             local: false,
             projection: projection::ProjectionGate::default(),
             sql_limits: sql_limits_from_env(),
+            inference_timeout: parser::inference_timeout(),
             in_flight: Arc::new(InFlightAsks::default()),
         }
     }
@@ -400,6 +404,7 @@ impl Ask {
             local,
             projection: projection::ProjectionGate::default(),
             sql_limits: sql_limits_from_env(),
+            inference_timeout: parser::inference_timeout(),
             in_flight: Arc::new(InFlightAsks::default()),
         }
     }
@@ -540,7 +545,7 @@ pub async fn ask(
     let previous = request.previous.as_ref().map(AskPrevious::sanitized);
     let (ask_cancel, guard) = state
         .ask
-        .register_in_flight(request.request_id.as_deref(), parser::inference_timeout())?;
+        .register_in_flight(request.request_id.as_deref(), state.ask.inference_timeout)?;
 
     let parsed = tokio::select! {
         biased;
