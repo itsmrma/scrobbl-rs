@@ -20,6 +20,13 @@ use tokio::sync::oneshot;
 /// keep the page responsive without unbounded memory use.
 pub const DEFAULT_QUEUE_CAPACITY: usize = 4;
 
+/// Avoid prepending a duplicate BOS token when a ChatML prompt already begins
+/// with `<|im_start|>` (e.g. Nanbeige4.3-3B sets `bos_token = "<|im_start|>"`
+/// with `add_bos_token = true`).
+pub fn should_add_bos(prompt: &str) -> bool {
+    !prompt.starts_with("<|im_start|>")
+}
+
 pub const SQL_CONTEXT_TOKENS: u32 = 8192;
 pub const MAX_SQL_NEW_TOKENS: i32 = 1024;
 const OUTER_TIMEOUT_GRACE: Duration = Duration::from_secs(2);
@@ -618,7 +625,8 @@ mod llama {
             })?;
 
             let vocab = model.vocab();
-            let tokens = vocab.tokenize(prompt.as_bytes(), true, true);
+            let add_bos = super::should_add_bos(prompt);
+            let tokens = vocab.tokenize(prompt.as_bytes(), add_bos, true);
             if tokens.is_empty() {
                 return Err(InferenceError::Failed(
                     "The model tokenizer produced an empty prompt.".to_string(),
@@ -657,7 +665,7 @@ mod llama {
                     }
                 }
                 if decode_start == 0 {
-                    let prefix_tokens = vocab.tokenize(prefix_str.as_bytes(), true, true);
+                    let prefix_tokens = vocab.tokenize(prefix_str.as_bytes(), add_bos, true);
                     if !prefix_tokens.is_empty()
                         && prefix_tokens.len() < tokens.len()
                         && tokens.starts_with(&prefix_tokens)
@@ -1112,5 +1120,13 @@ mod tests {
         );
         assert!(state.resets.load(Ordering::SeqCst) > 0);
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn chatml_prompts_do_not_prepend_duplicate_bos() {
+        assert!(!should_add_bos(
+            "<|im_start|>system\nhello<|im_end|>\n<|im_start|>user\nQ<|im_end|>\n"
+        ));
+        assert!(should_add_bos("Plain prompt without ChatML prefix"));
     }
 }
