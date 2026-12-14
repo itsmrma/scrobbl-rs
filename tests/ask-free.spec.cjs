@@ -276,6 +276,9 @@ test("AI settings expose local SQL Nanbeige4.3 catalog and custom local GGUF pat
 
   // Nanbeige4.3 catalog defaults and custom GGUF field load first.
   await expect(
+    page.getByRole("heading", { name: "Nanbeige4.3 3B (Q4_K_M)", exact: true }),
+  ).toBeVisible();
+  await expect(
     page.getByRole("heading", { name: "Nanbeige4.3 3B (Q6_K)", exact: true }),
   ).toBeVisible();
   const customInput = page.getByLabel("Custom local model path (.gguf)");

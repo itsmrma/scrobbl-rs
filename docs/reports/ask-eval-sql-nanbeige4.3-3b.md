@@ -43,4 +43,8 @@ Note: with the default 90s timeout (`DEFAULT_TIMEOUT_MS = 90_000`) and 4 CPU thr
 
 ## Catalog pin
 
-Pinned in `src/ai/catalog.rs` as `nanbeige4.3-3b-q6_k` pointing to `itsmrma/scrobbl-ask-nanbeige4.3-3b-sql-GGUF` (`8615babf2de751ddc00034c15a6e639e495695d4`, `scrobbl-ask-nanbeige4.3-3b-sql-Q6_K.gguf`, `3,424,946,720` bytes, SHA-256 `70e5a38b6b1755e64bdb9ffe817630e54de30b7e5831aad8e181de46d19e3f3c`).
+Pinned in `src/ai/catalog.rs` as:
+
+- `nanbeige4.3-3b-q4_k_m` (recommended for CPU-only hosts): `itsmrma/scrobbl-ask-nanbeige4.3-3b-sql-GGUF` (`1dd96059e884a07b6f8e4efe37770b72821860ca`, `scrobbl-ask-nanbeige4.3-3b-sql-Q4_K_M.gguf`, `2,574,807,584` bytes, SHA-256 `b51a684cbc966f3810cd3da10f9b3ff44bccfbf10eeeb96be6d5dcd18873d643`).
+  - Evaluated on x86_64 CPU (`backend=cpu`, `--threads 8`, `context_tokens = 8192`, greedy decoding, `max_new_tokens = 1024`, fixture version 2, today `2025-02-01`): **25 / 26** (`12/13` EN, `13/13` IT, `0` honest failures, `1` `wrong_but_plausible` on `sql-en-012`), `p50 = 32410 ms`, `p95 = 58315 ms`, `TTFT p50 = 2999 ms`, `TTFT p95 = 3800 ms`.
+- `nanbeige4.3-3b-q6_k`: `itsmrma/scrobbl-ask-nanbeige4.3-3b-sql-GGUF` (`8615babf2de751ddc00034c15a6e639e495695d4`, `scrobbl-ask-nanbeige4.3-3b-sql-Q6_K.gguf`, `3,424,946,720` bytes, SHA-256 `70e5a38b6b1755e64bdb9ffe817630e54de30b7e5831aad8e181de46d19e3f3c`).

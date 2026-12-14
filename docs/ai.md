@@ -2,7 +2,7 @@
 
 AI is optional and **off by default**. Ask operates exclusively with **local GGUF models** running inside scrobbl.rs that translate natural-language questions into read-only SQL queries over the [Ask projection](ask-projection.md). Remote AI servers ("bring your own AI"), external MCP integrations, Guided DSL execution, and UI-control actions are not supported.
 
-You can use the curated **Nanbeige4.3 3B (`Q6_K`)** model from the built-in catalog, or import your own local `.gguf` model on the server.
+You can use the curated **Nanbeige4.3 3B (`Q4_K_M` / `Q6_K`)** models from the built-in catalog, or import your own local `.gguf` model on the server.
 
 ## Activation and privacy
 
@@ -33,12 +33,13 @@ Enabling AI does not download anything. Saving a custom path or switching the ac
 
 `GET /api/v1/ask/status` reports `enabled`, `active_model`, `custom_model_path`, `runtime_available`, `model_ready` and `model_loading`. `model_ready` reflects verified filesystem readiness for the selected model; `model_loading` comes from the live inference worker and is true only while a load is in progress.
 
-## Curated catalog (Nanbeige4.3 3B `Q6_K`)
+## Curated catalog (Nanbeige4.3 3B `Q4_K_M` / `Q6_K`)
 
-The curated catalog is compiled into the binary (`src/ai/catalog.rs`) and holds a single model: **Nanbeige4.3 3B** (`Q6_K`, Apache-2.0, 3B Looped Transformer), fine-tuned on bilingual English/Italian scrobbl.rs Ask SQL ([Training the Ask SQL model](ask-training.md), [Colab fine-tuning guide](ask-training-nanbeige-colab.md), [evaluation report](reports/ask-eval-sql-nanbeige4.3-3b.md)). A download URL is derived from the pinned repository, revision and file; clients never supply a URL for catalog downloads. Weights are verified by exact byte size and SHA-256 against the Hugging Face LFS object ids.
+The curated catalog is compiled into the binary (`src/ai/catalog.rs`) and holds two quantizations of **Nanbeige4.3 3B** (Apache-2.0, 3B Looped Transformer), fine-tuned on bilingual English/Italian scrobbl.rs Ask SQL ([Training the Ask SQL model](ask-training.md), [Colab fine-tuning guide](ask-training-nanbeige-colab.md), [evaluation report](reports/ask-eval-sql-nanbeige4.3-3b.md)). `Q4_K_M` is recommended for CPU-only hosts (`2.40 GiB`), while `Q6_K` offers higher precision (`3.19 GiB`). A download URL is derived from the pinned repository, revision and file; clients never supply a URL for catalog downloads. Weights are verified by exact byte size and SHA-256 against the Hugging Face LFS object ids.
 
 | id | repo | revision | file | bytes | SHA-256 |
 | --- | --- | --- | --- | ---: | --- |
+| `nanbeige4.3-3b-q4_k_m` | `itsmrma/scrobbl-ask-nanbeige4.3-3b-sql-GGUF` | `1dd96059e884a07b6f8e4efe37770b72821860ca` | `scrobbl-ask-nanbeige4.3-3b-sql-Q4_K_M.gguf` | 2,574,807,584 | `b51a684cbc966f3810cd3da10f9b3ff44bccfbf10eeeb96be6d5dcd18873d643` |
 | `nanbeige4.3-3b-q6_k` | `itsmrma/scrobbl-ask-nanbeige4.3-3b-sql-GGUF` | `8615babf2de751ddc00034c15a6e639e495695d4` | `scrobbl-ask-nanbeige4.3-3b-sql-Q6_K.gguf` | 3,424,946,720 | `70e5a38b6b1755e64bdb9ffe817630e54de30b7e5831aad8e181de46d19e3f3c` |
 
 Earlier releases listed `itsmrma/scrobbl-ask-qwen3.5-2b-sql-GGUF` and base `unsloth/Qwen3.5-2B-GGUF` (`0.8B`, `2B`, `4B`, `9B`, `27B`). Files of those models already downloaded stay listed under installed models, where they can be deleted.
@@ -110,7 +111,7 @@ Remove-Item Env:SCROBBL_TEST_MODEL
 
 - `GET /api/v1/ai/settings` — owner session; current local settings (`enabled`, `active_model`, `custom_model_path`, `threads`, `gpu_layers`, `backend`, `unload_minutes`, `model_dir`).
 - `POST /api/v1/ai/settings` — owner + CSRF; validates `threads`, `gpu_layers` (`-1..=256`), `unload_minutes`, `model_dir`, `active_model`, and `custom_model_path` (`.gguf` regular file), deletes any legacy deprecated keys, and unloads any loaded session if selection or `gpu_layers` changes.
-- `GET /api/v1/ai/catalog` — curated Nanbeige4.3 3B `Q6_K` catalog (`gpu_optional: true`, dynamic compiled `backend`) merged with local installed/custom GGUF entries, `gpu_layers`, and download job progress.
+- `GET /api/v1/ai/catalog` — curated Nanbeige4.3 3B (`Q4_K_M` / `Q6_K`) catalog (`gpu_optional: true`, dynamic compiled `backend`) merged with local installed/custom GGUF entries, `gpu_layers`, and download job progress.
 - `POST /api/v1/ai/models/{id}/download` — requires AI enabled; catalog models only.
 - `POST /api/v1/ai/models/{id}/cancel` — cancels active download job.
 - `DELETE /api/v1/ai/models/{id}` — body `{ "confirm": true, "force": bool }`.
