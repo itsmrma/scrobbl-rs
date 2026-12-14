@@ -10,12 +10,12 @@
     "dev": "vite"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.1",
-    "@types/react": "^19.3.0",
+    "@playwright/test": "^1.65.2",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
-    "prettier": "^3.10.1",
+    "prettier": "^3.10.2",
     "typescript": "^7.0.2",
-    "vite": "^8.3.8"
+    "vite": "^8.4.1"
   },
   "dependencies": {
     "material-icons": "^1.13.14",
