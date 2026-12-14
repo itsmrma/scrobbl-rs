@@ -20,6 +20,13 @@ use tokio::sync::oneshot;
 /// keep the page responsive without unbounded memory use.
 pub const DEFAULT_QUEUE_CAPACITY: usize = 4;
 
+/// Avoid prepending a duplicate BOS token when a ChatML prompt already begins
+/// with `<|im_start|>` (e.g. Nanbeige4.3-3B sets `bos_token = "<|im_start|>"`
+/// with `add_bos_token = true`).
+pub fn should_add_bos(prompt: &str) -> bool {
+    !prompt.starts_with("<|im_start|>")
+}
+
 pub const SQL_CONTEXT_TOKENS: u32 = 8192;
 pub const MAX_SQL_NEW_TOKENS: i32 = 1024;
 const OUTER_TIMEOUT_GRACE: Duration = Duration::from_secs(2);
@@ -116,6 +123,7 @@ pub struct Generation {
 #[derive(Clone, Debug)]
 pub struct CancelToken {
     cancelled: Arc<AtomicBool>,
+    timed_out: Arc<AtomicBool>,
     deadline: Instant,
 }
 
@@ -123,6 +131,7 @@ impl CancelToken {
     pub fn new(timeout: Duration) -> Self {
         Self {
             cancelled: Arc::new(AtomicBool::new(false)),
+            timed_out: Arc::new(AtomicBool::new(false)),
             deadline: Instant::now() + timeout,
         }
     }
@@ -131,12 +140,16 @@ impl CancelToken {
         self.cancelled.store(true, Ordering::SeqCst);
     }
 
+    pub fn mark_timed_out(&self) {
+        self.timed_out.store(true, Ordering::SeqCst);
+    }
+
     pub fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::SeqCst)
     }
 
     pub fn expired(&self) -> bool {
-        Instant::now() >= self.deadline
+        self.timed_out.load(Ordering::SeqCst) || Instant::now() >= self.deadline
     }
 
     pub fn should_stop(&self) -> bool {
@@ -359,7 +372,7 @@ impl Runtime {
         drop_guard.1 = true;
         match outcome {
             Err(_) => {
-                cancel_on_timeout.cancel();
+                cancel_on_timeout.mark_timed_out();
                 Err(RuntimeError::Timeout)
             }
             Ok(Err(_)) => Err(RuntimeError::Closed),
@@ -618,7 +631,8 @@ mod llama {
             })?;
 
             let vocab = model.vocab();
-            let tokens = vocab.tokenize(prompt.as_bytes(), true, true);
+            let add_bos = super::should_add_bos(prompt);
+            let tokens = vocab.tokenize(prompt.as_bytes(), add_bos, true);
             if tokens.is_empty() {
                 return Err(InferenceError::Failed(
                     "The model tokenizer produced an empty prompt.".to_string(),
@@ -657,7 +671,7 @@ mod llama {
                     }
                 }
                 if decode_start == 0 {
-                    let prefix_tokens = vocab.tokenize(prefix_str.as_bytes(), true, true);
+                    let prefix_tokens = vocab.tokenize(prefix_str.as_bytes(), add_bos, true);
                     if !prefix_tokens.is_empty()
                         && prefix_tokens.len() < tokens.len()
                         && tokens.starts_with(&prefix_tokens)
@@ -1112,5 +1126,43 @@ mod tests {
         );
         assert!(state.resets.load(Ordering::SeqCst) > 0);
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn chatml_prompts_do_not_prepend_duplicate_bos() {
+        assert!(!should_add_bos(
+            "<|im_start|>system\nhello<|im_end|>\n<|im_start|>user\nQ<|im_end|>\n"
+        ));
+        assert!(should_add_bos("Plain prompt without ChatML prefix"));
+    }
+
+    #[tokio::test]
+    async fn outer_timeout_marks_token_expired_without_setting_cancelled() {
+        struct UnresponsiveEngine;
+        impl Engine for UnresponsiveEngine {
+            fn load(&mut self, _spec: &ModelSpec) -> Result<(), String> {
+                Ok(())
+            }
+            fn unload(&mut self) {}
+            fn generate(
+                &mut self,
+                _prompt: &str,
+                _cancel: &CancelToken,
+            ) -> Result<String, InferenceError> {
+                thread::sleep(OUTER_TIMEOUT_GRACE + Duration::from_millis(250));
+                Ok("{}".to_string())
+            }
+        }
+
+        let runtime = Runtime::spawn(Box::new(UnresponsiveEngine), 1);
+        let spec = spec(Duration::from_secs(10));
+        let cancel = CancelToken::new(Duration::from_millis(10));
+        let error = runtime
+            .infer_with_cancel(&spec, "slow", cancel.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(error, RuntimeError::Timeout);
+        assert!(cancel.expired());
+        assert!(!cancel.is_cancelled());
     }
 }
