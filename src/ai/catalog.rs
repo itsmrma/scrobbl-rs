@@ -140,8 +140,9 @@ pub fn catalog_backend_label() -> &'static str {
     }
 }
 
-/// The single curated Ask model: Nanbeige4.3 3B (`Q6_K`, Apache-2.0) for local
-/// Ask SQL generation (`docs/ask-training.md`, `docs/ask-training-nanbeige-colab.md`).
+/// The single curated Ask model: fine-tuned Nanbeige4.3 3B (`Q6_K`, Apache-2.0)
+/// for local Ask SQL generation (`docs/ask-training.md`,
+/// `docs/reports/ask-eval-sql-nanbeige4.3-3b.md`).
 /// Another `.gguf` (including a custom or fine-tuned build) can still be loaded
 /// as a custom local model.
 static BASE: LazyLock<Vec<CatalogModel>> = LazyLock::new(|| {
@@ -150,12 +151,12 @@ static BASE: LazyLock<Vec<CatalogModel>> = LazyLock::new(|| {
         "Nanbeige4.3 3B (Q6_K)",
         "default",
         "available",
-        "Local 3B Looped Transformer model (6-bit Q6_K quantization) for Ask SQL generation: translates English and Italian questions into read-only SQLite queries.",
-        "Nanbeige/Nanbeige4.3-3B-GGUF",
-        "fe50591c889c2beeb957f0bc39a9bec23783846f",
-        "Nanbeige4.3-3B-Q6_K.gguf",
-        "5d89fb9600b8ffa82a5291f13b5f1f7f6a3ff38d1c6158668621fbbff4bfca1c",
-        3_722_832_480,
+        "Fine-tuned 3B Looped Transformer model (6-bit Q6_K quantization) for Ask SQL generation: translates English and Italian questions into read-only SQLite queries.",
+        "itsmrma/scrobbl-ask-nanbeige4.3-3b-sql-GGUF",
+        "8615babf2de751ddc00034c15a6e639e495695d4",
+        "scrobbl-ask-nanbeige4.3-3b-sql-Q6_K.gguf",
+        "70e5a38b6b1755e64bdb9ffe817630e54de30b7e5831aad8e181de46d19e3f3c",
+        3_424_946_720,
         6 * GIB,
         8 * GIB,
         4,

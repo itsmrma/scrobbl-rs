@@ -35,11 +35,11 @@ Enabling AI does not download anything. Saving a custom path or switching the ac
 
 ## Curated catalog (Nanbeige4.3 3B `Q6_K`)
 
-The curated catalog is compiled into the binary (`src/ai/catalog.rs`) and holds a single model: **Nanbeige4.3 3B** (`Q6_K`, Apache-2.0, 3B Looped Transformer), prepared for fine-tuning on bilingual English/Italian scrobbl.rs Ask SQL ([Training the Ask SQL model](ask-training.md) and [Colab fine-tuning guide](ask-training-nanbeige-colab.md)). A download URL is derived from the pinned repository, revision and file; clients never supply a URL for catalog downloads. Weights are verified by exact byte size and SHA-256 against the Hugging Face LFS object ids.
+The curated catalog is compiled into the binary (`src/ai/catalog.rs`) and holds a single model: **Nanbeige4.3 3B** (`Q6_K`, Apache-2.0, 3B Looped Transformer), fine-tuned on bilingual English/Italian scrobbl.rs Ask SQL ([Training the Ask SQL model](ask-training.md), [Colab fine-tuning guide](ask-training-nanbeige-colab.md), [evaluation report](reports/ask-eval-sql-nanbeige4.3-3b.md)). A download URL is derived from the pinned repository, revision and file; clients never supply a URL for catalog downloads. Weights are verified by exact byte size and SHA-256 against the Hugging Face LFS object ids.
 
 | id | repo | revision | file | bytes | SHA-256 |
 | --- | --- | --- | --- | ---: | --- |
-| `nanbeige4.3-3b-q6_k` | `Nanbeige/Nanbeige4.3-3B-GGUF` | `fe50591c889c2beeb957f0bc39a9bec23783846f` | `Nanbeige4.3-3B-Q6_K.gguf` | 3,722,832,480 | `5d89fb9600b8ffa82a5291f13b5f1f7f6a3ff38d1c6158668621fbbff4bfca1c` |
+| `nanbeige4.3-3b-q6_k` | `itsmrma/scrobbl-ask-nanbeige4.3-3b-sql-GGUF` | `8615babf2de751ddc00034c15a6e639e495695d4` | `scrobbl-ask-nanbeige4.3-3b-sql-Q6_K.gguf` | 3,424,946,720 | `70e5a38b6b1755e64bdb9ffe817630e54de30b7e5831aad8e181de46d19e3f3c` |
 
 Earlier releases listed `itsmrma/scrobbl-ask-qwen3.5-2b-sql-GGUF` and base `unsloth/Qwen3.5-2B-GGUF` (`0.8B`, `2B`, `4B`, `9B`, `27B`). Files of those models already downloaded stay listed under installed models, where they can be deleted.
 
