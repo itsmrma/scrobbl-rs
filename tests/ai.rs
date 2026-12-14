@@ -281,10 +281,14 @@ async fn catalog_exposes_only_nanbeige_3b_with_requirements_license_and_size() {
     let catalog = get_json(&state, &token, "/api/v1/ai/catalog").await;
     assert_eq!(catalog["runtime_available"], cfg!(feature = "llama"));
     let models = catalog["models"].as_array().unwrap();
-    assert_eq!(models.len(), 1, "the catalog offers Nanbeige4.3 3B only");
+    assert_eq!(
+        models.len(),
+        2,
+        "the catalog offers Nanbeige4.3 3B Q4_K_M and Q6_K"
+    );
     let default = models
         .iter()
-        .find(|model| model["id"] == "nanbeige4.3-3b-q6_k")
+        .find(|model| model["id"] == "nanbeige4.3-3b-q4_k_m")
         .unwrap();
     assert_eq!(default["tier"], "default");
     assert_eq!(default["status"], "available");
@@ -298,7 +302,7 @@ async fn catalog_exposes_only_nanbeige_3b_with_requirements_license_and_size() {
             .starts_with("https://")
     );
     assert_eq!(default["download"]["sha256"].as_str().unwrap().len(), 64);
-    assert_eq!(default["download"]["size_bytes"], 3_424_946_720_u64);
+    assert_eq!(default["download"]["size_bytes"], 2_574_807_584_u64);
     assert_eq!(default["requirements"]["context_tokens"], 8192);
     assert!(default["requirements"]["ram_min_bytes"].as_u64().unwrap() > 0);
     assert!(
@@ -308,6 +312,13 @@ async fn catalog_exposes_only_nanbeige_3b_with_requirements_license_and_size() {
             >= default["requirements"]["ram_min_bytes"].as_u64().unwrap()
     );
     assert!(default["speed"].is_null());
+
+    let q6 = models
+        .iter()
+        .find(|model| model["id"] == "nanbeige4.3-3b-q6_k")
+        .unwrap();
+    assert_eq!(q6["tier"], "quality");
+    assert_eq!(q6["download"]["size_bytes"], 3_424_946_720_u64);
 }
 
 #[tokio::test]
