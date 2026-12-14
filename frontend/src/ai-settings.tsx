@@ -743,7 +743,7 @@ export function AiSettingsSection() {
               </span>
             </div>
             <p className="field-hint">
-              The curated local SQL model (Nanbeige4.3 3B Q6_K) can be downloaded
+              The curated local SQL models (Nanbeige4.3 3B Q4_K_M / Q6_K) can be downloaded
               from this
               curated catalog with pinned revisions and SHA-256 verification.
               You can also import any local <code>.gguf</code> model via a

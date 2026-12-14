@@ -1,6 +1,6 @@
 # Training the Ask SQL model
 
-Ask ships one curated model, **Nanbeige4.3 3B** (`nanbeige4.3-3b-q6_k`, 6-bit `Q6_K`, Apache-2.0 Looped Transformer). Out of the box it reads the projection schema and the rules in the prompt and writes SQLite well, but because its pre-training focuses on English and Chinese (`en`/`zh`), fine-tuning on bilingual English/Italian scrobbl.rs SQL makes both Italian comprehension and domain conventions (multi-artist tracks, editions, `counted`, relative dates, daily averages, streaks, and Spotify export columns) much more reliable. See also the step-by-step [Colab fine-tuning guide for Nanbeige4.3-3B](ask-training-nanbeige-colab.md).
+Ask ships **Nanbeige4.3 3B** (`nanbeige4.3-3b-q4_k_m` for CPU-only hosts and `nanbeige4.3-3b-q6_k` for higher precision, Apache-2.0 Looped Transformer). Out of the box it reads the projection schema and the rules in the prompt and writes SQLite well, but because its pre-training focuses on English and Chinese (`en`/`zh`), fine-tuning on bilingual English/Italian scrobbl.rs SQL makes both Italian comprehension and domain conventions (multi-artist tracks, editions, `counted`, relative dates, daily averages, streaks, and Spotify export columns) much more reliable. See also the step-by-step [Colab fine-tuning guide for Nanbeige4.3-3B](ask-training-nanbeige-colab.md).
 
 The training pipeline is reproducible and synthetic. It never reads an archive.
 

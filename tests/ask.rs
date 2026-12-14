@@ -1117,3 +1117,135 @@ async fn ask_sql_promotes_entity_columns_from_alias_fallback() {
     assert_eq!(body2["sql"]["columns"][0]["format"], "text", "{body2}");
     assert_eq!(body2["sql"]["columns"][1]["format"], "text", "{body2}");
 }
+
+#[tokio::test]
+async fn ask_reports_inference_timeout_distinct_from_cancellation() {
+    use scrobbl_rs::ask::{
+        parser::{ParseFuture, ParsedQuestion, QueryParser},
+        runtime::{CancelToken, Engine, InferenceError, ModelSpec, Runtime, RuntimeError},
+    };
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    struct BlockingEngine {
+        delay: Duration,
+    }
+    impl Engine for BlockingEngine {
+        fn load(&mut self, _spec: &ModelSpec) -> Result<(), String> {
+            Ok(())
+        }
+        fn unload(&mut self) {}
+        fn generate(
+            &mut self,
+            _prompt: &str,
+            cancel: &CancelToken,
+        ) -> Result<String, InferenceError> {
+            let deadline = std::time::Instant::now() + self.delay;
+            while std::time::Instant::now() < deadline {
+                if cancel.is_cancelled() {
+                    return Err(InferenceError::Cancelled);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Ok("{}".to_string())
+        }
+    }
+
+    struct RuntimeBackedParser {
+        runtime: Runtime,
+    }
+    impl QueryParser for RuntimeBackedParser {
+        fn parse<'a>(&'a self, _q: &'a str) -> ParseFuture<'a> {
+            Box::pin(async {
+                Ok(ParsedQuestion::Unsupported {
+                    reason: "unused".into(),
+                })
+            })
+        }
+
+        fn parse_with_cancel<'a>(
+            &'a self,
+            question: &'a str,
+            _previous: Option<&'a scrobbl_rs::ask::parser::Previous>,
+            cancel: Option<&'a CancelToken>,
+        ) -> ParseFuture<'a> {
+            Box::pin(async move {
+                let spec = ModelSpec::new("mock", "mock.gguf", 1, 1);
+                let token = cancel
+                    .cloned()
+                    .unwrap_or_else(|| CancelToken::new(Duration::from_secs(1)));
+                match self.runtime.infer_with_cancel(&spec, question, token).await {
+                    Ok(_) => Ok(ParsedQuestion::Unsupported {
+                        reason: "unexpected success".into(),
+                    }),
+                    Err(RuntimeError::Timeout) => Err(scrobbl_rs::error::AppError::BadRequest(
+                        "The local model did not answer in time. Try increasing AI threads in Settings or setting SCROBBL_ASK_TIMEOUT_MS, or try a simpler question."
+                            .into(),
+                    )),
+                    Err(RuntimeError::Cancelled) => Err(scrobbl_rs::error::AppError::BadRequest(
+                        "The question was cancelled before the model answered.".into(),
+                    )),
+                    Err(other) => Err(scrobbl_rs::error::AppError::BadRequest(other.to_string())),
+                }
+            })
+        }
+    }
+
+    let (_dir, mut state, token) = setup(true).await;
+    let runtime = Runtime::spawn(
+        Box::new(BlockingEngine {
+            delay: Duration::from_millis(2500),
+        }),
+        2,
+    );
+    state.ask = Ask::with_parser(Arc::new(RuntimeBackedParser { runtime }), true, true, false);
+    state.ask.inference_timeout = Duration::from_millis(20);
+
+    // 1. Timeout must surface as a timeout error (400), never as `rule `cancelled``.
+    let (status, body) = post(
+        &state,
+        &token,
+        "/api/v1/ask",
+        json!({"question": "quante canzoni di bts ho ascoltato"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let err = body["error"].as_str().unwrap_or("");
+    assert!(err.contains("did not answer in time"), "{body}");
+    assert!(err.contains("SCROBBL_ASK_TIMEOUT_MS"), "{body}");
+    assert!(!err.contains("cancelled"), "{body}");
+
+    // 2. Owner-initiated cancellation must still return `rule `cancelled``.
+    state.ask.inference_timeout = Duration::from_secs(10);
+    let state_for_cancel = state.clone();
+    let token_for_cancel = token.clone();
+    let cancel_task = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        post(
+            &state_for_cancel,
+            &token_for_cancel,
+            "/api/v1/ask/cancel",
+            json!({"request_id": "req-cancel-test"}),
+        )
+        .await
+    });
+    let (status, body) = post(
+        &state,
+        &token,
+        "/api/v1/ask",
+        json!({
+            "question": "quante canzoni di bts ho ascoltato",
+            "request_id": "req-cancel-test"
+        }),
+    )
+    .await;
+    let (cancel_status, cancel_body) = cancel_task.await.unwrap();
+    assert_eq!(cancel_status, StatusCode::OK, "{cancel_body}");
+    assert_eq!(cancel_body["cancelled"], true, "{cancel_body}");
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "failed", "{body}");
+    assert_eq!(
+        body["message"], "The question was cancelled (rule `cancelled`).",
+        "{body}"
+    );
+}
