@@ -56,12 +56,8 @@ pub fn router(state: AppState) -> Router {
         .route("/spotify/connect-result/{attempt}", get(index))
         .route("/dashboard", get(index))
         .route("/search", get(index))
-        .route("/ask", get(index))
         .route("/history", get(index))
         .route("/review", get(index))
-        .route("/api/v1/ask", post(crate::ask::ask))
-        .route("/api/v1/ask/cancel", post(crate::ask::cancel))
-        .route("/api/v1/ask/sql", post(crate::ask::sql))
         .route(
             "/api/v1/review",
             get(crate::review::list).post(crate::review::decide),
@@ -185,25 +181,14 @@ pub fn router(state: AppState) -> Router {
             get(crate::listenbrainz::original_file),
         )
         .route(
-            "/api/v1/ai/settings",
-            get(crate::ai::settings_get).post(crate::ai::settings_post),
-        )
-        .route("/api/v1/ai/catalog", get(crate::ai::catalog_get))
-        .route(
-            "/api/v1/ai/models/{id}/download",
-            post(crate::ai::download_start),
+            "/api/v1/mcp/settings",
+            get(crate::mcp::settings_get).post(crate::mcp::settings_post),
         )
         .route(
-            "/api/v1/ai/models/{id}/cancel",
-            post(crate::ai::download_cancel),
+            "/api/v1/mcp/tokens",
+            get(crate::mcp::tokens_get).post(crate::mcp::tokens_post),
         )
-        .route("/api/v1/ai/models/{id}", delete(crate::ai::model_delete))
-        .route(
-            "/api/v1/ai/models/{id}/select",
-            post(crate::ai::model_select),
-        )
-        .route("/api/v1/ai/test", post(crate::ai::model_test))
-        .route("/api/v1/ask/status", get(crate::ai::ask_status))
+        .route("/api/v1/mcp/tokens/{id}", delete(crate::mcp::token_delete))
         .route("/api/v1/activities", get(crate::activities::list))
         .route(
             "/api/v1/recovery",
@@ -293,6 +278,13 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/v1/listenbrainz/upload",
             post(crate::listenbrainz::upload).layer(DefaultBodyLimit::disable()),
+        )
+        .route(
+            "/mcp",
+            get(crate::mcp::protocol::handle_get)
+                .post(crate::mcp::protocol::handle_post)
+                .delete(crate::mcp::protocol::handle_delete)
+                .layer(DefaultBodyLimit::max(64 * 1024)),
         )
         .fallback(|| async {
             (
@@ -447,10 +439,36 @@ fn finish_security_response(mut response: Response, secure_cookies: bool) -> Res
 
 async fn security(State(state): State<AppState>, request: Request<Body>, next: Next) -> Response {
     let secure_cookies = state.config.secure_cookies();
+    let expected_host = state.config.host();
+    if request.uri().path() == "/mcp" {
+        if request
+            .headers()
+            .get(header::HOST)
+            .and_then(|v| v.to_str().ok())
+            != Some(expected_host.as_str())
+        {
+            return finish_security_response(AppError::Forbidden.into_response(), secure_cookies);
+        }
+        if let Some(origin) = request.headers().get(header::ORIGIN)
+            && origin.to_str().ok() != Some(state.config.origin().as_str())
+        {
+            return finish_security_response(AppError::Forbidden.into_response(), secure_cookies);
+        }
+        if state.storage.directory.join("recovery.pending").exists() {
+            return finish_security_response(
+                AppError::Conflict(
+                    "Restore is prepared. Restart the container, then sign in with the new password."
+                        .into(),
+                )
+                .into_response(),
+                secure_cookies,
+            );
+        }
+        return finish_security_response(next.run(request).await, secure_cookies);
+    }
     if request.headers().contains_key(header::AUTHORIZATION) {
         return finish_security_response(AppError::Forbidden.into_response(), secure_cookies);
     }
-    let expected_host = state.config.host();
     if request
         .headers()
         .get(header::HOST)

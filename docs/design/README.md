@@ -7,7 +7,7 @@ This directory holds the versioned, deterministically verified **living project 
 All documentation, GitHub issues, pull requests, and specifications in this repository **must be written in English**, matching the application UI and source code.
 
 Because the domain vocabulary in [`GLOSSARY.md`](../../GLOSSARY.md) is written in Italian, English documents preserve precision by:
-1. Using the clear English equivalent in prose (e.g., *compact retention*, *listen reconciliation*, *assigned calendar*, *Ask projection*, *SQL sandbox*).
+1. Using the clear English equivalent in prose (e.g., *compact retention*, *listen reconciliation*, *assigned calendar*, *MCP server*, *MCP token*).
 2. Citing the exact `GLOSSARY.md` term in parentheses on first mention in a document or section (e.g., *compact retention* (*conservazione compatta*)), while strictly respecting every `_Avoid_` distinction defined in the glossary.
 
 ## Reading Order (4 Core Project Documents)
@@ -36,6 +36,6 @@ Because the domain vocabulary in [`GLOSSARY.md`](../../GLOSSARY.md) is written i
   - [Consultation & Counting](../consultation.md)
   - [Image Providers](../image-providers.md)
   - [Frontend Architecture](../frontend.md)
-  - [Ask Projection & SQL Sandbox](../ask-projection.md), [Local AI Settings](../ai.md), & [Ask SQL Training](../ask-training.md)
+  - [MCP Server Guide](../mcp.md)
   - [Export, Backup & Recovery](../recovery.md)
   - [Docker Deployment](../docker.md) & [CI Workflow](../ci.md)

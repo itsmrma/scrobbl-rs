@@ -194,7 +194,7 @@ test("SPA shell, 16px baseline parity, 200% root font-size scaling without overf
     "/",
     "/history",
     "/rankings/artists",
-    "/ask",
+    "/settings/mcp",
     "/activities",
     "/settings/general",
     "/settings/application",

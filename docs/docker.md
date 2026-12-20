@@ -3,7 +3,7 @@
 The published image runs on **linux/amd64** (x86-64), including Linux hosts and
 Docker Desktop using Linux containers. The same Dockerfile also builds for
 **linux/arm64**, but only the amd64 image is smoke-tested and published today;
-see [Architectures and AI runtime variants](#architectures-and-ai-runtime-variants).
+see [Architectures](#architectures).
 The image contains the Rust executable, embedded React interface, source bundle
 and notices. Node and Rust are not needed on the host. Use Docker Compose or
 paste the same service configuration into a Docker stack manager. No particular
@@ -44,58 +44,33 @@ The image works with either bind mounts or named volumes; the supplied Compose
 uses a bind mount to make the data location explicit. For a named volume, replace
 that mount with `scrobbl-data:/data` and declare `volumes: {scrobbl-data: {}}`.
 
-## Architectures and AI runtime variants
+## Architectures
 
 | Artifact / Platform | Built by CI | Smoke-tested | Published |
 | --- | --- | --- | --- |
-| `linux/amd64` (CPU-only, default `Dockerfile`) | Every application change (required PR check) | Yes, `scripts/verify-docker.py` | Yes, `:main`, `:v*`, `:sha-<commit>` |
-| `linux/amd64` (`:vulkan`, `Dockerfile.vulkan`) | Every application change (required PR check) | Yes, `scripts/verify-docker.py --backend vulkan` | Yes, `:vulkan`, `:v*-vulkan`, `:sha-<commit>-vulkan` |
-| `linux/arm64` (CPU-only) | Pushes to `main` and `v*` tags (`ubuntu-24.04-arm`, `load: false`) | Build only | Not yet |
-| macOS Apple Silicon (Metal) | Native macOS CI build (`--features metal`) | Native binary | Release archive (`scrobbl-rs-macos-arm64-metal.tar.gz`) |
+| `linux/amd64` (`Dockerfile`) | Every application change (required PR check) | Yes, `scripts/verify-docker.py` | Yes, `:main`, `:v*`, `:sha-<commit>` |
+| `linux/arm64` | Pushes to `main` and `v*` tags (`ubuntu-24.04-arm`, `load: false`) | Build only | Not yet |
 
-The arm64 job builds the same CPU-only Dockerfile and catches architecture-specific
-compiler or llama.cpp failures. It is intentionally skipped on pull requests to
-keep the required amd64 check fast. Publishing still consumes only the tested
-amd64 image tars from the same run: combining them with an untested arm64
-build would publish bytes that no smoke test exercised, so a multi-arch manifest
-is deferred until the workflow can build and test both platforms before
-publication. Treat arm64 as a build-regression signal, not a release artifact:
-an arm64 build failure is visible but does not block publication of the
-smoke-tested amd64 images.
+The arm64 job builds the same Dockerfile and catches architecture-specific
+compiler failures. It is intentionally skipped on pull requests to keep the
+required amd64 check fast. Publishing still consumes only the tested amd64
+image tars from the same run. Treat arm64 as a build-regression signal, not a
+release artifact: an arm64 build failure is visible but does not block
+publication of the smoke-tested amd64 images.
 
-- **Default CPU-only image (`Dockerfile`)**: compiles the local inference runtime behind the default `llama` feature. `llama-cpp-2` is pinned and built with `default-features = false`, so OpenMP (`GGML_OPENMP=OFF`) and `libgomp1` are not used, and CUDA/Metal/Vulkan/BLAS are not built. The builder installs `cmake`, `clang`, `libclang-dev` and `python3`; the runtime stage installs `libstdc++6` and `ca-certificates`. Ideal for NAS and headless servers without a GPU.
-- **Vulkan GPU image (`Dockerfile.vulkan`, `:vulkan` tags)**: compiles with `--features vulkan` (using `libvulkan-dev` and `glslc` at build time) and installs `libvulkan1` plus `mesa-vulkan-drivers` in the runtime layer. Supports AMD, Intel, and NVIDIA GPUs via Vulkan, and automatically falls back to CPU if no physical GPU device is exposed. Includes the full matching source and notices bundle in `/usr/share/scrobbl-rs`.
-- **macOS Apple Silicon**: Docker Desktop on macOS runs a Linux VM without Apple Metal passthrough; use the native Metal build instead.
+The image contains no embedded LLM runtime, model weights, or GPU libraries. To
+connect external AI agents, enable the privacy-gated Streamable HTTP
+[MCP server](mcp.md) in **Settings → MCP server**.
 
-### GPU passthrough in Docker Compose (`:vulkan`)
-
-To offload Qwen3.5 2B (or a custom `.gguf`) layers to an AMD or Intel GPU on Linux, set `SCROBBL_IMAGE` to the `:vulkan` tag and pass `/dev/dri` to the container in a Compose override (for example `compose.override.yaml`):
-
-```yaml
-services:
-  scrobbl:
-    devices:
-      - /dev/dri:/dev/dri
-```
-
-On hosts where `/dev/dri` is owned by a `render` or `video` group, add that numeric GID via `group_add` in the override while keeping `user: "10001:10001"` and `read_only: true`. If no GPU device is attached, Ask automatically falls back to CPU inference.
-
-## AI model storage and read-only root filesystem
-
-AI is off by default and the image ships no weights. After the owner enables AI
-and starts a catalog download, files are written under **`/data/models`**
-(`SCROBBL_DATA_DIR=/data`). There is no separate environment variable for the
-model folder; the absolute `ai_model_dir` setting can point at another writable
-mount. Partial downloads and metadata stay in that same tree.
+## Read-only root filesystem and MCP server
 
 Compose enables `read_only: true`, drops all capabilities, sets
 `no-new-privileges` and mounts only `/data` plus a small `/tmp` tmpfs (used by
-SQLite for large temporary sorts). The application does not write outside
-`/data` at startup with AI enabled. The Docker smoke enables AI, asserts the
-effective model folder is `/data/models`, verifies that `/data` is writable and
-`/usr/local/bin` is not, and runs `docker diff` to fail if the container layer
-changed anywhere outside `/data` and `/tmp`. This scenario is verified in CI;
-it cannot be reproduced on a machine without Docker.
+SQLite for large temporary sorts). The Docker smoke verifies the MCP server
+privacy consent gate, creates a scoped Bearer token, executes
+`get_archive_overview` against `/mcp`, checks that `/usr/local/bin` is not
+writable, and runs `docker diff` to fail if the container layer changed anywhere
+outside `/data` and `/tmp`.
 
 ## Start the generic Compose stack
 
@@ -277,11 +252,8 @@ tests are separate evidence and do not establish these live results.
 
 ## Distribution budget
 
-The default image stays CPU-only and within the 30 MiB budget; model weights are
-downloaded later and do not count against the image. The `:vulkan` image adds
-user-space Vulkan/Mesa runtime packages (`libvulkan1`, `mesa-vulkan-drivers`) and
-is measured with `--report-only` in CI for transparency without failing on the
-CPU-only 30 MiB threshold. The release profile strips symbols (LTO is not
+The official image stays well within the 30 MiB budget with no embedded LLM
+runtime or model weights. The release profile strips symbols (LTO is not
 enabled: the measured binary is already below the limit and LTO would add link
 time to every release and CI build for no measured need).
 
@@ -293,14 +265,8 @@ time to every release and CI build for no measured need).
 
 `scripts/measure-image-size.py` runs after the amd64 build. It reports the raw
 image delta, the size of `/usr/share/scrobbl-rs` (the GPL corresponding-source
-and notices bundle, which is not an AI runtime cost) and the resulting runtime
-delta, then extracts the stripped binary. It exits non-zero if either budget is
-exceeded. The source bundle is reported rather than folded into the budget so a
-large vendor tree cannot hide a runtime regression, and the raw delta remains
-visible in the log. The CI job is the authoritative measurement because this
-documentation environment has no Docker; the local Windows figure above is a
-cross-check, and its `strip` difference is only a few KiB because MSVC keeps
-symbols in the separate PDB.
+and notices bundle) and the resulting runtime delta, then extracts the stripped
+binary. It exits non-zero if either budget is exceeded.
 
 ## Build and corresponding source
 

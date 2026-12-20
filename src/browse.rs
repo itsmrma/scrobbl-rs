@@ -90,12 +90,28 @@ pub async fn search(
     Query(filters): Query<Filters>,
 ) -> Result<Json<Vec<SearchItem>>> {
     auth::session(&state, &headers).await?;
-    let q = filters.q.as_deref().unwrap_or("").trim();
+    let mut view = state.storage.read_view().await?;
+    Ok(Json(
+        search_in(
+            &mut view.transaction,
+            &kind,
+            filters.q.as_deref().unwrap_or(""),
+        )
+        .await?,
+    ))
+}
+
+pub(crate) async fn search_in(
+    conn: &mut SqliteConnection,
+    kind: &str,
+    q: &str,
+) -> Result<Vec<SearchItem>> {
+    let q = q.trim();
     let pattern = crate::db::search_pattern(q)?;
     if q.is_empty() {
-        return Ok(Json(vec![]));
+        return Ok(vec![]);
     }
-    let (join, name, subtitle) = match kind.as_str() {
+    let (join, name, subtitle) = match kind {
         "artists" => (
             "artists e JOIN track_artists ta ON ta.artist_id=e.id JOIN tracks t ON t.id=ta.track_id",
             "e.name",
@@ -125,7 +141,7 @@ pub async fn search(
     } else {
         "e.id"
     };
-    let cover = match kind.as_str() {
+    let cover = match kind {
         "artists" => "'/api/v1/artwork/artists/'||e.id",
         "albums" => "e.cover_url",
         _ => "'/api/v1/artwork/albums/'||e.album_id",
@@ -135,16 +151,10 @@ pub async fn search(
         crate::library::METADATA
     ));
     query.push_bind(pattern).push(" ESCAPE '\\' GROUP BY e.id), ordered AS (SELECT *,SUM(plays) OVER(PARTITION BY search_key) AS total_plays,ROW_NUMBER() OVER(PARTITION BY search_key ORDER BY plays DESC,name COLLATE NOCASE,id) AS edition_rank FROM search_rows) SELECT json_object('id',o.id,'name',o.name,'subtitle',o.subtitle,'cover_url',o.cover_url,'plays',o.total_plays,'editions',json((SELECT json_group_array(json_object('id',id,'subtitle',subtitle,'cover_url',cover_url,'plays',plays)) FROM (SELECT * FROM search_rows WHERE search_key=o.search_key ORDER BY plays DESC,name COLLATE NOCASE,id)))) FROM ordered o WHERE edition_rank=1 ORDER BY total_plays DESC,name COLLATE NOCASE,id LIMIT 50");
-    let mut view = state.storage.read_view().await?;
-    let rows: Vec<String> = query
-        .build_query_scalar()
-        .fetch_all(&mut *view.transaction)
-        .await?;
-    Ok(Json(
-        rows.into_iter()
-            .map(|row| serde_json::from_str(&row).map_err(|_| AppError::Internal))
-            .collect::<Result<_>>()?,
-    ))
+    let rows: Vec<String> = query.build_query_scalar().fetch_all(conn).await?;
+    rows.into_iter()
+        .map(|row| serde_json::from_str(&row).map_err(|_| AppError::Internal))
+        .collect::<Result<_>>()
 }
 pub async fn rankings(
     State(state): State<AppState>,
@@ -194,12 +204,23 @@ pub async fn music(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((kind, id)): Path<(String, String)>,
-    Query(mut filters): Query<Filters>,
+    Query(filters): Query<Filters>,
 ) -> Result<Json<MusicPage>> {
     auth::session(&state, &headers).await?;
     let mut view = state.storage.read_view().await?;
-    let conn = &mut *view.transaction;
-    let id = crate::name_groups::canonical(conn, &kind, &id).await?;
+    Ok(Json(
+        music_in(&mut view.transaction, &kind, &id, filters).await?,
+    ))
+}
+
+pub(crate) async fn music_in(
+    conn: &mut SqliteConnection,
+    kind: &str,
+    id: &str,
+    mut filters: Filters,
+) -> Result<MusicPage> {
+    let kind = kind.to_owned();
+    let id = crate::name_groups::canonical(conn, &kind, id).await?;
     let sql = match kind.as_str() {
         "artists" => {
             filters.artist = Some(id.clone());
@@ -267,7 +288,7 @@ pub async fn music(
         .fetch_optional(&mut *conn)
         .await?
         .flatten();
-    Ok(Json(MusicPage {
+    Ok(MusicPage {
         id,
         name: row.get("name"),
         kind,
@@ -277,7 +298,7 @@ pub async fn music(
         artists,
         totals,
         rank,
-    }))
+    })
 }
 
 fn date(s: &str) -> Result<NaiveDate> {

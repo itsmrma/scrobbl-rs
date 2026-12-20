@@ -77,38 +77,11 @@ export type DashboardLayout = { version: number, widgets: Array<WidgetConfig>,
  * Music templates only; absent means the default `Medium` header.
  */
 headerSize?: HeaderSize | null, };
-export type AskStatus = "ok" | "unsupported" | "model_unavailable" | "model_missing" | "failed";
-export type SqlAnswerKind = "value" | "table" | "series" | "ranking" | "unsupported";
-export type ColumnFormat = "count" | "duration_ms" | "date" | "datetime" | "percent" | "text" | "artist" | "album" | "track";
-export type SandboxRule = "empty_sql" | "sql_too_long" | "nul_byte" | "not_select" | "multiple_statements" | "bound_parameters" | "non_read_only" | "unauthorized_action" | "unauthorized_table" | "unauthorized_column" | "timeout" | "instruction_limit" | "cancelled" | "blob_not_allowed" | "output_too_large" | "sql_error" | "projection_unavailable";
-export type SqlValue = null | number | string;
-export type SqlColumn = { name: string, format: ColumnFormat, };
-export type SqlAnswer = { title: string, computed: string, answer_kind: SqlAnswerKind, sql: string, columns: Array<SqlColumn>, rows: Array<Array<SqlValue>>, truncated: boolean, rule_code: SandboxRule | null, as_of_ms?: number, cell_links: Array<Array<string | null>>, history_href: string | null, };
-export type AskResponse = { status: AskStatus, question: string, message: string | null, runtime_available: boolean, sql?: SqlAnswer, };
-export type SqlPrevious = { title: string, computed: string, sql: string, };
-export type AskPrevious = { question: string, sql?: SqlPrevious, };
-export type AskRequest = { question: string, 
-/**
- * The answer this question follows up on, when the owner continues from it.
- */
-previous: AskPrevious | null, request_id?: string, };
-export type AskCancelRequest = { request_id?: string, };
-export type AskCancelResponse = { cancelled: boolean, };
-export type AskSqlRequest = { sql: string, title: string | null, computed: string | null, answer_kind: SqlAnswerKind | null, columns: Array<SqlColumn>, };
-export type AiSettings = { enabled: boolean, provider: string, active_model: string | null, custom_model_path: string | null, threads: number, backend: string, unload_minutes: number, model_dir: string | null, effective_model_dir: string, openai_base_url: string | null, openai_model: string | null, openai_api_key_set: boolean, runtime_available: boolean, model_installed: boolean, model_ready: boolean, message: string | null, };
-export type SaveAiSettings = { enabled: boolean, provider: string, active_model: string | null, custom_model_path: string | null, threads: number, unload_minutes: number, model_dir: string | null, openai_base_url: string | null, openai_model: string | null, openai_api_key: string | null, clear_openai_api_key: boolean, };
-export type AiAskStatus = { enabled: boolean, provider: string, active_model: string | null, custom_model_path: string | null, openai_model: string | null, runtime_available: boolean, model_ready: boolean, model_loading: boolean, };
-export type AiLicense = { name: string, url: string, };
-export type AiDownload = { repo: string, revision: string, file: string, sha256: string, size_bytes: number, };
-export type AiRequirements = { disk_bytes: number, ram_min_bytes: number, ram_recommended_bytes: number, cpu_cores: number, gpu_optional: boolean, context_tokens: number, };
-export type AiSpeed = { p50_ms: number, p95_ms: number, ttft_ms: number, decode_tokens_per_second: number, prefill_tokens_per_second: number, measured_on: string, };
-export type AiDownloadJob = { id: string, state: string, processed_bytes: number, expected_bytes: number, bytes_per_second: number | null, eta_seconds: number | null, cancel_requested: boolean, error_code: string | null, };
-export type AiCatalogModel = { id: string, name: string, tier: string, status: string, description: string, license: AiLicense, download: AiDownload, requirements: AiRequirements, speed: AiSpeed | null, backend: string, selectable: boolean, installed: boolean, installed_size_bytes: number | null, checksum_verified: boolean, error: string | null, download_job: AiDownloadJob | null, };
-export type AiInstalledModel = { id: string, name: string | null, file: string | null, size_bytes: number, installed_at_ms: number | null, checksum_verified: boolean, custom: boolean, error: string | null, };
-export type AiCatalog = { runtime_available: boolean, backend: string, model_dir: string, models: Array<AiCatalogModel>, installed: Array<AiInstalledModel>, total_installed_bytes: number, disk_used_bytes: number, };
-export type AiDownloadStarted = { job_id: string, };
-export type AiDeleteRequest = { confirm: boolean, force: boolean, };
-export type AiDeleteResult = { id: string, freed_bytes: number, };
-export type AiSelection = { active_model: string, };
-export type AiTestResult = { runtime_available: boolean, backend: string, model_loaded: boolean, model_ready: boolean, message: string, };
+export type McpScope = "read" | "read_write";
+export type McpSettings = { enabled: boolean, privacy_accepted: boolean, privacy_accepted_at_ms: number | null, privacy_version: string, endpoint_url: string, active_tokens: number, tool_count: number, read_tool_count: number, write_tool_count: number, resource_count: number, prompt_count: number, };
+export type SaveMcpSettings = { enabled: boolean, accept_privacy: boolean, };
+export type McpTokenSummary = { id: string, name: string, prefix: string, scope: McpScope, created_at_ms: number, last_used_at_ms: number | null, expires_at_ms: number | null, expired: boolean, };
+export type McpTokenList = { tokens: Array<McpTokenSummary>, };
+export type CreateMcpToken = { name: string, scope: McpScope, expires_in_days: number | null, };
+export type CreatedMcpToken = { token: string, summary: McpTokenSummary, };
 export type UpdateStatus = { current_version: string, latest_version: string | null, update_available: boolean, release_url: string | null, checked_at_ms: number | null, error: string | null, };

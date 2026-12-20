@@ -29,11 +29,10 @@ no software behaviour beyond the claim listed next to them.
 | Curate | Pick artwork | `README.md` What you can do ("Personalize artist and album images") |
 | Curate | Rate from half a star to five | `README.md` What you can do; `GLOSSARY.md` Voto personale |
 | Curate | Reversibly group namesakes, originals kept | `README.md` What you can do ("reversibly group namesakes"); `GLOSSARY.md` Raggruppamento per nome / Separazione dal gruppo ("non cancella ascolti o informazioni originali") |
-| Ask | Optional and off by default | `docs/ai.md` Activation and privacy ("AI is optional and off by default") |
-| Ask | The model never sees archive rows | `docs/ai.md` ("The model never sees archive rows") |
-| Ask | Local GGUF model writes read-only SQL executed in a sandbox | `docs/ai.md` ("local GGUF models that translate questions into read-only SQL over a sandboxed projection") |
-| Ask | Curated SQL-tuned Qwen3.5 2B or custom local GGUF path with optional GPU offload (Metal on macOS Apple Silicon or CPU fallback) | `docs/ai.md`, `docs/docker.md` (single curated Qwen3.5 2B SQL model or custom `.gguf` model file path, `gpu_layers`, CPU-only default image, `:vulkan` container image, `--features metal`, `scrobbl-rs-macos-arm64-metal.tar.gz`) |
-| Ask | Example question and answer | Demo data; "Ask questions in plain words" per `docs/ai.md` |
+| MCP server | Optional and off by default | `docs/mcp.md` Privacy & Cloud AI Data Flow ("Off by default") |
+| MCP server | Requires explicit privacy consent before enabling or creating tokens | `docs/mcp.md`, `README.md` |
+| MCP server | Streamable HTTP with scoped Bearer tokens, 23 tools, resources and prompts | `docs/mcp.md`, `README.md` |
+| MCP server | Example question and answer | Demo data; no real listening history claimed |
 | Keep | Export JSON or CSV | `README.md` What you can do |
 | Keep | Portable backups | `README.md` What you can do; `docs/recovery.md` |
 | Keep | Verify a restore ("Restore verified") | `README.md` What you can do ("verify a restore"); `docs/recovery.md` ("Only explicit successful verification sets Restore verified") |

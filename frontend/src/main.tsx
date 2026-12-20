@@ -14,7 +14,6 @@ import {
   LibraryToolsMenu,
 } from "./library";
 import { HistoryPage, Overview, RankingsPage, MusicPage } from "./consultation";
-import { AskPage } from "./ask";
 import { kinds } from "./selection";
 import type { Kind } from "./selection";
 import { Link, navigate, useLocation, useSearch } from "./navigation";
@@ -278,11 +277,10 @@ function Shell({
         {
           dashboard: "Overview",
           search: "Search",
-          ask: "Ask",
           history: "Listening history",
           review: "Review duplicates",
           import: "Import history",
-          settings: settingsSection === "ai" ? "AI" : "Settings",
+          settings: settingsSection === "mcp" ? "MCP server" : "Settings",
           activities: "Activities",
           rankings: "Rankings",
           music: "Music",
@@ -342,7 +340,6 @@ function Shell({
   const nav = [
     ["/dashboard", "dashboard", "Overview", "space_dashboard"],
     ["/search", "search", "Search", "search"],
-    ["/ask", "ask", "Ask", "forum"],
     ["/history", "history", "Listening history", "history"],
     ["/rankings/artists", "rankings", "Rankings", "leaderboard"],
     ["/import", "import", "Import history", "file_upload"],
@@ -559,9 +556,6 @@ function Shell({
                   <SearchPage />
                 </section>
               )}
-              <section className="page-container" hidden={page !== "ask"}>
-                <AskPage preferences={preferences} visible={page === "ask"} />
-              </section>
               <section className="page-container" hidden={page !== "dashboard"}>
                 <Overview
                   preferences={preferences}
@@ -663,7 +657,6 @@ function Shell({
                 "music",
                 "dashboard",
                 "search",
-                "ask",
                 "history",
                 "review",
                 "import",

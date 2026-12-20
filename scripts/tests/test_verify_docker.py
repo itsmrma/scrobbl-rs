@@ -35,7 +35,7 @@ class VerifyDockerDiffTests(unittest.TestCase):
     def test_mounts_data_and_tmp_are_allowed(self):
         diff = [
             "C /data",
-            "A /data/models/test.gguf",
+            "A /data/backups/test.zip",
             "D /data/old.db",
             "C /tmp",
             "A /tmp/test-file",
@@ -63,47 +63,23 @@ class VerifyDockerDiffTests(unittest.TestCase):
         )
 
 
-class VerifyAiBackendTests(unittest.TestCase):
-    def test_cpu_backend_payload_passes(self):
-        ai = {"backend": "cpu"}
-        ask = {"runtime_available": True}
-        catalog = {
-            "backend": "cpu",
-            "models": [
-                {
-                    "id": "qwen3.5-2b-q4_k_m",
-                    "backend": "llama.cpp (CPU)",
-                }
-            ],
-        }
-        verify_docker.verify_ai_backend(ai, ask, catalog, "cpu")
+class VerifyMcpServerTests(unittest.TestCase):
+    def test_valid_mcp_payload_passes(self):
+        settings = {"enabled": True, "privacy_accepted": True, "tool_count": 23}
+        tokens = {"tokens": [{"id": "t1", "name": "Smoke", "scope": "read"}]}
+        overview = {"isError": False, "content": [{"type": "text", "text": "{}"}]}
+        verify_docker.verify_mcp_server(settings, tokens, overview)
 
-    def test_mismatched_backend_payload_raises(self):
-        ai = {"backend": "unavailable"}
-        ask = {"runtime_available": True}
-        catalog = {
-            "backend": "unavailable",
-            "models": [
-                {
-                    "id": "qwen3.5-2b-q4_k_m",
-                    "backend": "llama.cpp (CPU)",
-                }
-            ],
-        }
+    def test_disabled_mcp_payload_raises(self):
+        settings = {"enabled": False, "privacy_accepted": True, "tool_count": 23}
+        tokens = {"tokens": [{"id": "t1", "name": "Smoke", "scope": "read"}]}
+        overview = {"isError": False}
         with self.assertRaises(AssertionError):
-            verify_docker.verify_ai_backend(ai, ask, catalog, "cpu")
+            verify_docker.verify_mcp_server(settings, tokens, overview)
 
-    def test_missing_runtime_available_raises(self):
-        ai = {"backend": "cpu"}
-        ask = {"runtime_available": False}
-        catalog = {
-            "backend": "cpu",
-            "models": [
-                {
-                    "id": "qwen3.5-2b-q4_k_m",
-                    "backend": "llama.cpp (CPU)",
-                }
-            ],
-        }
+    def test_error_tool_result_raises(self):
+        settings = {"enabled": True, "privacy_accepted": True, "tool_count": 23}
+        tokens = {"tokens": [{"id": "t1", "name": "Smoke", "scope": "read"}]}
+        overview = {"isError": True}
         with self.assertRaises(AssertionError):
-            verify_docker.verify_ai_backend(ai, ask, catalog, "cpu")
+            verify_docker.verify_mcp_server(settings, tokens, overview)

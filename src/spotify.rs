@@ -147,7 +147,11 @@ pub async fn status(
     headers: HeaderMap,
 ) -> Result<Json<crate::dto::SpotifyStatus>> {
     auth::session(&state, &headers).await?;
-    let configured = credentials(&state).await?.is_some();
+    Ok(Json(status_data(&state).await?))
+}
+
+pub(crate) async fn status_data(state: &AppState) -> Result<crate::dto::SpotifyStatus> {
+    let configured = credentials(state).await?.is_some();
     let connected: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM spotify_tokens)")
         .fetch_one(&state.private_db)
         .await?;
@@ -213,7 +217,7 @@ pub async fn status(
     } else {
         "active"
     };
-    Ok(Json(crate::dto::SpotifyStatus {
+    Ok(crate::dto::SpotifyStatus {
         configured,
         connected,
         credentials_from_env: state.config.env_client_id.is_some(),
@@ -239,7 +243,7 @@ pub async fn status(
         )
         .fetch_one(&mut *conn)
         .await?,
-    }))
+    })
 }
 #[derive(Deserialize)]
 pub struct Credentials {
@@ -1053,19 +1057,23 @@ async fn sync_locked(state: &AppState, job: &crate::jobs::Job) -> Result<Value> 
 }
 pub async fn sync_now(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<Value>> {
     auth::require_write(&state, &headers).await?;
+    sync_manual(&state).await.map(Json)
+}
+
+pub(crate) async fn sync_manual(state: &AppState) -> Result<Value> {
     let result = {
         // Coalesce after acquiring the collection gate so that concurrent
         // browser windows and the background worker cannot start two runs.
         let _collection = state.spotify.collection_gate.lock().await;
-        if recently_synchronized(&state).await? {
+        if recently_synchronized(state).await? {
             return Err(AppError::Conflict(COALESCED_SYNC_MESSAGE.into()));
         }
-        sync_guarded(&state).await
+        sync_guarded(state).await
     };
     if let Err(ref e) = result {
-        diagnostic(&state, "spotify_error", &e.to_string()).await?;
+        diagnostic(state, "spotify_error", &e.to_string()).await?;
     }
-    result.map(Json)
+    result
 }
 pub async fn retry_now(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<Value>> {
     auth::require_write(&state, &headers).await?;
@@ -1095,6 +1103,10 @@ pub async fn retry_now(State(state): State<AppState>, headers: HeaderMap) -> Res
 }
 pub async fn now_playing(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<Value>> {
     now_playing_in_window(state, headers, None).await
+}
+
+pub(crate) async fn now_playing_data(state: &AppState) -> Result<Value> {
+    now_playing_data_in_window(state, None).await
 }
 
 async fn local_now_playing_links(
@@ -1148,14 +1160,20 @@ async fn now_playing_in_window(
     poll_at_ms: Option<i64>,
 ) -> Result<Json<Value>> {
     auth::session(&state, &headers).await?;
+    now_playing_data_in_window(&state, poll_at_ms)
+        .await
+        .map(Json)
+}
+
+async fn now_playing_data_in_window(state: &AppState, poll_at_ms: Option<i64>) -> Result<Value> {
     if state.storage.directory.join("recovery.pending").exists()
         || crate::recovery::paused(&state.storage).await
     {
-        return Ok(Json(Value::Null));
+        return Ok(Value::Null);
     }
-    let intervals = intervals(&state).await?;
+    let intervals = intervals(state).await?;
     if intervals.now_playing_seconds == 0 {
-        return Ok(Json(Value::Null));
+        return Ok(Value::Null);
     }
     let requested_at_ms = auth::now_ms();
     let _now = state.spotify.now_gate.lock().await;
@@ -1183,7 +1201,7 @@ async fn now_playing_in_window(
                     object.insert("cover_url".into(), json!(cover_url));
                 }
             }
-            return Ok(Json(value));
+            return Ok(value);
         }
     }
     if let Some(retry) = db::setting(&state.db, "now_playing_retry_at_ms")
@@ -1191,27 +1209,27 @@ async fn now_playing_in_window(
         .and_then(|v| v.parse::<i64>().ok())
         && retry > now
     {
-        return Ok(Json(Value::Null));
+        return Ok(Value::Null);
     }
     if let Some(retry) = db::setting(&state.db, "retry_at_ms")
         .await?
         .and_then(|v| v.parse::<i64>().ok())
         && retry > now
     {
-        return Ok(Json(Value::Null));
+        return Ok(Value::Null);
     }
     let connected: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM spotify_tokens)")
         .fetch_one(&state.private_db)
         .await?;
     if !connected {
-        return Ok(Json(Value::Null));
+        return Ok(Value::Null);
     }
     let _gate = state.spotify.gate.lock().await;
-    let result = api_get_locked(&state, "/me/player/currently-playing", &[]).await;
+    let result = api_get_locked(state, "/me/player/currently-playing", &[]).await;
     let (row, source_requested_at_ms, response_received_at_ms) = match result {
         Ok(sample) => sample,
         Err(e) => {
-            diagnostic(&state, "now_playing_error", &e.to_string()).await?;
+            diagnostic(state, "now_playing_error", &e.to_string()).await?;
             return Err(e);
         }
     };
@@ -1239,12 +1257,12 @@ async fn now_playing_in_window(
     })
     .to_string();
     diagnostics(
-        &state,
+        state,
         &[("now_playing_timing", &timing), ("now_playing_error", "")],
     )
     .await?;
     *state.spotify.cache.lock().await = Some((source_requested_at_ms, value.clone()));
-    Ok(Json(value))
+    Ok(value)
 }
 pub async fn disconnect(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<Value>> {
     auth::require_write(&state, &headers).await?;

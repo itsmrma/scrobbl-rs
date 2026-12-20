@@ -59,8 +59,17 @@ pub async fn get(
 ) -> Result<Json<Value>> {
     auth::session(&state, &headers).await?;
     let mut view = state.storage.read_view().await?;
-    let conn = &mut *view.transaction;
-    let mut query = consultation::selection_at(conn, &filters, false, auth::now_ms()).await?;
+    Ok(Json(
+        compute(&mut view.transaction, &filters, auth::now_ms()).await?,
+    ))
+}
+
+pub(crate) async fn compute(
+    conn: &mut sqlx::SqliteConnection,
+    filters: &Filters,
+    now: i64,
+) -> Result<Value> {
+    let mut query = consultation::selection_at(conn, filters, false, now).await?;
     query.push("SELECT s.played_at_ms,c.timezone,(SELECT json_group_array(json(v.context_json)) FROM observations o JOIN observation_variants v ON v.observation_id=o.id WHERE o.listen_id=s.id AND o.source='spotify_import') AS contexts,s.duration_kind FROM selected s JOIN calendars c ON c.id=s.calendar_id WHERE s.counted=1");
     let statement = query.build();
     let mut rows = statement.fetch(&mut *conn);
@@ -140,7 +149,5 @@ pub async fn get(
         }
         (metric,bins.into_iter().map(|(label,count)|json!({"label":label,"count":count})).collect::<Vec<_>>())
     }).collect();
-    Ok(Json(
-        json!({"total":total,"series":series,"coverage":coverage}),
-    ))
+    Ok(json!({"total":total,"series":series,"coverage":coverage}))
 }

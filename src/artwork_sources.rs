@@ -9,7 +9,6 @@ use crate::{
     AppState,
     artwork_http::{self, build_url},
     artwork_settings::{self, ImageProvider},
-    ask::names::fold,
     auth,
     error::{AppError, Result},
     library,
@@ -18,6 +17,43 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::Row;
 use std::time::Duration;
+
+/// Unicode-safe, dependency-free fold used only for matching; stored names and
+/// the values shown to the user are never rewritten.
+fn fold(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for character in input.chars() {
+        if ('\u{0300}'..='\u{036f}').contains(&character) {
+            continue;
+        }
+        for lower in character.to_lowercase() {
+            match lower {
+                'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => out.push('a'),
+                'ç' | 'ć' | 'č' => out.push('c'),
+                'ď' | 'đ' => out.push('d'),
+                'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ė' | 'ę' => out.push('e'),
+                'ğ' => out.push('g'),
+                'ì' | 'í' | 'î' | 'ï' | 'ī' | 'į' => out.push('i'),
+                'ł' => out.push('l'),
+                'ñ' | 'ń' => out.push('n'),
+                'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ő' => out.push('o'),
+                'ř' => out.push('r'),
+                'ś' | 'š' => out.push('s'),
+                'ť' => out.push('t'),
+                'ù' | 'ú' | 'û' | 'ü' | 'ū' | 'ů' | 'ű' => out.push('u'),
+                'ý' | 'ÿ' => out.push('y'),
+                'ź' | 'ż' => out.push('z'),
+                'æ' => out.push_str("ae"),
+                'œ' => out.push_str("oe"),
+                'ß' => out.push_str("ss"),
+                '’' | '‘' | '`' => out.push('\''),
+                '–' | '—' => out.push('-'),
+                other => out.push(other),
+            }
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
 pub struct ImageCredit {

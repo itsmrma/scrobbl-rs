@@ -10,19 +10,20 @@ This document defines the system architecture, component responsibilities, commu
 
 ## 1. System Architecture
 
-**scrobbl.rs** runs as a single self-hosted Rust binary (`CON-01`, `CON-02`) with an embedded React/TypeScript SPA, nine Tokio background workers, a read-only **Ask projection** (*proiezione per Ask*) engine, three physically isolated SQLite databases (`ADR-0007`), and a local `SCROBBL_DATA_DIR` filesystem (`CON-05`, `ASM-01`, `ASM-02`).
+**scrobbl.rs** runs as a single self-hosted Rust binary (`CON-01`, `CON-02`) with an embedded React/TypeScript SPA, eight Tokio background workers, a privacy-gated Streamable HTTP **MCP server** (*server MCP*), two physically isolated SQLite databases (`archive.db` and `private/auth.db`, `ADR-0007`, `ADR-0011`), and a local `SCROBBL_DATA_DIR` filesystem (`CON-05`, `ASM-01`, `ASM-02`).
 
 ```mermaid
 flowchart LR
     subgraph Clients["External Callers"]
         Browser["Owner Browser<br/>(Embedded SPA)"]
+        McpClient["External AI Agent<br/>(Streamable HTTP MCP)"]
     end
 
     subgraph Process["scrobbl-rs Single Binary (Axum + Tokio)"]
         BootGate["Boot Gate<br/>(src/boot.rs)"]
         SecMW["Security Middleware<br/>(Host / Origin / Auth / CSRF)"]
         WebRouter["Owner & OAuth Router<br/>(src/web.rs)"]
-        AskEngine["Ask Engine & SQL Sandbox<br/>(src/ask/: parser, projection, sandbox)"]
+        McpServer["MCP Server<br/>(src/mcp/: protocol, tools, resources, prompts)"]
 
         subgraph Workers["Background Workers (src/main.rs::run)"]
             WSpotify["spotify::worker<br/>(poll & Now Playing)"]
@@ -32,50 +33,42 @@ flowchart LR
             WRecovery["recovery::worker<br/>(backup, export, restore)"]
             WRetention["retention::worker<br/>(compact retention)"]
             WArtwork["artwork::worker<br/>(provider backfill)"]
-            WAI["ai::worker<br/>(GGUF download & runtime)"]
             WUpdate["update_check::worker<br/>(24h release check)"]
         end
     end
 
     subgraph Storage["Local Storage (SCROBBL_DATA_DIR)"]
         ArchiveDB[("archive.db<br/>(WAL: 1 writer, 4 readers)")]
-        PrivateDB[("private/auth.db<br/>(owner, sessions, tokens, keys)")]
-        AskDB[("ask_projection.db<br/>(read-only in sandbox)")]
-        DiskFS["Filesystem Areas<br/>(instance.lock, spool/, snapshots/,<br/>backups/, models/*.gguf, tmp/)"]
+        PrivateDB[("private/auth.db<br/>(owner, sessions, tokens, mcp_tokens)")]
+        DiskFS["Filesystem Areas<br/>(instance.lock, spool/, snapshots/,<br/>backups/, tmp/)"]
     end
 
     subgraph External["External Systems (Outbound HTTPS)"]
         Spotify["Spotify Web API<br/>(OAuth2 + REST)"]
         ListenBrainz["ListenBrainz API<br/>(HTTPS GET)"]
         ArtworkHosts["Artwork Providers<br/>(MB / CAA / Deezer / iTunes /<br/>Wikidata / Wikimedia)"]
-        HuggingFace["Hugging Face Hub<br/>(Pinned SHA-256 GGUF)"]
-        OpenAI["Optional OpenAI-Compatible<br/>Ask Endpoint"]
         GitHub["GitHub Releases<br/>(Update Check)"]
     end
 
     Browser -->|"HTTP/1.1+TLS<br/>Cookie + CSRF"| BootGate
+    McpClient -->|"POST /mcp<br/>Bearer token"| BootGate
     BootGate --> SecMW
     SecMW --> WebRouter
+    SecMW --> McpServer
 
     WebRouter -->|"read/write"| ArchiveDB
     WebRouter -->|"auth/secrets"| PrivateDB
-    WebRouter -->|"queries"| AskEngine
-
-    AskEngine -->|"read-only<br/>(SQLITE_OPEN_READ_ONLY)"| AskDB
-    AskEngine -->|"rebuild from<br/>consultation view"| ArchiveDB
-    AskEngine -->|"local GGUF"| DiskFS
+    McpServer -->|"canonical helpers"| ArchiveDB
+    McpServer -->|"token hash verify"| PrivateDB
 
     Workers -->|"writer/readers"| ArchiveDB
     WSpotify -->|"OAuth tokens"| PrivateDB
     WRecovery -->|"ZIP/spool/markers"| DiskFS
     WRetention -->|"prune spool/WAL"| DiskFS
-    WAI -->|"SHA-256 GGUF"| DiskFS
 
     WSpotify -->|"HTTPS OAuth2/REST"| Spotify
     WLB -->|"HTTPS GET"| ListenBrainz
     WArtwork -->|"HTTPS + PublicResolver"| ArtworkHosts
-    WAI -->|"HTTPS Range + SHA-256"| HuggingFace
-    AskEngine -->|"HTTPS POST<br/>(schema + question only)"| OpenAI
     WUpdate -->|"HTTPS GET"| GitHub
 ```
 
@@ -88,7 +81,7 @@ The table below distinguishes runtime boundaries (process/HTTP gate, independent
 | Component | Kind | Source / Location | Primary Responsibility | Related IDs |
 | --- | --- | --- | --- | --- |
 | **Boot Gate & Lifecycle** | Runtime HTTP boundary | `src/boot.rs`, `src/main.rs` | Binds TCP listener before DB init, serves *startup loading screen* (*schermata di caricamento di avvio*) and `503` pre-boot responses, and swaps to the ready router on `BootState::Ready`. | `FR-34`, `QR-06`, `ADR-0005`, `C-01` |
-| **Security Middleware & Owner Router** | Runtime HTTP boundary | `src/web.rs` | Enforces `Authorization` header rejection, `Host`/`Origin` checks, session cookie + constant-time CSRF (`auth::require_write`), `storage.requests` gate, body limits, security headers, and serves embedded SPA assets. | `FR-33`, `QR-07`, `QR-09`, `CON-02`, `ADR-0009` |
+| **Security Middleware & Owner Router** | Runtime HTTP boundary | `src/web.rs` | Enforces `Authorization` header rejection on non-`/mcp` routes, `Host`/`Origin` checks, session cookie + constant-time CSRF (`auth::require_write`), `storage.requests` gate, body limits, security headers, and serves embedded SPA assets. | `FR-33`, `QR-07`, `QR-09`, `CON-02`, `ADR-0009` |
 | **Spotify Worker** | Independent background worker | `src/spotify.rs` (`spotify::worker`) | Polls Spotify Recently Played and Now Playing endpoints, refreshes OAuth tokens in `private/auth.db`, respects `Retry-After` backoff, and ingests listens (*ascolti*). | `FR-01`, `FR-02`, `CON-03`, `C-60`..`C-69`, `C-93` |
 | **Calendar Worker** | Independent background worker | `src/calendar.rs` (`calendar::worker`) | Computes and stages *assigned calendar* (*calendario assegnato*) `local_date` / `week_date` assignments when timezone or week-start preferences change. | `FR-09`, `FR-05`, `ASM-04` |
 | **Spotify Import Worker** | Independent background worker | `src/import_worker.rs`, `src/imports.rs` | Streams uploaded Spotify Extended Streaming History ZIP/JSON files from `spool/`, checkpoints `source_occurrences`, and runs idempotent batch ingestion. | `FR-03`, `FR-05`, `FR-06`, `C-50`..`C-54` |
@@ -96,11 +89,10 @@ The table below distinguishes runtime boundaries (process/HTTP gate, independent
 | **Recovery Worker** | Independent background worker | `src/recovery.rs` (`recovery::worker`) | Builds `scrobbl-export` v2 (JSON/CSV) and `scrobbl-backup` v1 ZIPs (`VACUUM INTO` + referenced `spool/`), verifies manifests/SHA-256, and stages/rolls back restores. | `FR-30`, `FR-31`, `FR-32`, `QR-05`, `QR-20`, `C-81`..`C-86` |
 | **Retention Worker** | Independent background worker | `src/retention.rs` (`retention::worker`) | Enforces *compact retention* (*conservazione compatta*) by hashing/compacting legacy payloads, pruning unreferenced `spool/` files, and running `PRAGMA wal_checkpoint`/`optimize`/`shrink_memory`. | `FR-06`, `OUT-05`, `ADR-0001` |
 | **Artwork Worker** | Independent background worker | `src/artwork.rs`, `src/artwork_http.rs`, `src/artwork_sources.rs` | Runs background entity artwork backfill across configured providers via `PublicResolver` anti-SSRF HTTP client with per-host pacing and HTML sanitization. | `FR-24`, `QR-10`, `C-33`..`C-40`, `C-95` |
-| **Local AI Worker** | Independent background worker | `src/ai/mod.rs`, `src/ai/download.rs`, `src/ai/models.rs` | Downloads pinned SHA-256 GGUF models from Hugging Face with `Range` resume, validates custom `.gguf` files, and manages local `llama-cpp-2` runtime lifecycle. | `FR-26`, `QR-10`, `CON-06`, `C-74`..`C-80`, `C-96` |
 | **Update Check Worker** | Independent background worker | `src/update_check.rs` | Periodically (every 24h) and on manual trigger checks GitHub Releases for newer versions and surfaces validated release metadata. | `FR-05`, `QR-10`, `C-03`, `C-04`, `C-98` |
-| **Ask Projection & SQL Sandbox** | Logical engine + isolated DB boundary | `src/ask/projection.rs`, `src/ask/sandbox.rs`, `src/ask/parser.rs` | Rebuilds `ask_projection.db` atomically from canonical consultation rules, generates SQL via local GGUF or opt-in OpenAI endpoint (`CON-07`), and executes queries in the read-only *SQL sandbox* (*sandbox SQL*). | `FR-25`, `FR-26`, `FR-27`, `QR-01`, `QR-02`, `QR-11`, `ADR-0008`, `C-70`..`C-73`, `C-97` |
+| **MCP Server** | Runtime HTTP & protocol boundary | `src/mcp/` (`mod.rs`, `protocol.rs`, `queries.rs`, `tools.rs`, `resources.rs`, `prompts.rs`) | Exposes privacy-gated Streamable HTTP MCP (`2025-03-26`, JSON-RPC 2.0) at `/mcp` with SHA-256-hashed scoped Bearer tokens (`read` / `read_write`), rate limits, 23 tools, 5 static resources, 1 resource template, and 4 prompts. | `FR-35`, `FR-36`, `FR-37`, `QR-21`, `QR-22`, `QR-23`, `CON-08`, `ADR-0011`, `C-99`..`C-102` |
 | **Archive Storage Boundary** | Physical SQLite WAL boundary | `src/storage.rs`, `src/db.rs`, `src/ingest.rs` | Owns `instance.lock`, runs `ARCHIVE_MIGRATOR` (`./release-migrations`), enforces single-writer (`writer` pool `max=1`) and concurrent `query_only=ON` `readers` (`max=4`), plus batched `rusqlite` ingestion. | `QR-04`, `QR-05`, `CON-04`, `CON-05`, `ADR-0010` |
-| **Private Auth Storage Boundary** | Physical SQLite boundary | `src/storage.rs`, `src/auth.rs` | Runs `PRIVATE_MIGRATOR` (`./private-migrations`) on `private/auth.db` (`0700` dir); isolates Argon2 owner password, sessions, OAuth state, Spotify tokens, and OpenAI key. | `FR-33`, `QR-08`, `ADR-0007` |
+| **Private Auth Storage Boundary** | Physical SQLite boundary | `src/storage.rs`, `src/auth.rs` | Runs `PRIVATE_MIGRATOR` (`./private-migrations`) on `private/auth.db` (`0700` dir); isolates Argon2 owner password, sessions, OAuth state, Spotify tokens, and `mcp_tokens` hashes. | `FR-33`, `FR-36`, `QR-08`, `ADR-0007` |
 | **Consultation & Counting** | Internal logical module | `src/browse.rs`, `src/consultation/`, `src/listening_patterns.rs`, `src/dashboard_layout.rs` | Applies 30s counted-listen threshold (`FR-08`), duration classification (`FR-07`), *assigned calendar* grouping, rankings, search, patterns, and customizable Overview / *music page template* (*template di pagina musicale*) layouts. | `FR-07`, `FR-08`, `FR-13`..`FR-19`, `ADR-0002`, `ADR-0003`, `C-16`..`C-30` |
 | **Library Curation & Name Groups** | Internal logical module | `src/library.rs`, `src/name_groups.rs`, `src/preferences.rs` | Manages *local corrections* (*correzione locale*), *personal ratings* (*voto personale*), *cleaning rules* (*regola di pulizia*), *track/album grouping* (*raggruppamento di brani*, *raggruppamento di album*), *identity merges* (*unione di identità*), and *name grouping* (*raggruppamento per nome*) / *separation from group* (*separazione dal gruppo*). | `FR-20`..`FR-23`, `C-31`, `C-32` |
 | **Reconciliation, Review & Trash** | Internal logical module | `src/review/` | Detects cross-source *possible duplicate listens* (*possibile duplicato di ascolto*), previews/executes conservative automatic review, and moves deleted listens to recoverable *trash* (*cestino*). | `FR-10`, `FR-11`, `FR-12`, `C-41`..`C-44` |
@@ -110,7 +102,7 @@ The table below distinguishes runtime boundaries (process/HTTP gate, independent
 
 ## 3. Communication Matrix
 
-Every runtime communication path in the architecture diagram maps directly to contracts `C-01`..`C-98` in [`03-communication-contracts.md`](03-communication-contracts.md).
+Every runtime communication path in the architecture diagram maps directly to contracts `C-01`..`C-102` in [`03-communication-contracts.md`](03-communication-contracts.md).
 
 | Caller | Server / Target | Protocol & Auth | Contracts | Purpose |
 | --- | --- | --- | --- | --- |
@@ -122,9 +114,10 @@ Every runtime communication path in the architecture diagram maps directly to co
 | **Owner Browser (SPA)** | `WebRouter` (`src/activities.rs`, `src/imports*.rs`, `src/listenbrainz.rs`) | HTTP/1.1; `scrobbl_session` cookie (+ CSRF on `POST`, multipart/streaming) | `C-45`..`C-59` | Activity monitoring/cancellation, Spotify ZIP/JSON uploads, and ListenBrainz imports. |
 | **Owner Browser (SPA)** | `WebRouter` (`src/spotify.rs`) | HTTP/1.1; `scrobbl_session` cookie (+ CSRF on `POST`) | `C-60`..`C-68` | Spotify status, credentials, OAuth connect/disconnect, manual sync, and Now Playing. |
 | **Spotify Accounts** | `WebRouter` (`/auth/spotify/callback`) | HTTPS GET redirect; `Host` + OAuth `state` verification | `C-69` | Completes Spotify OAuth 2.0 Authorization Code flow. |
-| **Owner Browser (SPA)** | `WebRouter` (`src/ask/mod.rs`, `src/ai/mod.rs`) | HTTP/1.1; `scrobbl_session` cookie (+ CSRF on `POST`) | `C-70`..`C-80` | *Ask (SQL locale)* NL-to-SQL, direct sandbox SQL, AI settings, and GGUF model management. |
+| **Owner Browser (SPA)** | `WebRouter` (`src/mcp/mod.rs`) | HTTP/1.1; `scrobbl_session` cookie (+ CSRF on `POST`/`DELETE`) | `C-99`..`C-101` | MCP server privacy consent, enable/disable toggle, and access token management. |
+| **External MCP Client** | `McpServer` (`/mcp`, `src/mcp/protocol.rs`) | HTTP/1.1 (HTTPS via proxy); `Authorization: Bearer <token>`, `Host` + optional `Origin`, `64 KiB` limit | `C-102` | Streamable HTTP JSON-RPC 2.0 tool calls, resources, and prompts. |
 | **Owner Browser (SPA)** | `WebRouter` (`src/recovery_http.rs`) | HTTP/1.1; `scrobbl_session` cookie (+ CSRF on `POST`, `PACKED_LIMIT`) | `C-81`..`C-86` | `scrobbl-export` v2, `scrobbl-backup` v1 creation/download, upload, and verified restore. |
-| **Background Workers & Ask** | External HTTPS Services | Outbound HTTPS (`reqwest::Client::builder`, `PublicResolver` anti-SSRF, timeouts) | `C-93`..`C-98` | Spotify API, ListenBrainz API, Artwork providers, Hugging Face GGUF, optional OpenAI, GitHub Releases. |
+| **Background Workers** | External HTTPS Services | Outbound HTTPS (`reqwest::Client::builder`, `PublicResolver` anti-SSRF, timeouts) | `C-93`..`C-95`, `C-98` | Spotify API, ListenBrainz API, Artwork providers, GitHub Releases. |
 
 ---
 
@@ -137,11 +130,10 @@ Every runtime communication path in the architecture diagram maps directly to co
 | Category | Storage / Definition | Mutability & Lifecycle | Examples |
 | --- | --- | --- | --- |
 | **Domain Data (Archive)** | `archive.db` (`writer` + `readers`) | Persistent, WAL-durable, revisioned (`changes` table), exported in `scrobbl-backup` v1 / `scrobbl-export` v2. | `listens`, `observations`, `observation_variants`, `tracks`, `albums`, `artists`, `local_corrections`, `artwork`, `jobs`. |
-| **Domain Data (Private Auth)** | `private/auth.db` | Persistent, local-only, **never** exported or backed up (`QR-08`, `ADR-0007`). | `owner`, `sessions`, `oauth_states`, `spotify_tokens`, `settings`, `access_operations`. |
-| **Derived Projection Data** | `ask_projection.db` | Ephemeral read-only projection rebuilt from `archive.db`; deleted when AI is disabled (`FR-25`). | `projection::TABLES` documented in [`docs/ask-projection.md`](../ask-projection.md). |
-| **Exchanged DTOs** | `src/dto.rs` -> `frontend/src/generated.ts`; `src/recovery.rs` | Transient JSON/CSV/ZIP wire payloads verified by `ts-rs` and integration tests (`QR-12`, `QR-16`). | `dto::Dashboard`, `dto::History`, `dto::Preferences`, `scrobbl-export` v2, `scrobbl-backup` `manifest.json`. |
-| **Static Configuration** | `src/config.rs` (env / `.env`), `src/ai/catalog.rs` | Read at startup or compiled in; never written back to disk. | `SCROBBL_PORT`, `SCROBBL_BIND`, `SCROBBL_DATA_DIR`, `SCROBBL_EXTERNAL_ORIGIN`, `SCROBBL_ASK_SQL_TIMEOUT_MS`, pinned GGUF catalog. |
-| **Runtime Configuration** | `settings` tables in `archive.db` and `private/auth.db` | Mutable via owner settings endpoints (`version` optimistic concurrency on preferences/layout). | `calendar_id`, theme/accent, dashboard layout, artwork provider settings, AI enabled/model selection. |
+| **Domain Data (Private Auth)** | `private/auth.db` | Persistent, local-only, **never** exported or backed up (`QR-08`, `ADR-0007`). | `owner`, `sessions`, `oauth_states`, `spotify_tokens`, `mcp_tokens`, `settings`, `access_operations`. |
+| **Exchanged DTOs** | `src/dto.rs` -> `frontend/src/generated.ts`; `src/recovery.rs` | Transient JSON/CSV/ZIP wire payloads verified by `ts-rs` and integration tests (`QR-12`, `QR-16`). | `dto::Dashboard`, `dto::History`, `dto::Preferences`, `mcp::McpSettings`, `scrobbl-export` v2, `scrobbl-backup` `manifest.json`. |
+| **Static Configuration** | `src/config.rs` (env / `.env`) | Read at startup or compiled in; never written back to disk. | `SCROBBL_PORT`, `SCROBBL_BIND`, `SCROBBL_DATA_DIR`, `SCROBBL_EXTERNAL_ORIGIN`. |
+| **Runtime Configuration** | `settings` tables in `archive.db` and `private/auth.db` | Mutable via owner settings endpoints (`version` optimistic concurrency on preferences/layout). | `calendar_id`, theme/accent, dashboard layout, artwork provider settings, `mcp_enabled`, `mcp_privacy_accepted_*`. |
 
 ### 4.2 Entity-Relationship Diagram (`archive.db` & `private/auth.db`)
 
@@ -177,7 +169,7 @@ All timestamps are signed 64-bit UTC Unix milliseconds (`unix_ms_utc`) and all d
 
 | Table | Key Attributes & Types | Units & Formats | Constraints | Ownership | Compact Retention & Lifecycle |
 | --- | --- | --- | --- | --- | --- |
-| `settings` | `key TEXT PK`, `value TEXT` | UTF-8 key/JSON or scalar string | `NOT NULL` | Archive runtime config (`calendar_id`, preferences, AI non-secret settings) | Persistent; host-dependent AI paths cleared on backup restore (`FR-32`). |
+| `settings` | `key TEXT PK`, `value TEXT` | UTF-8 key/JSON or scalar string | `NOT NULL` | Archive runtime config (`calendar_id`, preferences, `mcp_enabled`, `mcp_privacy_accepted_*`) | Persistent; MCP consent/enabled and legacy AI keys cleared on backup restore (`FR-32`). |
 | `archive_state` | `singleton INTEGER PK`, `instance_id TEXT`, `generation TEXT`, `revision INTEGER`, `retained_from INTEGER`, `maintenance INTEGER` | Monotonic integer `revision` / `retained_from`; boolean `0`/`1` `maintenance` | `CHECK(singleton=1)`, `CHECK(maintenance IN (0,1))` | Archive storage (`src/storage.rs`, `src/db.rs`) | Persistent singleton; `generation` rotates on grouping/restore to invalidate cached snapshots. |
 | `calendars` | `id TEXT PK`, `timezone TEXT`, `week_start INTEGER`, `rules_version INTEGER` | IANA timezone (`Europe/Rome`); `week_start` `0..6` (Mon=0) | `CHECK(week_start BETWEEN 0 AND 6)` | Calendar subsystem (`src/calendar.rs`) | Immutable per calendar definition; referenced by *assigned calendar* (*calendario assegnato*, `FR-09`). |
 | `albums` | `id TEXT PK`, `name TEXT`, `cover_url TEXT`, `metadata_rank TEXT` | Internal UUID/hash ID; UTF-8 text | `NOT NULL` on `name`, `metadata_rank` | Archive catalog (`src/ingest.rs`, `src/library.rs`) | Persistent; display overrides live in `local_corrections`, never overwriting `name`. |
@@ -202,7 +194,7 @@ All timestamps are signed 64-bit UTC Unix milliseconds (`unix_ms_utc`) and all d
 | `name_groups` | `id TEXT PK`, `kind TEXT`, `name_key TEXT`, `representative_id TEXT` | `'artists'` or `'albums'`; normalized `name_key` | `UNIQUE(kind, name_key)`, `CHECK(kind IN ('artists','albums'))` | Name grouping (`src/name_groups.rs`) | Groups namesake artists/albums (*raggruppamento per nome*) for consultation (`FR-23`). |
 | `name_group_members` | `kind TEXT`, `entity_id TEXT`, `group_id TEXT`, `default_group_id TEXT` | `'artists'` or `'albums'` | `PK(kind, entity_id)`, `FK -> name_groups(id)` | Name grouping (`src/name_groups.rs`) | Supports reversible *separation from group* (*separazione dal gruppo*) via `default_group_id` (`FR-23`). |
 | `identity_decisions` | `id TEXT PK`, `kind TEXT`, `from_id TEXT`, `to_id TEXT`, `evidence_json TEXT`, `created_at_ms INTEGER` | `unix_ms_utc` (`created_at_ms`); JSON audit | `NOT NULL` | *Identity merge* (*unione di identità*) audit (`src/library.rs`) | Append-only audit trail of entity identity merges (`FR-22`). |
-| `changes` | `revision INTEGER`, `listen_id TEXT`, `operation TEXT`, `replacement_id TEXT` | Monotonic `revision`; `'upsert'` or `'remove'` | `PK(revision, listen_id)`, `CHECK(operation IN ('upsert','remove'))` | Ask projection sync (`src/db.rs`) | Incremental revision log driving Ask projection invalidation (`FR-25`). |
+| `changes` | `revision INTEGER`, `listen_id TEXT`, `operation TEXT`, `replacement_id TEXT` | Monotonic `revision`; `'upsert'` or `'remove'` | `PK(revision, listen_id)`, `CHECK(operation IN ('upsert','remove'))` | Archive change log (`src/db.rs`) | Incremental revision log of archive mutations. |
 | `calendar_staging` | `job_id TEXT`, `listen_id TEXT`, `local_date TEXT`, `week_date TEXT` | `YYYY-MM-DD` | `PK(job_id, listen_id)`, `FK -> jobs(id)`, `FK -> listens(id)` | Calendar worker (`src/calendar.rs`) | Temporary staging during calendar recalculation jobs (`FR-09`). |
 | `import_jobs` | `id INTEGER PK`, `filename TEXT`, `created_at_ms INTEGER`, `report_json TEXT` | `unix_ms_utc` (`created_at_ms`); JSON report | `NOT NULL` | Legacy import summary (`0001_archive.sql`) | Retained for schema compatibility alongside `jobs`. |
 | `recovery_assets` | `id TEXT PK`, `job_id TEXT`, `kind TEXT`, `format TEXT`, `state TEXT`, `created_at_ms INTEGER`, `size_bytes INTEGER`, `manifest_json TEXT`, `verified_at_ms INTEGER`, `verification_error TEXT` | `unix_ms_utc` (`created_at_ms`, `verified_at_ms`); bytes `size_bytes` | `CHECK(kind IN ('backup','export','uploaded_backup'))`, `FK -> jobs(id)` | Recovery & export (`src/recovery.rs`) | Tracks generated `scrobbl-backup` v1 / `scrobbl-export` v2 artifacts and verification state (`FR-30`, `FR-31`, `FR-32`). |
@@ -213,7 +205,7 @@ All timestamps are signed 64-bit UTC Unix milliseconds (`unix_ms_utc`) and all d
 
 ### 4.4 Data Dictionary — Private Auth Database (`private/auth.db`)
 
-Every table below is created by `./private-migrations` (`PRIVATE_MIGRATOR`) inside `private/` (`0700` directory permissions on Unix) and is **excluded** from all exports, `scrobbl-backup` packages, and `ask_projection.db` (`QR-08`, `ADR-0007`).
+Every table below is created by `./private-migrations` (`PRIVATE_MIGRATOR`) inside `private/` (`0700` directory permissions on Unix) and is **excluded** from all exports and `scrobbl-backup` packages (`QR-08`, `ADR-0007`).
 
 | Table | Key Attributes & Types | Units & Formats | Constraints | Ownership | Compact Retention & Lifecycle |
 | --- | --- | --- | --- | --- | --- |
@@ -221,14 +213,11 @@ Every table below is created by `./private-migrations` (`PRIVATE_MIGRATOR`) insi
 | `sessions` | `digest TEXT PK`, `csrf TEXT`, `expires_at_ms INTEGER` | SHA-256 hex `digest`; random hex `csrf`; `unix_ms_utc` (`expires_at_ms`) | `NOT NULL` | Owner auth (`src/auth.rs`) | Capped at 64 active sessions per owner; pruned on expiry/logout (`FR-33`). |
 | `oauth_states` | `digest TEXT PK`, `session_digest TEXT`, `expires_at_ms INTEGER`, `outcome TEXT`, `message TEXT` | SHA-256 hex `digest`; `unix_ms_utc` (`expires_at_ms`) | `NOT NULL` (except `message`) | Spotify OAuth (`src/spotify.rs`) | Short-lived PKCE/state attempt bound to owner session (`FR-01`). |
 | `spotify_tokens` | `id INTEGER PK`, `access_token TEXT`, `refresh_token TEXT`, `expires_at_ms INTEGER` | OAuth2 bearer/refresh tokens; `unix_ms_utc` (`expires_at_ms`) | `CHECK(id=1)` | Spotify worker (`src/spotify.rs`) | Refreshed automatically; deleted on `/api/spotify/disconnect` (`FR-01`, `QR-08`). |
-| `settings` | `key TEXT PK`, `value TEXT` | Private key/value strings (e.g., `ai_openai_api_key`, Spotify client secret) | `NOT NULL` | Private config (`src/auth.rs`, `src/ai/mod.rs`) | Stores secret settings isolated from `archive.db` and backups (`QR-08`). |
+| `settings` | `key TEXT PK`, `value TEXT` | Private key/value strings (e.g., Spotify client secret, owner username) | `NOT NULL` | Private config (`src/auth.rs`) | Stores secret settings isolated from `archive.db` and backups (`QR-08`). |
+| `mcp_tokens` | `id TEXT UNIQUE`, `digest TEXT PK`, `name TEXT`, `prefix TEXT`, `scope TEXT`, `created_at_ms INTEGER`, `last_used_at_ms INTEGER`, `expires_at_ms INTEGER` | SHA-256 hex `digest`; `'read'` or `'read_write'` `scope`; `unix_ms_utc` timestamps | `CHECK(scope IN ('read','read_write'))` | MCP server (`src/mcp/mod.rs`) | Stores hashed MCP access tokens (*token di accesso MCP*); excluded from backups (`FR-36`, `QR-08`). |
 | `access_operations` | `id TEXT PK`, `kind TEXT`, `completed INTEGER` | Boolean `0`/`1` `completed` | `NOT NULL` | Recovery/auth coordination (`src/storage.rs`) | Coordinates idempotent cross-DB recovery/access state transitions (`FR-32`). |
 
-### 4.5 Ask Projection Reference (`ask_projection.db`)
-
-The **Ask projection** (*proiezione per Ask*) schema (`projection::TABLES`) is generated directly from Rust and verified by `the_checked_in_projection_document_matches_the_generated_schema` (`QR-17`). To maintain a single source of truth without manual duplication, its full table and column definitions live in [`docs/ask-projection.md`](../ask-projection.md).
-
-### 4.6 Filesystem Layout (`SCROBBL_DATA_DIR`)
+### 4.5 Filesystem Layout (`SCROBBL_DATA_DIR`)
 
 `SCROBBL_DATA_DIR` must reside on a local filesystem supporting advisory/mandatory locks and atomic same-filesystem renames (`CON-05`, `ASM-01`, `ASM-02`).
 
@@ -236,12 +225,10 @@ The **Ask projection** (*proiezione per Ask*) schema (`projection::TABLES`) is g
 | --- | --- | --- | --- |
 | `instance.lock` | Exclusive `fs2` process lock preventing concurrent instances on the same data directory (`ASM-02`). | Process-lifetime OS lock | Never backed up; recreated on startup (`src/storage.rs`). |
 | `archive.db` (`-wal`, `-shm`) | Primary SQLite WAL music archive database (`QR-04`, `ADR-0010`). | Standard owner RW | Included in `scrobbl-backup` v1 via `VACUUM INTO` (`FR-31`). |
-| `private/auth.db` (`-wal`, `-shm`) | Isolated private authentication, session, and OAuth token database (`ADR-0007`). | `0700` directory on Unix | **Excluded** from all backups and exports; recreated fresh on restore (`FR-32`, `QR-08`). |
-| `ask_projection.db` (`ask_projection.tmp-*`) | Read-only *Ask projection* database (`ADR-0008`). | Atomic temp-file swap | **Excluded** from backups; rebuilt when AI is enabled and deleted when AI is disabled (`FR-25`). |
+| `private/auth.db` (`-wal`, `-shm`) | Isolated private authentication, session, OAuth token, and `mcp_tokens` database (`ADR-0007`, `ADR-0011`). | `0700` directory on Unix | **Excluded** from all backups and exports; recreated fresh on restore (`FR-32`, `QR-08`). |
 | `spool/` & `spool/incoming/` | Content-addressed immutable upload/fetch files (`<sha256>`) for active import jobs. | `0700` directory on Unix | Referenced files included in `scrobbl-backup` v1; unreferenced files pruned under *compact retention* (`FR-06`). |
 | `snapshots/` | Staged recovery/snapshot working area. | `0700` directory on Unix | Transient operational snapshots; excluded from portable backups. |
 | `backups/` | Generated `scrobbl-backup` v1 / `scrobbl-export` v2 artifacts and `pre-upgrade-*` safety backups (`QR-05`). | `0700` directory on Unix | Managed by `recovery_assets` and upgrade pre-backup lifecycle (`FR-31`, `FR-32`). |
-| `models/` | Curated SHA-256-verified `.gguf` model files and resumable `.gguf.part` downloads (`QR-10`). | Local filesystem | **Excluded** from backups (`FR-31`); host-specific paths cleared on restore (`FR-32`). |
 | `tmp/` | Ephemeral scratch files; cleaned on startup (`storage::cleanup_temp_dir`). | Local filesystem | Cleared on process start; never persisted across restarts. |
 | `recovery.pending`, `recovery.incomplete`, `recovery-<id>/` | Atomic restore staging markers and rollback directory (`src/recovery.rs`). | Local filesystem | Created during verified restore (`C-84`) and removed upon completion or rollback (`FR-32`). |
 
@@ -249,7 +236,7 @@ The **Ask projection** (*proiezione per Ask*) schema (`projection::TABLES`) is g
 
 ## 5. Behavioral Views
 
-This section specifies the binding behavioral models for the most critical lifecycles, cross-component flows, and counting rules of **scrobbl.rs**, grounded directly in the Rust implementation (`src/boot.rs`, `src/main.rs`, `src/jobs.rs`, `src/ingest.rs`, `src/review.rs`, `src/ask/`, `src/spotify.rs`, `src/recovery.rs`).
+This section specifies the binding behavioral models for the most critical lifecycles, cross-component flows, and counting rules of **scrobbl.rs**, grounded directly in the Rust implementation (`src/boot.rs`, `src/main.rs`, `src/jobs.rs`, `src/ingest.rs`, `src/review.rs`, `src/mcp/`, `src/spotify.rs`, `src/recovery.rs`).
 
 ### 5.1 Application Boot, Ready, Maintenance, Transition & Error Lifecycle
 
@@ -275,7 +262,7 @@ stateDiagram-v2
 | --- | --- | --- | --- | --- |
 | `Starting` | `boot_task` starts `db::open()` | `OpeningDatabase` | `boot.set_stage("opening_database")` | `GET /api/boot-status` returns `ready: false`; `/api/*` and `/healthz` return `503` (`Retry-After: 1`); HTML routes serve `standalone_splash_html`. |
 | `Starting` | Wrong `Host` header | `Starting` | `check_boot_host` fails | **Rejected** with `403 Forbidden`. |
-| `OpeningDatabase` | `db::open()` succeeds (`instance.lock`, `activate_pending`, `maintenance=0`, `ARCHIVE_MIGRATOR`, `PRIVATE_MIGRATOR`) | `StartingWorkers` | `boot.set_stage("starting_workers")`; spawns 9 Tokio workers | `/api/*` and `/healthz` continue returning `503` (`Retry-After: 1`). |
+| `OpeningDatabase` | `db::open()` succeeds (`instance.lock`, `activate_pending`, `maintenance=0`, `ARCHIVE_MIGRATOR`, `PRIVATE_MIGRATOR`) | `StartingWorkers` | `boot.set_stage("starting_workers")`; spawns 8 Tokio workers | `/api/*`, `/mcp`, and `/healthz` continue returning `503` (`Retry-After: 1`). |
 | `OpeningDatabase` | `db::open()` fails | `FatalError` | `boot.set_error(...)` (`stage="error"`); signals shutdown | Subsequent `/api/*` return `503` with error stage until process exits. |
 | `StartingWorkers` | `boot.set_ready(web::router)` | `Ready` | `ready=true`, `stage="ready"`, `ready_router=Some(...)` | Pre-boot `503` gate lifts immediately (`dispatch_handler` delegates via `oneshot`). |
 | `Ready` | `GET /api/boot-status` | `Ready` | Returns `BootStatus { ready: true, stage: "ready", error: None }` | No state change (**ignored** as a transition). |
@@ -359,7 +346,7 @@ stateDiagram-v2
 | `NeedsReview` | `review::undo(decision_id)` | `NeedsReview` | — | **Rejected** (`409 Conflict`) if decision was already undone or `evidence_fingerprint` changed. |
 | `Trashed` | `review::undo(decision_id)` | `NeedsReview` | Restores `needs_review=1, trashed_at_ms=NULL`, reopens `conflicts`, records `'listen_review_undo'`, publishes `changes('upsert')` | **Rejected** (`409 Conflict`) if new source evidence arrived after the decision (`evidence_fingerprint` mismatch). |
 | `Trashed` | `review::decide(...)` | `Trashed` | — | **Rejected** (`409 Conflict`: record already has `trashed_at_ms IS NOT NULL`). |
-| `Trashed` | Consultation / counting / Ask projection rebuild | `Trashed` | Filtered out by `WHERE trashed_at_ms IS NULL` | **Ignored** in all counts, rankings, calendars, and Ask projection. |
+| `Trashed` | Consultation / counting | `Trashed` | Filtered out by `WHERE trashed_at_ms IS NULL` | **Ignored** in all counts, rankings, calendars, and MCP queries. |
 
 > [!NOTE]
 > **Open Question (`OQ-01`)**: `FR-12` specifies explicit permanent emptying of *trash* (*cestino*). In the current codebase, `listens` are soft-deleted via `trashed_at_ms` (`review::decide`, `review::automatic_execute`, `db::set_trashed`) and restored via `review::undo`, while `DELETE FROM listens` only executes in `imports_admin` (import deletion) and `recovery_http` tests; no dedicated `POST /api/v1/review/trash/empty` route exists yet in `src/web.rs`.
@@ -410,42 +397,41 @@ sequenceDiagram
     end
 ```
 
-#### 5.4.2 Ask (SQL Local) Execution through the SQL Sandbox
+#### 5.4.2 MCP Server Authentication, Privacy Gate & Tool Execution
 
-- **Preconditions**: AI/Ask is enabled (`FR-25`), `ask_projection.db` is built from canonical consultation rules, and local GGUF runtime or opt-in OpenAI-compatible endpoint is configured (`FR-26`, `FR-27`, `QR-01`, `QR-02`, `QR-11`, `C-70`..`C-73`, `C-97`, `ADR-0008`).
-- **Trigger**: Owner submits a natural-language question to `POST /api/v1/ask` (or cancels via `POST /api/v1/ask/cancel`).
+- **Preconditions**: Owner accepted the privacy disclosure (`MCP_PRIVACY_VERSION = "2026-12"`), enabled MCP (`C-99`), and created a scoped Bearer token (`C-100`, `C-101`, `FR-35`..`FR-37`, `QR-21`..`QR-23`, `C-102`, `ADR-0011`).
+- **Trigger**: External MCP client sends a JSON-RPC 2.0 request to `POST /mcp` with `Authorization: Bearer <token>`.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor Owner
-    participant Web as WebRouter (src/ask/mod.rs)
-    participant Parser as AskParser (GGUF / OpenAI)
-    participant Sandbox as SQL Sandbox (src/ask/sandbox.rs)
-    participant Proj as ask_projection.db (SQLITE_OPEN_READ_ONLY)
+    actor Agent as External MCP Client
+    participant MW as Security Middleware (src/web.rs)
+    participant MCP as MCP Server (src/mcp/protocol.rs)
+    participant AuthDB as private/auth.db (mcp_tokens)
+    participant ArchiveDB as archive.db
 
-    Owner->>Web: POST /api/v1/ask { question, request_id }
-    Web->>Web: Register AskCancel token (timeout + interrupt handle)
-    Web->>Parser: parse_with_cancel(question, schema_markdown)
-    Parser-->>Web: ParsedQuestion::Sql(output)
-
-    loop round in 0..=MAX_SQL_REPAIR_ROUNDS (2)
-        Web->>Sandbox: execute_sql_once(output.sql, ask_cancel)
-        Sandbox->>Proj: Open SQLITE_OPEN_READ_ONLY + authorizer + progress_handler
-        alt Cancelled by user (POST /api/v1/ask/cancel)
-            Sandbox-->>Web: SqlAttempt::Cancelled
-            Web-->>Owner: 200 OK { status: "cancelled" }
-        else Timeout or max_instructions exceeded
-            Sandbox-->>Web: SqlAttempt::Rejected { rule: Timeout | InstructionLimit }
-            Web-->>Owner: 200 OK { status: "failed", message (sanitized) }
-        else Repairable SQL/schema error & round < 2
-            Sandbox-->>Web: SqlAttempt::Rejected { rule, model_error (sanitized) }
-            Web->>Parser: repair_sql(question, failed_attempts, cancel_token)
-            Parser-->>Web: Next ParsedQuestion::Sql (or Unsupported)
-        else Read-only query succeeds (<= max_rows)
-            Proj-->>Sandbox: Result rows
-            Sandbox-->>Web: SqlAttempt::Done(exec)
-            Web-->>Owner: 200 OK { status: "ok", sql, columns, rows }
+    Agent->>MW: POST /mcp (Authorization: Bearer scrobbl_mcp_...)
+    alt Mismatched Host, cross-origin Origin, or recovery.pending
+        MW-->>Agent: 403 Forbidden or 409 Conflict
+    else Valid boundary
+        MW->>MCP: Forward request (<= 64 KiB)
+        MCP->>AuthDB: Lookup SHA-256 token digest & expiry
+        alt Missing, invalid, expired, or rate-limited token
+            MCP-->>Agent: 401 Unauthorized (WWW-Authenticate: Bearer) or 429
+        else Valid token
+            MCP->>ArchiveDB: Verify mcp_enabled=true & privacy_version match
+            alt MCP disabled or privacy notice not accepted
+                MCP-->>Agent: 403 Forbidden (-32001)
+            else Enabled & consented
+                MCP->>MCP: Acquire storage.requests.read() & validate Mcp-Session-Id
+                alt read token invokes read_write tool
+                    MCP-->>Agent: 200 OK JSON-RPC error (-32003 insufficient scope)
+                else Authorized tool/resource/prompt
+                    MCP->>ArchiveDB: Execute canonical consultation or curation helper
+                    MCP-->>Agent: 200 OK JSON-RPC result (+ structuredContent)
+                end
+            end
         end
     end
 ```
@@ -526,7 +512,7 @@ sequenceDiagram
         Rec-->>Web: Err(...) (Drop RestorePreparation removes recovery-<stage_id>/; live DBs untouched)
         Web-->>Owner: 401/400/409 Error
     else Trial restore & manifest SHA-256 verified
-        Rec->>FS: Stage recovery-<stage_id>/new/ (new generation, clear changes, clear local AI paths, fresh private/auth.db)
+        Rec->>FS: Stage recovery-<stage_id>/new/ (new generation, clear changes, clear legacy local AI and MCP settings, fresh private/auth.db)
         Rec->>FS: Atomic rename ready -> recovery.pending
         Rec->>ArchiveDB: Set archive_state.maintenance=1, mark job finished
         Web-->>Owner: 200 OK (trigger controlled restart)
@@ -550,7 +536,7 @@ Documents the canonical rules for *listen* (*ascolto*) counting, 30-second thres
 ```mermaid
 flowchart TD
     Start(["Incoming Event (source, track, played_at_ms, listened_ms, duration_kind)"]) --> CheckTrash{"Is listen trashed?<br/>(trashed_at_ms IS NOT NULL)"}
-    CheckTrash -- Yes --> Excluded["Excluded from all counts, rankings,<br/>listening calendar, and Ask projection"]
+    CheckTrash -- Yes --> Excluded["Excluded from all counts, rankings,<br/>listening calendar, and MCP tool queries"]
     CheckTrash -- No --> SourceThreshold{"Evaluate source-level counted flag<br/>(30,000 ms threshold)"}
 
     SourceThreshold -->|"spotify_import"| ImpRule["counted = (listened_ms >= 30_000)"]

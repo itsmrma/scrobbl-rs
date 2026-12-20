@@ -10,12 +10,9 @@ COPY scripts/frontend-notices.cjs ./scripts/frontend-notices.cjs
 RUN npm run build
 
 FROM rust:1.100.1-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85 AS build
-# cmake, clang, libclang-dev and python3 build the CPU-only llama.cpp runtime
-# behind the default `llama` feature. No GPU toolchain is installed.
-# `llama-cpp-2` uses default-features = false, so its OpenMP feature is off
-# (GGML_OPENMP=OFF); the runtime stage therefore does not need libgomp1.
+# python3 packages distribution notices and corresponding sources.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        python3 cmake clang libclang-dev \
+        python3 \
     && rm -rf /var/lib/apt/lists/* && rustup component add rust-docs
 WORKDIR /work
 COPY . .
@@ -35,9 +32,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 RUN python3 scripts/package-distribution.py --revision "$VCS_REF" --output /distribution
 
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS runtime
-# libstdc++6 is the C++ runtime linked by llama.cpp. libgomp1 is intentionally
-# absent because the runtime is built without OpenMP; no GPU libraries either.
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libstdc++6 \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt/* /var/log/* \
     && groupadd --gid 10001 scrobbl && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin scrobbl \
     && install -d -o 10001 -g 10001 -m 0700 /data

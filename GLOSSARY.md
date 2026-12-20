@@ -94,17 +94,13 @@ Un evento significativo nello storico degli ascolti conteggiati di un artista, a
 Una successione di giorni consecutivi, secondo il calendario assegnato, con almeno un ascolto conteggiato dello stesso artista, album o brano per giorno. La serie in corso termina oggi o ieri; la serie più lunga può appartenere a qualsiasi periodo dello storico.
 _Avoid_: Streak senza indicazione dell'entità ascoltata.
 
-**Ask (SQL locale)**:
-La funzionalità di interrogazione in linguaggio naturale basata sul modello GGUF locale fine-tunato su SQL eseguito su CPU (il singolo modello curato Qwen3.5 2B fine-tunato su SQL dal catalogo, oppure un altro file `.gguf` locale indicato dall'amministratore sul server) o, su scelta esplicita dell'amministratore, tramite un endpoint API OpenAI-compatible. Il modello traduce la domanda in SQL di sola lettura sulla proiezione per Ask, eseguito dentro la sandbox SQL; la correttezza dipende dal modello, e la query resta visibile e modificabile.
-_Avoid_: Server MCP, domande guidate DSL, azioni sull'interfaccia.
+**Server MCP**:
+Il server Streamable HTTP (protocollo Model Context Protocol `2025-03-26`, JSON-RPC 2.0) esposto su `/mcp` per collegare agenti AI esterni all'archivio personale. È disabilitato di default e richiede l'accettazione esplicita dell'informativa sulla privacy prima dell'attivazione o della creazione dei token.
+_Avoid_: AI locale, Ask (SQL locale), SQL arbitrario.
 
-**Proiezione per Ask**:
-La rappresentazione documentata e in sola lettura dei dati di ascolto che le domande libere possono interrogare, distinta dall'archivio e priva di impostazioni, credenziali e dati grezzi delle fonti.
-_Avoid_: Copia dell'archivio, cache dell'archivio, database di Ask.
-
-**Sandbox SQL**:
-L'unico confine attraverso cui passa la query scritta dal modello per una domanda libera: sola lettura, controlli statici, elenco di autorizzazione, limiti di risorse e di tempo, tetto sull'output e isolamento su un worker dedicato. Un rifiuto nomina una regola stabile.
-_Avoid_: Esecuzione diretta, query sull'archivio.
+**Token di accesso MCP**:
+Una credenziale Bearer (`scrobbl_mcp_<64-hex>`) creata dal proprietario con permesso `read` (sola lettura, default) oppure `read_write` (aggiunge valutazioni, nomi locali e sync manuale Spotify), mostrata una sola volta alla creazione e salvata solo come hash SHA-256 in `private/auth.db` (`mcp_tokens`), esclusa dai backup portatili.
+_Avoid_: Sessione web, API key pubblica.
 
 
 **Baseline mobile**:

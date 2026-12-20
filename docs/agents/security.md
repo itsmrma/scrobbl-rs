@@ -8,27 +8,19 @@ Nessuna modifica può aggirare questi confini (nessun `#[allow(...)]` ingiustifi
 
 ## 1. Superficie di attacco e invarianti di sicurezza
 
-### 1.1 Ask: modelli SQL locali (CPU) o API OpenAI-compatible e Sandbox SQLite
-- **Modello locale CPU-only o API OpenAI-compatible**: Ask traduce domande in linguaggio naturale in query SQL `SELECT`/`WITH` di sola lettura tramite il modello locale (`Nanbeige4.3 3B Q4_K_M / Q6_K` dal catalogo curato o file `.gguf` locale indicato tramite `ai_custom_model_path` / `ai_model_dir`) oppure tramite un endpoint OpenAI-compatible configurato dall'amministratore (`ai_openai_base_url`, `ai_openai_model`, con eventuale chiave Bearer `ai_openai_api_key` custodita esclusivamente in `data/private/auth.db` e mai esposta nelle risposte GET o nei backup).
-- **Separazione fisica dei database**: I modelli AI non interrogano **mai** `data/archive.db` né `data/private/auth.db`. Ogni query generata dal modello o modificata dall'utente passa **esclusivamente** da `src/ask/sandbox.rs::execute` su `ask_projection.db`, aperto in sola lettura (`SQLITE_OPEN_READ_ONLY`, `query_only = ON`, `trusted_schema = OFF`, `DEFENSIVE`, estensioni disabilitate).
-- **Difesa in profondità nella sandbox (`src/ask/sandbox.rs`)**:
-  - Controllo statico pre-prepare UTF-8 safe (`char_indices()`, mai byte slicing diretto `&sql[i..j]`), limite 8 KB, rifiuto NUL byte, rifiuto parametri (`?`, `:x`, `@x`, `$x`), singolo statement `SELECT`/`WITH`, tracking delle CTE dichiarate (`WithFrame` con `AS (` esplicito).
-  - Authorizer SQLite a whitelist stretta: consenti solo tabelle/colonne presenti in `projection::TABLES`, CTE dichiarate e funzioni pure whitelisted. Rifiuta esplicitamente tabelle virtuali eponime/di sistema (`sqlite_*`, `pragma_*`, `_projection_meta`, `dbstat`, ecc.).
-  - Budget rigidi: timeout temporale configurabile (`SCROBBL_ASK_SQL_TIMEOUT_MS`, default 3000 ms), budget istruzioni VDBE/progress handler, tetto a 1.000 righe e 1 MB di output, rifiuto di `BLOB`.
-  - Sanitizzazione errori: nei round di riparazione e nei log non vanno **mai** esportati valori letti dal DB, solo classe di errore e identificatori SQL presenti nella query stessa.
+### 1.1 Server MCP (`/mcp`) e Consenso Privacy
+- **Disabilitato di default con consenso esplicito:** Il server MCP Streamable HTTP (`2025-03-26`, JSON-RPC 2.0) su `/mcp` rifiuta ogni richiesta finché il proprietario non accetta esplicitamente l'informativa sulla privacy (`MCP_PRIVACY_VERSION = "2026-12"`) in **Settings → MCP server**. Sia `POST /api/v1/mcp/settings` (con `enabled: true`) sia `POST /api/v1/mcp/tokens` rifiutano con `400 Bad Request` in assenza di consenso.
+- **Separazione autenticazione e scope:** `/mcp` accetta **solo** `Authorization: Bearer <token>` (mai i cookie di sessione web). I token (`scrobbl_mcp_<64-hex>`) sono mostrati una sola volta e salvati esclusivamente come digest SHA-256 in `data/private/auth.db` (`mcp_tokens`). I token `read` vedono ed eseguono solo i 20 tool di sola lettura; i token `read_write` aggiungono i 3 tool reversibili di cura/sync (`set_entity_rating`, `set_local_name`, `trigger_spotify_sync`).
+- **Superficie ristretta e rate limit:** Body limit `64 KiB`, batch massimo `20`, max `32` token, max `128` sessioni in memoria (`24h` TTL), rate limit `20/min` sui fallimenti di autenticazione e `120/min` per token. Nessun SQL arbitrario, nessun accesso a `private/auth.db` e nessuna azione distruttiva/amministrativa.
 
-### 1.2 Modelli GGUF locali (`src/ai/models.rs`, `src/ai/mod.rs`)
-- I modelli del catalogo curato (attualmente `Nanbeige4.3 3B Q4_K_M` e `Q6_K`) vengono scaricati solo da revisioni Hugging Face pinnate a compile-time con verifica esatta di dimensione e SHA-256.
-- I file modello importati dall'utente (via `custom_model_path` / `ai_custom_model_path` o sottocartella dedicata dentro `ai_model_dir`) sono trattati come **input non fidato**:
-  - `validate_gguf_file` verifica che il percorso esista, **non** sia un symlink (`symlink_metadata`), sia un file regolare con estensione `.gguf`, dimensione minima di 64 byte e intestazione binaria esatta `b"GGUF"`.
-  - `models::scan` ignora directory arbitrarie dell'host che non contengano né `metadata.json` né un singolo `.gguf` valido.
-  - `models::remove` non usa **mai** `remove_dir_all` cieco su directory generiche: rifiuta symlink e sottodirectory annidate e rimuove solo file modello attesi (`metadata.json`, `.gguf`, `.gguf.part`).
+### 1.2 Isolamento HTTP non-MCP
+- Su tutte le route diverse da `/mcp` (`/api/*`, `/auth/*`, SPA), la presenza dell'header `Authorization` resta rifiutata incondizionatamente con `403 Forbidden`.
+- Durante il pre-boot (`src/boot.rs`), `/mcp` restituisce `503 Service Unavailable` con `Retry-After: 1`.
 
 ### 1.3 HTTP, Autenticazione, CSRF e Ordinamento dei Lock (`src/web.rs`, `src/auth.rs`, `src/account.rs`, `src/boot.rs`)
 - **Ordine dei controlli nel middleware `security` (`src/web.rs`)**:
-  1. Blocca `Authorization` su tutte le route HTTP (nessuna API esterna con Bearer key).
-  2. Verifica rigorosa di header `Host` (e `Origin` sulle mutazioni) prima di accedere a risorse stateful.
-  3. Verifica sessione + CSRF (`auth::require_write`) **prima** di acquisire il lock globale delle richieste (`storage.requests`) o leggere marker di stato costosi, per impedire DoS pre-autenticazione sui lettori o sul restore.
+  1. Per `/mcp`: valida `Host`, valida `Origin` se presente, blocca se `recovery.pending`, poi delega Bearer auth, consenso privacy, rate limit e `storage.requests.read()` a `src/mcp/protocol.rs`.
+  2. Per tutte le altre route: blocca `Authorization` (`403 Forbidden`), verifica rigorosa di header `Host` (e `Origin` sulle mutazioni), poi verifica sessione + CSRF (`auth::require_write`) **prima** di acquisire il lock globale delle richieste (`storage.requests`).
 - **Sessioni e password**:
   - Tentativi di login/setup e cambi password usano secchielli di rate-limiting indipendenti (`auth_attempts` e `password_attempts` in `AppState`).
   - Lookup sessione su **tutti** gli header `Cookie` della richiesta (`session_cookies`), confronto CSRF constant-time, cap a 64 sessioni attive per utente.
@@ -41,8 +33,8 @@ Nessuna modifica può aggirare questi confini (nessun `#[allow(...)]` ingiustifi
 - Testi/crediti raccolti da fonti terze vengono normalizzati lato server (`strip_html_tags` + decodifica entità in `src/artwork_sources.rs`) e lato client (`plainCredit` in `frontend/src/image-credit.tsx`).
 
 ### 1.5 Backup e Restore (`src/recovery.rs`)
-- La proiezione `ask_projection.db` e i file `.gguf` non vengono inclusi nei backup portatili.
-- Durante la preparazione e validazione del restore (`sanitized_manifest`, `prepare_restore_job`), tutte le vecchie chiavi dismesse (`ai_remote_*`, `ai_provider`, `ai_answer_mode_*`) e le configurazioni dipendenti dai path host (`ai_enabled`, `ai_model_dir`, `ai_custom_model_path`) vengono azzerate (`LOCAL_ONLY_AI_SETTINGS_SQL`) per prevenire riesecuzioni indesiderate o path traversal al riavvio su un nuovo ambiente.
+- I token MCP (`mcp_tokens` in `private/auth.db`) non vengono inclusi nei backup portatili né negli export.
+- Durante la preparazione e validazione del restore (`sanitized_manifest`, `prepare_restore_job`), sia le chiavi legacy AI (`ai_*`) sia le impostazioni MCP (`mcp_enabled`, `mcp_privacy_accepted_version`, `mcp_privacy_accepted_at_ms`) vengono azzerate (`SCRUBBED_INTEGRATION_SETTINGS_SQL`) così che un'istanza ripristinata parta sempre con MCP disabilitato e richieda un nuovo consenso privacy.
 
 ---
 
@@ -53,12 +45,12 @@ Questa sezione documenta le 5 aree della codebase in cui un'ambiguità architett
 ### 2.1 Uso di `.unwrap()` in produzione e slicing diretto dei byte su UTF-8
 
 - **La Nuance / Il Rischio:**
-  In diverse aree di test del repository (`src/activities.rs`, `src/artwork.rs`, `tests/*.rs`) gli agenti vedono un uso intenso di `.unwrap()`. Questo porta facilmente l'agente a copiare `.unwrap()` o slicing diretto `&s[a..b]` anche nel codice di produzione (es. parsing HTTP, mutex lock in `src/ask/sandbox.rs`, parsing header UTF-8 in `src/auth.rs`, analisi lessicale di query in `src/ask/sandbox.rs`). Su nomi di brani o artisti con caratteri multi-byte UTF-8 (es. `Björk`, giapponese, emoji) o input HTTP anomali, `.unwrap()` o un indice byte non allineato provoca un **panic istantaneo del thread/server (DoS)**.
+  In diverse aree di test del repository (`src/activities.rs`, `src/artwork.rs`, `tests/*.rs`) gli agenti vedono un uso intenso di `.unwrap()`. Questo porta facilmente l'agente a copiare `.unwrap()` o slicing diretto `&s[a..b]` anche nel codice di produzione (es. parsing HTTP, mutex lock, parsing header UTF-8 in `src/auth.rs`, analisi lessicale di query). Su nomi di brani o artisti con caratteri multi-byte UTF-8 (es. `Björk`, giapponese, emoji) o input HTTP anomali, `.unwrap()` o un indice byte non allineato provoca un **panic istantaneo del thread/server (DoS)**.
 
 - **La Soluzione Architetturale (API / Astrazione):**
   - Usare sempre propagazione strutturata con `?` / `AppError`, `.ok_or_else(...)` o `.unwrap_or_default()`.
   - Per i `std::sync::Mutex` in memoria, usare `.unwrap_or_else(|e| e.into_inner())` o gestire il `LockResult`.
-  - Per scansioni lessicali o troncamenti su testo (`src/ask/sandbox.rs`, parser SQL/nomi), operare esclusivamente tramite `char_indices()`, `.chars()`, `.starts_with(...)` o `.floor_char_boundary(...)`, mai con indici byte calcolati manualmente.
+  - Per scansioni lessicali o troncamenti su testo (parser/nomi), operare esclusivamente tramite `char_indices()`, `.chars()`, `.starts_with(...)` o `.floor_char_boundary(...)`, mai con indici byte calcolati manualmente.
 
 - **Blocco Deterministico (Regola Linter):**
   In `Cargo.toml` e `clippy.toml`:
@@ -75,25 +67,24 @@ Questa sezione documenta le 5 aree della codebase in cui un'ambiguità architett
 
 ---
 
-### 2.2 Aperture SQLite ad-hoc (`Connection::open*`) fuori dai boundary di Storage e Ask Projection
+### 2.2 Aperture SQLite ad-hoc (`Connection::open*`) fuori dai boundary di Storage
 
 - **La Nuance / Il Rischio:**
-  La dipendenza `rusqlite` è esposta nel crate perché la sandbox SQL e il builder della proiezione ne hanno bisogno a basso livello (`src/ask/projection.rs`, `src/ask/sandbox.rs`). Un agente che deve leggere un'informazione veloce potrebbe essere tentato di chiamare `rusqlite::Connection::open(path)` o `Connection::open_with_flags(...)` direttamente in un handler web o in un helper (`src/ask/history_link.rs`, nuovi moduli), creando connessioni prive dei flag di difesa (`SQLITE_OPEN_READ_ONLY`, `query_only = ON`, `trusted_schema = OFF`, `DEFENSIVE`, disabilitazione `load_extension`) o accedendo al DB sbagliato senza passare per il pool principale.
+  La dipendenza `rusqlite` è esposta nel crate perché i moduli di ingestion e manutenzione (`src/ingest.rs`, `src/imports_admin.rs`, `src/name_groups.rs`) ne hanno bisogno a basso livello. Un agente che deve leggere un'informazione veloce potrebbe essere tentato di chiamare `rusqlite::Connection::open(path)` o `Connection::open_with_flags(...)` direttamente in un handler web o in un helper, creando connessioni prive dei flag di difesa (`SQLITE_OPEN_READ_ONLY`, `query_only = ON`, `trusted_schema = OFF`, `DEFENSIVE`, disabilitazione `load_extension`) o accedendo al DB sbagliato senza passare per il pool principale.
 
 - **La Soluzione Architetturale (API / Astrazione):**
   - Per il database principale dell'archivio (`archive.db`) e dell'autenticazione (`auth.db`), usare **sempre** il layer asincrono e i pool gestiti da `src/storage.rs` / `AppState`.
-  - Per letture applicative read-only sulla proiezione Ask (query interne con parametri bindati), usare l'unica astrazione `crate::ask::projection::open_read_only(projection_path)`.
-  - Per qualunque query SQL scritta dal modello o dall'utente, passare **obbligatoriamente** da `crate::ask::sandbox::execute(...)`.
+  - Non aprire mai connessioni `rusqlite` ad-hoc fuori dai seam approvati.
 
 - **Blocco Deterministico (Regola Linter):**
   In `Cargo.toml` (`disallowed_methods = "deny"`) e `clippy.toml`:
   ```toml
   disallowed-methods = [
-    { path = "rusqlite::Connection::open", reason = "Use crate::storage::open(...) or crate::ask::projection::open_read_only(...) (or annotate the projection/sandbox seam directly); never open ad-hoc SQLite connections without security PRAGMAs." },
-    { path = "rusqlite::Connection::open_with_flags", reason = "Use crate::storage::open(...) or crate::ask::projection::open_read_only(...) (or annotate the projection/sandbox seam directly); never open ad-hoc SQLite connections without security PRAGMAs." },
+    { path = "rusqlite::Connection::open", reason = "Use crate::storage::open(...) or annotate the approved seam directly; never open ad-hoc SQLite connections without security PRAGMAs." },
+    { path = "rusqlite::Connection::open_with_flags", reason = "Use crate::storage::open(...) or annotate the approved seam directly; never open ad-hoc SQLite connections without security PRAGMAs." },
   ]
   ```
-  Solo gli ingressi infrastrutturali verificati (`projection.rs`, `sandbox.rs`) possono annotare esplicitamente `#[expect(clippy::disallowed_methods)]`.
+  Solo gli ingressi infrastrutturali verificati possono annotare esplicitamente `#[expect(clippy::disallowed_methods)]`.
 
 ---
 
@@ -137,7 +128,7 @@ Questa sezione documenta le 5 aree della codebase in cui un'ambiguità architett
 ### 2.5 Indicizzazione diretta `MAP[key]` su lookup costanti in TypeScript (`Object.prototype` pollution / leak)
 
 - **La Nuance / Il Rischio:**
-  In TypeScript è naturale definire mappe costanti `const DEVICES: Record<string, string> = { ... }` (`frontend/src/ui.tsx`, `review.tsx`, `startup-screen.tsx`, `image-credit.tsx`, `ai-settings.tsx`) e leggerle con `DEVICES[key] || fallback`. Ma se `key` arriva da un provider esterno, dal backend o da un campo DB (es. `provider = "constructor"` o `error_code = "toString"`), `DEVICES[key]` non è `undefined`: restituisce la funzione nativa di `Object.prototype`, che in JSX fa fallire il rendering o aggira i branch di fallback. Un problema analogo si verifica accedendo per indice a tuple/array come `WEEKDAYS[n]` senza bounds check.
+  In TypeScript è naturale definire mappe costanti `const DEVICES: Record<string, string> = { ... }` (`frontend/src/ui.tsx`, `review.tsx`, `startup-screen.tsx`, `image-credit.tsx`, `mcp-settings.tsx`) e leggerle con `DEVICES[key] || fallback`. Ma se `key` arriva da un provider esterno, dal backend o da un campo DB (es. `provider = "constructor"` o `error_code = "toString"`), `DEVICES[key]` non è `undefined`: restituisce la funzione nativa di `Object.prototype`, che in JSX fa fallire il rendering o aggira i branch di fallback. Un problema analogo si verifica accedendo per indice a tuple/array come `WEEKDAYS[n]` senza bounds check.
 
 - **La Soluzione Architetturale (API / Astrazione):**
   - Usare sempre `lookupRecord(MAP, key)` esportato da [`frontend/src/ui.tsx`](../../frontend/src/ui.tsx), che verifica `Object.hasOwn(map, key)` prima di leggere il valore.
@@ -150,8 +141,8 @@ Questa sezione documenta le 5 aree della codebase in cui un'ambiguità architett
 
 ## 3. Checklist prima di ogni PR
 
-1. **Solo Ask locale SQL:** nessuna reintroduzione di server esterni AI, API key remote, MCP o fallback DSL. Se si aggiunge un modello al catalogo o si tocca il caricamento `.gguf`, verificare che `validate_gguf_file` e `schema::sql_schema()` restino invariati come confine unico.
-2. **Database & Rete:** zero `rusqlite::Connection::open*` fuori da Storage/Projection/Sandbox, zero `reqwest::Client::new`/`get`, zero accessi filesystem non validati (no symlink, path relativi confinati).
+1. **Server MCP & consenso privacy:** nessuna abilitazione MCP senza consenso esplicito, nessun fallback a cookie su `/mcp`, nessun header `Authorization` accettato fuori da `/mcp`, token salvati solo come SHA-256 in `private/auth.db` e scope verificato su ogni chiamata tool.
+2. **Database & Rete:** zero `rusqlite::Connection::open*` fuori da Storage, zero `reqwest::Client::new`/`get`, zero accessi filesystem non validati (no symlink, path relativi confinati).
 3. **Frontend & Validazioni:** zero `fetch()` fuori da `frontend/src/api.ts`, zero `.innerHTML`/`dangerouslySetInnerHTML`/`eval()`, tutti gli URL esterni passati da `safeExternalUrl()`, tutte le mappe `Record` lette con `lookupRecord()`.
 4. **Verifiche locali obbligatorie prima del push:**
    ```sh

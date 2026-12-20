@@ -35,17 +35,11 @@ import type {
   OnThisDay,
   TopRated,
   PeriodComparison,
-  AskPrevious,
-  AskResponse,
-  AskSqlRequest,
-  AiSettings,
-  SaveAiSettings,
-  AiCatalog,
-  AiAskStatus,
-  AiDownloadStarted,
-  AiDeleteResult,
-  AiSelection,
-  AiTestResult,
+  McpSettings,
+  SaveMcpSettings,
+  McpTokenList,
+  CreateMcpToken,
+  CreatedMcpToken,
   UpdateStatus,
 } from "./generated";
 
@@ -88,9 +82,7 @@ export type ApplicationInfo = {
   archive_bytes: number;
   artwork_bytes: number;
   listens_bytes: number;
-  models_bytes: number;
   backups_bytes: number;
-  projection_bytes: number;
   total_storage_bytes: number;
   listens: number;
   tracks: number;
@@ -504,27 +496,6 @@ export const api = {
       return null;
     }
   },
-  askStatus: () => request<AiAskStatus>("/api/v1/ask/status"),
-  ask: (
-    question: string,
-    previous: AskPrevious | null = null,
-    options?: { signal?: AbortSignal; requestId?: string },
-  ) =>
-    post<AskResponse>(
-      "/api/v1/ask",
-      {
-        question,
-        ...(previous ? { previous } : {}),
-        ...(options?.requestId ? { request_id: options.requestId } : {}),
-      },
-      options?.signal,
-    ),
-  cancelAsk: (request_id?: string) =>
-    post<{ cancelled: boolean }>("/api/v1/ask/cancel", {
-      ...(request_id ? { request_id } : {}),
-    }),
-  askSql: (payload: AskSqlRequest) =>
-    post<AskResponse>("/api/v1/ask/sql", payload),
   spotify: (options?: RequestOptions) =>
     request<SpotifyStatus>("/api/spotify/status", options),
   saveSpotifyIntervals: (intervals: SpotifyIntervals) =>
@@ -611,24 +582,15 @@ export const api = {
       confirm_replace: true,
     }),
   resumeRecovery: () => post("/api/v1/recovery/resume"),
-  aiSettings: () => request<AiSettings>("/api/v1/ai/settings"),
-  saveAiSettings: (form: SaveAiSettings) =>
-    post<AiSettings>("/api/v1/ai/settings", form),
-  aiCatalog: () => request<AiCatalog>("/api/v1/ai/catalog"),
-  downloadAiModel: (id: string) =>
-    post<AiDownloadStarted>(
-      `/api/v1/ai/models/${encodeURIComponent(id)}/download`,
+  mcpSettings: () => request<McpSettings>("/api/v1/mcp/settings"),
+  saveMcpSettings: (form: SaveMcpSettings) =>
+    post<McpSettings>("/api/v1/mcp/settings", form),
+  mcpTokens: () => request<McpTokenList>("/api/v1/mcp/tokens"),
+  createMcpToken: (form: CreateMcpToken) =>
+    post<CreatedMcpToken>("/api/v1/mcp/tokens", form),
+  revokeMcpToken: (id: string) =>
+    request<{ revoked: boolean }>(
+      `/api/v1/mcp/tokens/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
     ),
-  cancelAiModelDownload: (id: string) =>
-    post<{ cancelled: boolean }>(
-      `/api/v1/ai/models/${encodeURIComponent(id)}/cancel`,
-    ),
-  deleteAiModel: (id: string, confirm: boolean, force: boolean) =>
-    request<AiDeleteResult>(`/api/v1/ai/models/${encodeURIComponent(id)}`, {
-      method: "DELETE",
-      body: JSON.stringify({ confirm, force }),
-    }),
-  selectAiModel: (id: string) =>
-    post<AiSelection>(`/api/v1/ai/models/${encodeURIComponent(id)}/select`),
-  testAiModel: () => post<AiTestResult>("/api/v1/ai/test"),
 };

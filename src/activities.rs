@@ -157,9 +157,19 @@ pub async fn list(
     Query(query): Query<ListQuery>,
 ) -> Result<Json<Vec<Activity>>> {
     auth::session(&state, &headers).await?;
+    Ok(Json(
+        list_in(&state, query.page, query.kind.as_deref().unwrap_or("")).await?,
+    ))
+}
+
+pub(crate) async fn list_in(
+    state: &AppState,
+    page: u32,
+    kind_filter: &str,
+) -> Result<Vec<Activity>> {
     let mut view = state.storage.read_view().await?;
     // Active work stays visible even when newer completed jobs fill the recent history.
-    let kind = query.kind.filter(|k| !k.is_empty());
+    let kind = (!kind_filter.is_empty()).then_some(kind_filter.to_owned());
     let rows = sqlx::query(
         "WITH page AS (
              SELECT * FROM jobs
@@ -196,7 +206,7 @@ pub async fn list(
     )
     .bind(&kind)
     .bind(&kind)
-    .bind(i64::from(query.page) * 100)
+    .bind(i64::from(page) * 100)
     .fetch_all(&mut *view.transaction)
     .await?;
     let mut items = Vec::with_capacity(rows.len());
@@ -218,7 +228,7 @@ pub async fn list(
             calendar,
         ));
     }
-    Ok(Json(items))
+    Ok(items)
 }
 #[derive(Default, Deserialize)]
 pub struct DetailQuery {

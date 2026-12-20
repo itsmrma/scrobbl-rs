@@ -2,7 +2,7 @@ const { test, expect } = require("@playwright/test");
 
 // Features panels and "Numbers you can trust" notices (ticket #221).
 
-const PANELS = ["Collect", "Import", "Explore", "Curate", "Ask", "Keep"];
+const PANELS = ["Collect", "Import", "Explore", "Curate", "MCP server", "Keep"];
 const NOTICES = [
   { kind: "success", title: /imported plays count from 30 seconds/i },
   { kind: "warning", title: /unknown stays unknown/i },
@@ -23,21 +23,17 @@ test("features section shows the six panels with title, description and example"
   }
 });
 
-test("Ask panel states the privacy facts and its labels", async ({ page }) => {
+test("MCP server panel states the privacy facts and its labels", async ({ page }) => {
   await page.goto("/");
-  const ask = page.locator("section#features article.panel", { hasText: "Ask" }).first();
-  await expect(ask.getByText("Local model", { exact: true })).toBeVisible();
-  await expect(ask.getByText("Off by default", { exact: true })).toBeVisible();
-  const text = (await ask.innerText()).toLowerCase();
+  const mcp = page.locator("section#features article.panel", { hasText: "MCP server" }).first();
+  await expect(mcp.getByText("MCP server", { exact: true }).first()).toBeVisible();
+  await expect(mcp.getByText("Off by default", { exact: true })).toBeVisible();
+  const text = (await mcp.innerText()).toLowerCase();
   expect(text).toContain("optional");
-  expect(text).toContain("never sees");
-  expect(text).toContain("sandbox");
-  expect(text).toContain("local gguf");
-  expect(text).toContain("qwen3.5 2b");
-  expect(text).toContain("gpu offload");
-  expect(text).toContain("metal");
-  expect(text).toContain("vulkan");
-  expect(text).toContain("cpu fallback");
+  expect(text).toContain("privacy consent");
+  expect(text).toContain("bearer tokens");
+  expect(text).toContain("streamable http");
+  expect(text).toContain("23 tools");
 });
 
 test("Curate shows a half-star rating with an accessible label", async ({ page }) => {
