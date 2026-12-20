@@ -73,10 +73,17 @@ pub async fn details(
     Path((kind, id)): Path<(String, String)>,
 ) -> Result<Json<Details>> {
     auth::session(&state, &headers).await?;
-    let (_, singular, _) = entity(&kind)?;
     let mut view = state.storage.read_view().await?;
-    let tx = &mut *view.transaction;
-    let id = crate::name_groups::canonical(&mut *tx, &kind, &id).await?;
+    Ok(Json(details_in(&mut view.transaction, &kind, &id).await?))
+}
+
+pub(crate) async fn details_in(
+    tx: &mut sqlx::SqliteConnection,
+    kind: &str,
+    id: &str,
+) -> Result<Details> {
+    let (_, singular, _) = entity(kind)?;
+    let id = crate::name_groups::canonical(&mut *tx, kind, id).await?;
     let original_sql = if kind == "tracks" {
         "SELECT title FROM main.tracks WHERE id=?"
     } else if kind == "artists" {
@@ -108,7 +115,7 @@ pub async fn details(
     let custom_image: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM artwork WHERE kind=? AND entity_id=? AND source='custom')",
     )
-    .bind(&kind)
+    .bind(kind)
     .bind(&id)
     .fetch_one(&mut *tx)
     .await?;
@@ -131,16 +138,16 @@ pub async fn details(
             None => None,
         }
     } else {
-        crate::artwork_sources::credit_in(&mut *tx, &kind, &id).await?
+        crate::artwork_sources::credit_in(&mut *tx, kind, &id).await?
     };
-    Ok(Json(Details {
+    Ok(Details {
         name: name.unwrap_or_else(|| original_name.clone()),
         original_name,
         rating,
         custom_image,
         spotify_url,
         image_credit,
-    }))
+    })
 }
 pub async fn edit(
     State(state): State<AppState>,
@@ -149,11 +156,15 @@ pub async fn edit(
     Json(form): Json<Edit>,
 ) -> Result<Json<serde_json::Value>> {
     auth::require_write(&state, &headers).await?;
-    let id =
-        crate::name_groups::canonical(&mut *state.read_db.acquire().await?, &kind, &id).await?;
-    writable(&state).await?;
-    exists(&state, &kind, &id).await?;
-    let (_, singular, _) = entity(&kind)?;
+    edit_entity(&state, &kind, &id, form).await?;
+    Ok(Json(serde_json::json!({"saved":true})))
+}
+
+pub(crate) async fn edit_entity(state: &AppState, kind: &str, id: &str, form: Edit) -> Result<()> {
+    let id = crate::name_groups::canonical(&mut *state.read_db.acquire().await?, kind, id).await?;
+    writable(state).await?;
+    exists(state, kind, &id).await?;
+    let (_, singular, _) = entity(kind)?;
     if form
         .name
         .as_ref()
@@ -195,7 +206,7 @@ pub async fn edit(
             .await?;
         }
     }
-    let affected_sql = match kind.as_str() {
+    let affected_sql = match kind {
         "artists" => {
             "SELECT id FROM listens WHERE track_id IN (SELECT track_id FROM track_artists WHERE artist_id IN (SELECT entity_id FROM name_group_members WHERE group_id=?))"
         }
@@ -213,7 +224,7 @@ pub async fn edit(
     db::publish(&mut tx, &ids).await?;
     tx.commit().await?;
     state.dashboard_cache.lock().await.clear();
-    Ok(Json(serde_json::json!({"saved":true})))
+    Ok(())
 }
 
 fn valid_spotify_id(id: &str) -> bool {

@@ -18,10 +18,10 @@
 </p>
 
 <p align="center">
-  <a href="brag-output-2026-11-20/brag.mp4"><img src="brag-output-2026-11-20/brag.gif" alt="A short tour of scrobbl.rs: Overview, import, music pages with rank and rating, listening patterns, Ask with local SQL, and self-hosting" /></a>
+  <a href="brag-output-2026-11-20/brag.mp4"><img src="brag-output-2026-11-20/brag.gif" alt="A short tour of scrobbl.rs: Overview, import, music pages with rank and rating, listening patterns, and self-hosting" /></a>
 </p>
 
-**scrobbl.rs** is a self-hosted music listening archive for one owner. It collects your Spotify listens and imports your full Spotify and ListenBrainz history. The result is a private archive you can browse, rank, chart, curate and question in plain language. It runs as one Rust binary with an embedded React interface and SQLite storage, with no cloud service in between.
+**scrobbl.rs** is a self-hosted music listening archive for one owner. It collects your Spotify listens and imports your full Spotify and ListenBrainz history. The result is a private archive you can browse, rank, chart, curate and connect to external AI agents via MCP. It runs as one Rust binary with an embedded React interface and SQLite storage, with no cloud service in between.
 
 Inspired by [Maloja](https://github.com/krateng/maloja). This is a personal passion project under active development.
 
@@ -51,11 +51,11 @@ Inspired by [Maloja](https://github.com/krateng/maloja). This is a personal pass
 - Local corrections of names and titles, **0.5–5 star ratings**, and reversible grouping of namesake artists and albums. Original source data is always preserved.
 - **Duplicate review** with a recoverable trash and undo, plus conservative automatic resolution with preview.
 
-### Ask your archive
+### Connect AI agents (MCP server)
 
-Ask answers questions such as *"Who did I listen to most on my phone last month?"* or *"Quanto ho saltato Ado nel 2025?"*. A **local Qwen3.5 2B** model translates the question into one read-only SQL query. scrobbl.rs runs that query in a strict [SQL sandbox](docs/ask-projection.md) over a separate projection of your archive. Nothing leaves the server. The model never sees your listens, only the schema. Every answer shows its SQL, which you can edit and run again.
+scrobbl.rs includes a built-in **Streamable HTTP MCP server** (`2025-03-26`, JSON-RPC 2.0) at `/mcp` for connecting external AI agents (such as Claude Code, Claude Desktop, Cursor, or local MCP clients). It exposes **23 tools** (20 read-only + 3 opt-in curation/sync), **5 static resources**, **1 resource template**, and **4 prompts** over your listening history, rankings, milestones, listening patterns, discoveries, playback context, and duplicate review status.
 
-AI is off by default. Enable it in **Settings → AI**, download the pinned Qwen3.5 2B SQL model (verified by SHA-256), or point to any local `.gguf`, with optional GPU layer offload (`gpu_layers`) and automatic CPU fallback. The project includes a sandbox-validated fine-tuning dataset and recipe that specialize the 2B model on scrobbl.rs SQL: see [Training the Ask SQL model](docs/ask-training.md).
+The MCP server is **off by default**. Before you can enable it or create access tokens in **Settings → MCP server**, you must explicitly review and accept a privacy notice explaining that data returned by MCP tools leaves your server when used with cloud AI models. Access tokens are scoped (`read` or `read_write`), optionally expiring, shown once, and stored only as SHA-256 digests in `private/auth.db`. See the [MCP server guide](docs/mcp.md).
 
 ### Own your data
 
@@ -66,7 +66,7 @@ AI is off by default. Enable it in **Settings → AI**, download the pinned Qwen
 
 ### Docker (server)
 
-Use an image published by the **Docker** workflow and follow the [Docker installation guide](docs/docker.md) (use `:sha-FULL_COMMIT` for CPU-only, or `:sha-FULL_COMMIT-vulkan` / `:vulkan` with `/dev/dri` passthrough for Linux/Windows GPU acceleration):
+Use an image published by the **Docker** workflow and follow the [Docker installation guide](docs/docker.md):
 
 ```sh
 SCROBBL_IMAGE=ghcr.io/itsmrma/scrobbl-rs:sha-FULL_COMMIT docker compose up -d
@@ -76,13 +76,11 @@ Then follow the [Spotify setup guide](docs/spotify-setup.md). It covers the priv
 
 ### From source (local)
 
-Install a stable [Rust toolchain](https://rustup.rs/) (1.94 or later) and your system's native build tools (Xcode Command Line Tools on macOS; Vulkan SDK / `libvulkan-dev` + `glslc` if building with `--features vulkan`). Then run:
+Install a stable [Rust toolchain](https://rustup.rs/) (1.94 or later) and your system's native build tools. Then run:
 
 ```sh
 ./scripts/run-local.sh      # or: cargo run --locked
 ```
-
-On **macOS Apple Silicon**, Docker Desktop runs containers inside a Linux VM without access to Apple Metal. For native Metal GPU acceleration in Ask, either build from source with `--features metal` (`cargo run --locked --features metal`) or download the prebuilt `scrobbl-rs-macos-arm64-metal.tar.gz` archive from GitHub Releases.
 
 Open **http://127.0.0.1:3210**, create the owner account, and connect Spotify or import your history from **Import history**. The service binds only to `127.0.0.1`; use that exact address instead of `localhost`. An [Italian local setup guide](docs/local-setup.it.md) is also available.
 
@@ -103,7 +101,7 @@ The archive is meant for one owner on a private server, reachable through LAN, V
 
 Compact retention ([ADR 0001](docs/adr/0001-compact-retention.md)) keeps normalized listens, fingerprints, variants and provenance rather than raw payloads. Keep your original Spotify ZIP if you may need to reimport it. See [backup and recovery](docs/recovery.md).
 
-Ask reads only `ask_projection.db`, a separate read-only copy, through a sandbox that allows nothing but `SELECT`. It has time, row and size limits. The model receives no archive values. See [Local AI settings](docs/ai.md) and the [security guardrails](docs/agents/security.md).
+The optional [MCP server](docs/mcp.md) starts disabled and requires explicit privacy consent before activation. MCP access tokens are stored only as SHA-256 digests in `private/auth.db` and excluded from portable backups. See the [security guardrails](docs/agents/security.md).
 
 ## Configuration
 
@@ -116,7 +114,6 @@ Startup settings come from environment variables, then an optional `.env` in the
 | `SCROBBL_EXTERNAL_ORIGIN` | Local listener origin | Browser origin for Host/Origin checks, the Spotify callback and Secure cookies; required beyond loopback |
 | `SCROBBL_DATA_DIR` | `./data` | Persistent data directory |
 | `SCROBBL_LOGIN_ATTEMPTS_PER_MINUTE` | `8` | Sign-in and owner-setup attempts per minute |
-| `SCROBBL_ASK_SQL_TIMEOUT_MS` | `3000` | Time limit for one Ask SQL query |
 | `SCROBBL_IMPORT_UPLOAD_BYTES` | `268435456` | Total received bytes per file selection |
 | `SCROBBL_IMPORT_EXPANDED_BYTES` | `1073741824` | Cumulative expanded ZIP/JSON bytes |
 | `SCROBBL_IMPORT_MEMBER_BYTES` | `268435456` | Expanded bytes per member/file |
@@ -129,7 +126,7 @@ Collection and now-playing intervals can be changed in **Settings → Connection
 
 ## Development
 
-The backend is **Rust** (axum, sqlx/SQLite, llama.cpp bindings for Ask). The frontend is **React 19 + TypeScript** built with Vite and embedded in the binary from `static/dist/`. See [frontend development and contracts](docs/frontend.md), [CI checks](docs/ci.md) and the [build cache guide](docs/build-cache.md).
+The backend is **Rust** (axum, sqlx/SQLite). The frontend is **React 19 + TypeScript** built with Vite and embedded in the binary from `static/dist/`. See [frontend development and contracts](docs/frontend.md), [CI checks](docs/ci.md) and the [build cache guide](docs/build-cache.md).
 
 ```sh
 npm ci && npm run build          # lint, typecheck and bundle the frontend
@@ -139,9 +136,9 @@ cargo test --locked --all-targets
 npx playwright install chromium --only-shell && npm run test:e2e   # optional browser checks
 ```
 
-Building with `--no-default-features` skips the llama.cpp runtime for faster builds. Ask then reports that no runtime is available. Browser checks start an isolated instance with a temporary archive and never contact Spotify.
+Browser checks start an isolated instance with a temporary archive and never contact Spotify.
 
-Before changing routes, SQLite access, Ask, outbound HTTP or frontend code, read the [security and anti-slop guardrails](docs/agents/security.md). The [development map](https://github.com/itsmrma/scrobbl-rs/issues/1) records release scope and future work.
+Before changing routes, SQLite access, MCP, outbound HTTP or frontend code, read the [security and anti-slop guardrails](docs/agents/security.md). The [development map](https://github.com/itsmrma/scrobbl-rs/issues/1) records release scope and future work.
 
 ## Documentation
 
@@ -159,7 +156,7 @@ Live Spotify collection needs an owner-created Spotify app and a private server.
 
 ## License
 
-Original project code is licensed under **GPL-3.0-or-later**. See [LICENSE](LICENSE) and [REUSE.toml](REUSE.toml). Dependency and asset notices, matching source distributions and build instructions are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). No Maloja code has been copied. The curated Ask model is an Apache-2.0 work by the Qwen team, downloaded only on explicit owner action.
+Original project code is licensed under **GPL-3.0-or-later**. See [LICENSE](LICENSE) and [REUSE.toml](REUSE.toml). Dependency and asset notices, matching source distributions and build instructions are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). No Maloja code has been copied.
 
 ---
 

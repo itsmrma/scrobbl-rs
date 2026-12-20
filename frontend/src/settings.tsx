@@ -1,6 +1,6 @@
 import { ArtworkProviderSettings } from "./artwork-settings";
 import { AccountSettings, ApplicationSettings } from "./account-settings";
-import { AiSettingsSection } from "./ai-settings";
+import { McpSettingsSection } from "./mcp-settings";
 import { Select } from "./select";
 import { SpotifyNotice } from "./spotify-status";
 import { useEffect, useState } from "react";
@@ -1548,7 +1548,7 @@ export const SECTIONS: [string, string, string][] = [
   ["appearance", "Appearance", "palette"],
   ["connections", "Connections", "link"],
   ["images", "Image providers", "image"],
-  ["ai", "AI", "forum"],
+  ["mcp", "MCP server", "hub"],
   ["imports", "Imported files", "upload_file"],
   ["data", "Data & recovery", "inventory_2"],
 ];
@@ -1608,8 +1608,10 @@ export function Settings({
           {section === "images" && <ArtworkProviderSettings />}
           {section === "account" && <AccountSettings />}
           {section === "application" && <ApplicationSettings />}
-          <div hidden={section !== "ai"}>
-            {section === "ai" && <AiSettingsSection />}
+          <div hidden={section !== "mcp"}>
+            {section === "mcp" && (
+              <McpSettingsSection preferences={preferences} />
+            )}
           </div>
           <div hidden={section !== "general"}>
             <General preferences={preferences} saved={saved} />

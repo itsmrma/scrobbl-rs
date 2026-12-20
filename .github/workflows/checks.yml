@@ -89,12 +89,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # llama.cpp's CMake build directory records the absolute paths of the
-      # CMake that configured it; a runner image with a newer CMake cannot
-      # reuse it, so the CMake version is part of the cache key.
-      - id: cmake
-        shell: bash
-        run: echo "version=$(cmake --version | head -n 1 | awk '{print $3}')" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -103,9 +97,9 @@ jobs:
             ~/.rustup/toolchains
             ~/.rustup/update-hashes
             target
-          key: rust-${{ runner.os }}-1.99.1-cmake-${{ steps.cmake.outputs.version }}-${{ hashFiles('Cargo.lock') }}
+          key: rust-${{ runner.os }}-1.99.1-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            rust-${{ runner.os }}-1.99.1-cmake-${{ steps.cmake.outputs.version }}-
+            rust-${{ runner.os }}-1.99.1-
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
           toolchain: 1.99.1
@@ -172,9 +166,9 @@ jobs:
       - name: Install Rust build tools
         run: |
           apt_opts="-o Acquire::ForceIPv4=true -o Acquire::http::Pipeline-Depth=0 -o Acquire::Retries=3 -o Acquire::http::Timeout=15"
-          apt-get $apt_opts update && apt-get $apt_opts install --no-install-recommends -y build-essential cmake clang libclang-dev || {
+          apt-get $apt_opts update && apt-get $apt_opts install --no-install-recommends -y build-essential || {
             sed -i 's/azure\.archive\.ubuntu\.com/archive\.ubuntu\.com/g' /etc/apt/sources.list /etc/apt/sources.list.d/* 2>/dev/null || true
-            apt-get $apt_opts update && apt-get $apt_opts install --no-install-recommends -y build-essential cmake clang libclang-dev
+            apt-get $apt_opts update && apt-get $apt_opts install --no-install-recommends -y build-essential
           }
       - run: cargo build --locked --bin scrobbl-rs 2>&1 | tee ci-logs/server-build.log
       - run: HOME=/root npm run test:e2e -- --browser="$BROWSER" 2>&1 | tee ci-logs/browser.log
@@ -368,6 +362,4 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" \
             distribution/source.tar.gz \
             distribution/source.tar.gz.sha256 \
-            macos-metal/scrobbl-rs-macos-arm64-metal.tar.gz \
-            macos-metal/scrobbl-rs-macos-arm64-metal.tar.gz.sha256 \
             --clobber

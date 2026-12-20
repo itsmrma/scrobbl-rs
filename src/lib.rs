@@ -1,11 +1,9 @@
 pub mod account;
 pub mod activities;
-pub mod ai;
 pub mod artwork;
 pub(crate) mod artwork_http;
 pub mod artwork_settings;
 pub mod artwork_sources;
-pub mod ask;
 pub mod auth;
 pub mod boot;
 pub mod browse;
@@ -25,6 +23,7 @@ pub mod jobs;
 pub mod library;
 pub mod listenbrainz;
 pub mod listening_patterns;
+pub mod mcp;
 pub mod name_groups;
 pub mod preferences;
 pub mod recovery;
@@ -50,7 +49,7 @@ pub struct AppState {
     pub storage: storage::Storage,
     pub config: Config,
     pub spotify: spotify::Spotify,
-    pub ask: ask::Ask,
+    pub mcp: mcp::McpState,
     pub(crate) artwork_gate:
         Arc<Mutex<std::collections::HashMap<String, std::sync::Weak<Mutex<()>>>>>,
     pub(crate) artwork_fetches: Arc<tokio::sync::Semaphore>,
@@ -60,11 +59,6 @@ pub struct AppState {
 }
 impl AppState {
     pub fn new(storage: storage::Storage, config: Config) -> Self {
-        let ask = ask::Ask::installed(
-            storage.writer.clone(),
-            storage.private.clone(),
-            storage.directory.clone(),
-        );
         Self {
             application: account::Application::new(),
             db: storage.writer.clone(),
@@ -73,7 +67,7 @@ impl AppState {
             storage,
             config,
             spotify: spotify::Spotify::new(),
-            ask,
+            mcp: mcp::McpState::new(),
             login_attempts: Default::default(),
             password_attempts: Default::default(),
             artwork_gate: Default::default(),

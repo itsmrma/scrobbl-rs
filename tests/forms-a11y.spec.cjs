@@ -84,32 +84,21 @@ async function mockAuthFlow(page, { setupRequired }) {
       "/api/v1/review": { total: 0, groups: [], recent: [] },
       "/api/v1/totals": { listens: 0, artists: 0, albums: 0, tracks: 0, minutes: 0 },
       "/api/v1/now-playing": { active: false },
-      "/api/v1/ai/settings": {
-        enabled: true,
-        provider: "local",
-        active_model: null,
-        custom_model_path: null,
-        threads: 4,
-        backend: "cpu",
-        unload_minutes: 10,
-        model_dir: null,
-        effective_model_dir: "/tmp/models",
-        openai_base_url: null,
-        openai_model: null,
-        openai_api_key_set: false,
-        runtime_available: false,
-        model_installed: false,
-        model_ready: false,
-        message: null,
+      "/api/v1/mcp/settings": {
+        enabled: false,
+        privacy_accepted: true,
+        privacy_accepted_at_ms: Date.now(),
+        privacy_version: "2026-12",
+        endpoint_url: "http://127.0.0.1:3210/mcp",
+        active_tokens: 0,
+        tool_count: 23,
+        read_tool_count: 20,
+        write_tool_count: 3,
+        resource_count: 5,
+        prompt_count: 4,
       },
-      "/api/v1/ai/catalog": {
-        runtime_available: false,
-        backend: "cpu",
-        model_dir: "/tmp/models",
-        models: [],
-        installed: [],
-        total_installed_bytes: 0,
-        disk_used_bytes: 0,
+      "/api/v1/mcp/tokens": {
+        tokens: [],
       },
     };
     const body = Object.hasOwn(responses, path) ? responses[path] : {};
@@ -298,11 +287,10 @@ test("stable id, name, htmlFor, autocomplete, autocorrect, and enterKeyHint attr
   await expect(searchInput).toHaveAttribute("spellcheck", "false");
   await expect(page.locator('label[for="library-query"]')).toBeAttached();
 
-  // AI settings OpenAI-compatible API key keeps autocomplete="off"
-  await page.goto("/settings/ai");
-  await page.getByRole("button", { name: "Custom / OpenAI API" }).click();
-  const apiKeyInput = page.getByLabel(/API key/i);
-  await expect(apiKeyInput).toHaveAttribute("autocomplete", "off");
+  // MCP token name keeps autocomplete="off"
+  await page.goto("/settings/mcp");
+  const tokenNameInput = page.getByLabel("Token name");
+  await expect(tokenNameInput).toHaveAttribute("autocomplete", "off");
 });
 
 test("post-interaction validation syncs :user-invalid, aria-invalid, aria-describedby, and focus routing", async ({

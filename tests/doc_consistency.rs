@@ -636,7 +636,7 @@ fn extract_routes_from_source(source: &str) -> BTreeSet<(String, String)> {
         }
 
         let handler_expr = &source[expr_start..idx];
-        if path.starts_with("/api/") || path.starts_with("/auth/") {
+        if path.starts_with("/api/") || path.starts_with("/auth/") || path == "/mcp" {
             let methods = extract_methods_from_handler_expr(handler_expr);
             assert!(
                 !methods.is_empty(),
@@ -748,7 +748,9 @@ fn communication_contracts_match_server_routes_and_ids_are_unique() {
         let methods_cell = strip_markdown_code(&cells[1]);
         let path_cell = strip_markdown_code(&cells[2]);
         assert!(
-            path_cell.starts_with("/api/") || path_cell.starts_with("/auth/"),
+            path_cell.starts_with("/api/")
+                || path_cell.starts_with("/auth/")
+                || path_cell == "/mcp",
             "{first} at line {line_no} has invalid HTTP contract path `{path_cell}`"
         );
 
@@ -845,7 +847,7 @@ fn adr_files_follow_naming_metadata_and_canonical_sections() {
     let adr_files = collect_adr_markdown_files();
     let adr_map = collect_adr_numbers(&adr_files);
 
-    for expected in 1..=10 {
+    for expected in 1..=11 {
         let num = format!("{expected:04}");
         assert!(
             adr_map.contains_key(&num),
@@ -1095,10 +1097,7 @@ async fn architecture_design_data_dictionary_matches_real_sqlite_migrations() {
                 section = DictSection::Archive;
             } else if lower.contains("data dictionary") && lower.contains("private") {
                 section = DictSection::Private;
-            } else if trimmed.starts_with("## ")
-                || lower.contains("filesystem")
-                || lower.contains("ask projection")
-            {
+            } else if trimmed.starts_with("## ") || lower.contains("filesystem") {
                 section = DictSection::None;
             }
             continue;

@@ -51,7 +51,7 @@ JSON uses numbers for millisecond timestamps/counters, matching the Rust JSON en
 - Toasts live in the shared shell for five seconds per notification, with an independently
   timed remaining-time bar. Reports and inline errors remain after notifications expire.
 - `/settings/general`, `/settings/appearance`, `/settings/connections`, `/settings/images`,
-  `/settings/ai`, `/settings/data`, `/activities`, `/activities/unavailable-artwork`, `/history`,
+  `/settings/mcp`, `/settings/data`, `/activities`, `/activities/unavailable-artwork`, `/history`,
   `/import`, `/dashboard`, `/rankings/{kind}` and
   `/music/{kind}/{id}` support direct loads. Legacy hashes
   still resolve. Navigation retains current page selections within a browser visit.
@@ -74,8 +74,8 @@ The Spotify ZIP/JSON workflow receives files before returning a durable activity
 exposes inventory, per-file counters, paginated invalid-row reasons, cancellation and retry;
 reports can be filtered by source and paged beyond the latest 100 activities. Its receipt and
 resource contract is in [Spotify import and timing](spotify-import.md). The [consultation guide](consultation.md) covers complete rankings, musical pages and
-activity charts. Data & recovery implements export and backup/restore; external read
-API/key management remains in its separate release ticket.
+activity charts. Data & recovery implements export and backup/restore; external AI agent
+access and Bearer token management live in `/settings/mcp` (see [MCP server](mcp.md)).
 
 ## Browser verification
 

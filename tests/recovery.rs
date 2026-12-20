@@ -819,7 +819,7 @@ async fn restore_scrubs_ai_settings_and_unauthenticated_restore_fails_before_loc
     let store = storage::open(directory.path()).await.unwrap();
     seed(&store).await;
 
-    // Seed deprecated and host-dependent AI settings before taking a backup.
+    // Seed deprecated AI settings and MCP consent/enabled state before taking a backup.
     sqlx::query(
         "INSERT OR REPLACE INTO settings(key, value) VALUES
          ('ai_enabled', '1'),
@@ -829,9 +829,19 @@ async fn restore_scrubs_ai_settings_and_unauthenticated_restore_fails_before_loc
          ('ai_remote_key', 'sk-legacy-secret'),
          ('ai_remote_url', 'https://legacy.example/v1'),
          ('ai_provider', 'remote'),
-         ('ai_answer_mode_local', 'guided')",
+         ('ai_answer_mode_local', 'guided'),
+         ('mcp_enabled', 'true'),
+         ('mcp_privacy_accepted_version', '2026-12'),
+         ('mcp_privacy_accepted_at_ms', '1700000000000')",
     )
     .execute(&store.writer)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO mcp_tokens(id, digest, name, prefix, scope, created_at_ms)
+         VALUES ('tok-backup', 'deadbeef', 'Backup Test', 'scrobbl_mcp_deadbeef', 'read', 1700000000000)",
+    )
+    .execute(&store.private)
     .await
     .unwrap();
 
@@ -898,7 +908,8 @@ async fn restore_scrubs_ai_settings_and_unauthenticated_restore_fails_before_loc
     assert_eq!(res.status(), axum::http::StatusCode::UNAUTHORIZED);
     store.close().await;
 
-    // Activating the restore and opening storage must have scrubbed all AI consent/paths/legacy keys.
+    // Activating the restore and opening storage must have scrubbed all AI/MCP consent/paths/legacy keys
+    // and created a fresh private/auth.db without the old mcp_tokens row.
     let reopened = scrobbl_rs::db::open(directory.path()).await.unwrap();
     for key in [
         "ai_enabled",
@@ -909,12 +920,23 @@ async fn restore_scrubs_ai_settings_and_unauthenticated_restore_fails_before_loc
         "ai_remote_url",
         "ai_provider",
         "ai_answer_mode_local",
+        "mcp_enabled",
+        "mcp_privacy_accepted_version",
+        "mcp_privacy_accepted_at_ms",
     ] {
         let val = scrobbl_rs::db::setting(&reopened.readers, key)
             .await
             .unwrap();
         assert!(val.is_none(), "restored DB must scrub {key}, found {val:?}");
     }
+    let mcp_token_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM mcp_tokens")
+        .fetch_one(&reopened.private)
+        .await
+        .unwrap();
+    assert_eq!(
+        mcp_token_count, 0,
+        "restored private/auth.db must have no old mcp_tokens"
+    );
     reopened.close().await;
 }
 

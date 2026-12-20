@@ -319,7 +319,7 @@ pub async fn freeze(store: &Storage, path: &Path) -> anyhow::Result<()> {
     storage::sync_file(path)?;
     Ok(())
 }
-const LOCAL_ONLY_AI_SETTINGS_SQL: &str = "DELETE FROM settings WHERE key IN ('ai_remote_key','ai_remote_url','ai_remote_model','ai_provider','ai_openai_base_url','ai_openai_model','ai_answer_mode_local','ai_answer_mode_remote','ai_model_dir','ai_custom_model_path','ai_enabled','ai_gpu_layers')";
+const SCRUBBED_INTEGRATION_SETTINGS_SQL: &str = "DELETE FROM settings WHERE key IN ('ai_remote_key','ai_remote_url','ai_remote_model','ai_provider','ai_openai_base_url','ai_openai_model','ai_answer_mode_local','ai_answer_mode_remote','ai_model_dir','ai_custom_model_path','ai_enabled','ai_gpu_layers','mcp_enabled','mcp_privacy_accepted_version','mcp_privacy_accepted_at_ms')";
 
 fn sibling_vacuum_path(db_path: &Path) -> anyhow::Result<PathBuf> {
     let name = db_path
@@ -371,8 +371,9 @@ async fn sanitized_manifest(snapshot: &Path) -> anyhow::Result<(Manifest, Vec<(S
             .await?
             .rows_affected();
     }
-    // Strip legacy remote AI secrets and host-specific AI directory/model paths.
-    deleted += sqlx::query(LOCAL_ONLY_AI_SETTINGS_SQL)
+    // Strip legacy AI secrets/paths and MCP consent/enabled state so restored
+    // servers always start disabled and require fresh privacy consent.
+    deleted += sqlx::query(SCRUBBED_INTEGRATION_SETTINGS_SQL)
         .execute(&mut conn)
         .await?
         .rows_affected();
@@ -1360,7 +1361,7 @@ async fn prepare_restore_job(
     sqlx::query(crate::spotify::RESET_STATUS_SQL)
         .execute(&mut conn)
         .await?;
-    sqlx::query(LOCAL_ONLY_AI_SETTINGS_SQL)
+    sqlx::query(SCRUBBED_INTEGRATION_SETTINGS_SQL)
         .execute(&mut conn)
         .await?;
     conn.close().await?;
@@ -1513,11 +1514,20 @@ pub async fn activate_pending(directory: &Path) -> anyhow::Result<()> {
     }
     // Databases and all required files are now active. Old data and access storage remain
     // private on the destination, never in the downloadable backup.
-    let stale_projection = crate::ask::projection::path(directory);
+    // Clean up any legacy Ask projection files left from older versions.
+    let stale_projection = directory.join("ask_projection.db");
     if stale_projection.exists() {
         std::fs::remove_file(&stale_projection)?;
     }
-    crate::ask::projection::cleanup_temp_files(directory);
+    if let Ok(entries) = std::fs::read_dir(directory) {
+        for entry in entries.flatten() {
+            if let Some(name) = entry.file_name().to_str()
+                && name.starts_with("ask_projection.tmp-")
+            {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
     std::fs::rename(&marker, stage.join("activated"))?;
     storage::sync_directory(&stage)?;
     storage::sync_directory(directory)?;

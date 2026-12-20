@@ -7,7 +7,7 @@ This repo uses a single-context layout.
 - Read [`GLOSSARY.md`](../../GLOSSARY.md) at the repo root.
 - Read [`docs/design/`](../design/README.md) (`01-requirements.md`, `02-architecture-and-design.md`, `03-communication-contracts.md`, `04-traceability.md`) as binding project context.
 - Read relevant decisions in [`docs/adr/`](../adr/).
-- Read [`docs/agents/security.md`](security.md) before changing routes, SQLite queries, Ask/AI,
+- Read [`docs/agents/security.md`](security.md) before changing routes, SQLite queries, MCP,
   outbound network calls, recovery, or frontend components.
 
 If these files do not exist, proceed silently. Domain modeling creates

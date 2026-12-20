@@ -26,8 +26,7 @@ const serialFiles = [
 
 const isolatedFiles = [
   "tests/skeleton.spec.cjs",
-  "tests/ask-context.spec.cjs",
-  "tests/ask-free.spec.cjs",
+  "tests/mcp-settings.spec.cjs",
   "tests/artwork-providers.spec.cjs",
   "tests/consultation.spec.cjs",
   "tests/gui-audit.spec.cjs",

@@ -21,13 +21,14 @@ This document defines the shared HTTP protocol rules, the exhaustive catalog of 
 
 Requests pass through strict ordered checks before any handler executes (`QR-07`):
 
-1. **Pre-boot Gate (`src/boot.rs`):** While `BootManager::ready_router()` is `None`, `/api/boot-status` returns `200 OK` (`BootStatus`), `/healthz` and `/api/*` return `503 Service Unavailable` with `Retry-After: 1`, and all other paths return `200 OK` *startup loading screen* (*schermata di caricamento di avvio*) HTML (`FR-34`, `QR-06`).
-2. **Authorization Header Isolation:** Any request carrying an `Authorization` header is immediately rejected with `403 Forbidden`, even if a valid owner cookie is present (`QR-07`).
-3. **Host Validation:** The `Host` header must match `Config::host()` exactly; otherwise the server returns `403 Forbidden` (`QR-07`).
-4. **Mutation Origin, Session & CSRF (Before Global Locks):** For routes with `method != GET && method != HEAD`:
+1. **Pre-boot Gate (`src/boot.rs`):** While `BootManager::ready_router()` is `None`, `/api/boot-status` returns `200 OK` (`BootStatus`), `/healthz`, `/api/*`, and `/mcp` return `503 Service Unavailable` with `Retry-After: 1`, and all other paths return `200 OK` *startup loading screen* (*schermata di caricamento di avvio*) HTML (`FR-34`, `QR-06`).
+2. **MCP Endpoint Isolation (`/mcp` ONLY):** On `/mcp`, `Host` must match `Config::host()`, an optional `Origin` header must match `Config::origin()`, and `recovery.pending` returns `409 Conflict`. Authentication uses `Authorization: Bearer <token>` exclusively (never owner cookies), enforced inside `src/mcp/protocol.rs` alongside privacy consent verification and rate limits (`FR-35`, `FR-36`, `QR-21`, `QR-22`).
+3. **Authorization Header Isolation (all non-`/mcp` routes):** Any request carrying an `Authorization` header on `/api/*`, `/auth/*`, or SPA routes is immediately rejected with `403 Forbidden`, even if a valid owner cookie is present (`QR-07`).
+4. **Host Validation:** The `Host` header must match `Config::host()` exactly; otherwise the server returns `403 Forbidden` (`QR-07`).
+5. **Mutation Origin, Session & CSRF (Before Global Locks):** For non-`/mcp` routes with `method != GET && method != HEAD`:
    - `Origin` header must match `Config::origin()` (`403 Forbidden`).
    - Except for `/api/login` and `/api/setup`, `auth::require_write` validates the `scrobbl_session` cookie and constant-time `X-CSRF-Token` header **before** acquiring `storage.requests` (`FR-33`, `QR-07`).
-5. **Recovery Request Gate:** Acquires `storage.requests` (`write` lock for `POST /api/v1/recovery/restore`, bypassed for `/api/v1/activities*` read/cancel control, `read` lock for all other routes). If `recovery.pending` exists, mutations and `/auth/spotify/callback` return `409 Conflict` (`FR-32`).
+6. **Recovery Request Gate:** Acquires `storage.requests` (`write` lock for `POST /api/v1/recovery/restore`, bypassed for `/api/v1/activities*` read/cancel control, `read` lock for all other routes including `/mcp`). If `recovery.pending` exists, mutations and `/auth/spotify/callback` return `409 Conflict` (`FR-32`).
 
 ### 1.3 Authentication Boundary Isolation & Security Headers
 
@@ -37,13 +38,15 @@ Requests pass through strict ordered checks before any handler executes (`QR-07`
 ### 1.4 Body Size Limits & Rate Limiting
 
 - **Default Body Limit:** `16 KiB` (`DefaultBodyLimit::max(16 * 1024)`) on all standard JSON routes (`QR-03`).
-- **Explicit Upload Overrides:**
+- **Explicit Upload / Protocol Overrides:**
+  - `POST /mcp`: `64 KiB` (`DefaultBodyLimit::max(64 * 1024)`), max JSON-RPC batch size `20` (`QR-22`).
   - `POST /api/v1/account/avatar` & `POST /api/v1/artwork/{kind}/{id}/upload`: `5 MiB`.
   - `POST /api/v1/recovery/upload`: `PACKED_LIMIT + 64 KiB` (`PACKED_LIMIT = 2 GiB`).
   - `POST /api/import/spotify`: `config.import_limits.upload_bytes + config.import_limits.files * 1024`.
   - `POST /api/v1/listenbrainz/upload`: streaming upload (`DefaultBodyLimit::disable()`, validated in handler).
 - **Rate Limits:**
   - `POST /api/login`, `POST /api/setup`, and `POST /api/v1/account/password`: independent 60-second sliding-window buckets (`login_attempts`, `password_attempts` in `AppState`, returning `429 Too Many Requests`) (`FR-33`).
+  - `/mcp`: `20/min` failed-auth rate limit and `120/min` per-token request rate limit (`429 Too Many Requests`) (`QR-22`).
 
 ### 1.5 Error Envelopes, Time Units & Optimistic Concurrency
 
@@ -160,21 +163,14 @@ Requests pass through strict ordered checks before any handler executes (`QR-07`
 | `C-68` | `GET` | `/api/spotify/now-playing` | Owner SPA; Session cookie | `NowPlaying` (`spotify.rs`) | `401`, `403`, `500`, `502` | `FR-02` |
 | `C-69` | `GET` | `/auth/spotify/callback` | Spotify OAuth redirect; `Host` check + OAuth `state` verification (blocked on `recovery.pending`) | Query `code` & `state` -> redirect to `/spotify/connect-result/{attempt}` (`spotify.rs`) | `400`, `403`, `409`, `500`, `502` | `FR-01`, `CON-03` |
 
-### 2.8 Ask (SQL locale) & Local AI
+### 2.8 MCP Server & Access Tokens
 
 | ID | Method(s) | Path | Caller & Auth / CSRF | Request / Response DTO | Error Codes | Requirements |
 | --- | --- | --- | --- | --- | --- | --- |
-| `C-70` | `POST` | `/api/v1/ask` | Owner SPA; Session cookie + CSRF | Natural-language question -> generated SQL + *SQL sandbox* (*sandbox SQL*) result (`ask/mod.rs`) | `400`, `401`, `403`, `409`, `500`, `502` | `FR-26`, `FR-27`, `QR-01`, `QR-11` |
-| `C-71` | `POST` | `/api/v1/ask/cancel` | Owner SPA; Session cookie + CSRF | Cancels active *Ask (SQL locale)* generation/query (`ask/mod.rs`) | `401`, `403`, `500` | `FR-26`, `QR-01` |
-| `C-72` | `POST` | `/api/v1/ask/sql` | Owner SPA; Session cookie + CSRF | Direct SQL execution in *SQL sandbox* over *Ask projection* (*proiezione per Ask*, `ask/mod.rs`) | `400`, `401`, `403`, `500` | `FR-27`, `QR-01`, `QR-02`, `QR-11` |
-| `C-73` | `GET` | `/api/v1/ask/status` | Owner SPA; Session cookie | `AskStatus` (`ai/mod.rs`) | `401`, `403`, `500` | `FR-25`, `FR-26` |
-| `C-74` | `GET, POST` | `/api/v1/ai/settings` | Owner SPA; Session cookie (+ CSRF on `POST`) | `AiSettings` / `AiSettingsForm` (OpenAI key write-only in `private/auth.db`, `ai/mod.rs`) | `400`, `401`, `403`, `500` | `FR-25`, `FR-26`, `QR-08` |
-| `C-75` | `GET` | `/api/v1/ai/catalog` | Owner SPA; Session cookie | Curated SHA-256-pinned GGUF catalog & installed models (`ai/mod.rs`, `ai/catalog.rs`) | `401`, `403`, `500` | `FR-26`, `QR-10` |
-| `C-76` | `POST` | `/api/v1/ai/models/{id}/download` | Owner SPA; Session cookie + CSRF | Starts durable GGUF download job (`ai/mod.rs`) | `400`, `401`, `403`, `404`, `409`, `500` | `FR-26`, `FR-05`, `QR-10` |
-| `C-77` | `POST` | `/api/v1/ai/models/{id}/cancel` | Owner SPA; Session cookie + CSRF | Cancels active model download job (`ai/mod.rs`) | `401`, `403`, `404`, `500` | `FR-26`, `FR-05` |
-| `C-78` | `DELETE` | `/api/v1/ai/models/{id}` | Owner SPA; Session cookie + CSRF | Safely deletes installed model files (`ai/mod.rs`, `ai/models.rs`) | `400`, `401`, `403`, `404`, `409`, `500` | `FR-26`, `QR-10` |
-| `C-79` | `POST` | `/api/v1/ai/models/{id}/select` | Owner SPA; Session cookie + CSRF | Selects active local GGUF model (`ai/mod.rs`) | `400`, `401`, `403`, `404`, `500` | `FR-26` |
-| `C-80` | `POST` | `/api/v1/ai/test` | Owner SPA; Session cookie + CSRF | Smoke-tests active local GGUF or OpenAI-compatible endpoint (`ai/mod.rs`) | `400`, `401`, `403`, `500`, `502` | `FR-26`, `CON-07` |
+| `C-99` | `GET, POST` | `/api/v1/mcp/settings` | Owner SPA; Session cookie (+ CSRF on `POST`) | `mcp::McpSettings` / `mcp::SaveMcpSettings` (`mcp/mod.rs`) | `400`, `401`, `403`, `500` | `FR-35`, `QR-23`, `CON-08` |
+| `C-100` | `GET, POST` | `/api/v1/mcp/tokens` | Owner SPA; Session cookie (+ CSRF on `POST`) | `mcp::McpTokenList` / `mcp::CreateMcpToken` -> `mcp::CreatedMcpToken` (`mcp/mod.rs`) | `400`, `401`, `403`, `409`, `500` | `FR-35`, `FR-36`, `QR-08`, `QR-22` |
+| `C-101` | `DELETE` | `/api/v1/mcp/tokens/{id}` | Owner SPA; Session cookie + CSRF | Empty / `{"revoked": true}` (`mcp/mod.rs`) | `401`, `403`, `404`, `500` | `FR-36`, `QR-08` |
+| `C-102` | `GET, POST, DELETE` | `/mcp` | External MCP client; `Authorization: Bearer <token>` (never cookies), `Host` + optional `Origin`, `64 KiB` limit | Streamable HTTP JSON-RPC 2.0 (`mcp/protocol.rs`) | `400`, `401`, `403`, `404`, `405`, `409`, `429`, `500`, `503` | `FR-35`, `FR-36`, `FR-37`, `QR-21`, `QR-22` |
 
 ### 2.9 Recovery & Exports
 
@@ -198,6 +194,4 @@ All outbound HTTP integrations use explicit `reqwest::Client::builder()` configu
 | `C-93` | **Spotify Web API** (`src/spotify.rs`) | `https://accounts.spotify.com/authorize`, `/api/token`, `https://api.spotify.com/v1/*`; OAuth 2.0 Authorization Code + Bearer token from `private/auth.db` | `timeout = 20s`, `redirect = Policy::none()` | Respects `Retry-After` on `429` without shortening; exponential backoff on transient failures; background worker + manual `retry-now` | Refreshes expired access tokens; revocations/invalid responses surface on connection status card (*scheda di stato del collegamento*) without losing archived listens | `FR-01`, `FR-02`, `CON-03`, `ASM-06` |
 | `C-94` | **ListenBrainz API** (`src/listenbrainz.rs`) | `https://api.listenbrainz.org/1/user/{user}/listens`; public HTTPS GET with `scrobbl.rs/<version>` User-Agent | `connect_timeout = 10s`, `timeout = 30s`, `pool_idle_timeout = 60s`, `redirect = Policy::none()` | Honors `X-RateLimit-*` / `429` via `listenbrainz_rate_wait` durable job pause | Malformed JSON/lines recorded in job diagnostics without aborting valid listens; partial/failed state visible in Activities | `FR-04`, `FR-05`, `QR-12`, `ASM-06` |
 | `C-95` | **Artwork Providers** (`src/artwork_http.rs`, `src/artwork_sources.rs`) | MusicBrainz, Cover Art Archive, Deezer, iTunes, Wikidata, Wikimedia Commons, and owner-selected image URLs | Pooled `https_only(true)`, `.no_proxy()`, `PublicResolver` (blocks private, loopback, link-local, CGNAT, and non-public IPv4/IPv6), `connect_timeout = 5s`, `timeout = 12s`, max `5` HTTPS redirects (upgrades `archive.org` HTTP redirects), `5 MiB` image / `2 MiB` JSON cap | Per-host in-memory pacing (`1.1s` MusicBrainz, `3s` iTunes, `120ms` Deezer, `200ms` CAA/Wikidata/Wikimedia); per-host cooldown `5s * 2^n` capped at `10m` (`Retry-After` capped at `1h`) | `404`/`410` treated as `Missing`; HTML/credits sanitized via `strip_html_tags` + `plainCredit`; provider errors surface `ArtworkWait` (`502`) without crashing backfill | `FR-24`, `QR-10`, `ASM-06` |
-| `C-96` | **Hugging Face Hub (Curated GGUF Models)** (`src/ai/catalog.rs`, `src/ai/download.rs`) | Compile-time pinned `https://huggingface.co/<repo>/resolve/<rev>/<file>` URLs only (no user-supplied URLs) | `connect_timeout = 30s`; pre-flight free-space check via `fs2::available_space`; HTTP `Range` resume into `.gguf.part` | Up to `5` attempts with exponential backoff (`1s * 2^attempt`, capped at `60s`) on transient HTTP/network errors | Verifies exact byte length and SHA-256 before atomic rename to `.gguf`; `416` restarts partial; `model_disk_full` / `model_source_rejected` fail cleanly in Activities | `FR-26`, `FR-05`, `QR-10`, `ASM-05`, `ASM-06` |
-| `C-97` | **Optional OpenAI-Compatible Ask Endpoint** (`src/ask/parser.rs`, `src/ai/mod.rs`) | Admin-configured `ai_openai_base_url` (`/chat/completions`, `/models`) with optional Bearer `ai_openai_api_key` in `private/auth.db` | `.no_proxy()`, `connect_timeout = 10s`, configurable request timeout, `redirect = Policy::none()`, cancellation polling (`50ms`) | Single bounded request + bounded sanitized SQL repair rounds (`temperature = 0`, `max_tokens = 1024`) | Sends **only** projection schema, counting rules, current date, question, and sanitized SQL error classes (`CON-07`, `OUT-04`); never sends archive rows or credentials (`QR-11`) | `FR-26`, `QR-11`, `CON-07`, `OUT-04` |
 | `C-98` | **GitHub Releases Update Check** (`src/update_check.rs`) | `https://api.github.com/repos/itsmrma/scrobbl-rs/releases/latest` | Explicit `reqwest::Client::builder()` with timeouts and `scrobbl.rs` User-Agent | Periodic `24h` (`86,400,000 ms`) background check + manual `POST /api/v1/application/update/check` | Validates `release_url` prefix (`https://github.com/itsmrma/scrobbl-rs/`) and SemVer parsing; network/parse errors stored in `UpdateStatus::error` without affecting core operation | `FR-05`, `QR-10`, `OUT-06` |

@@ -25,7 +25,10 @@ pub async fn trash(
 ) -> Result<Json<Value>> {
     auth::session(&state, &headers).await?;
     let mut view = state.storage.read_view().await?;
-    let conn = &mut *view.transaction;
+    Ok(Json(trash_in(&mut view.transaction, &page).await?))
+}
+
+pub(crate) async fn trash_in(conn: &mut sqlx::SqliteConnection, page: &Page) -> Result<Value> {
     let total: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM listens WHERE trashed_at_ms IS NOT NULL")
             .fetch_one(&mut *conn)
@@ -58,7 +61,7 @@ pub async fn trash(
             item
         })
         .collect();
-    Ok(Json(json!({"total":total,"page":page.page,"items":items})))
+    Ok(json!({"total":total,"page":page.page,"items":items}))
 }
 
 #[derive(Default, Deserialize)]
@@ -76,7 +79,10 @@ pub async fn list(
 ) -> Result<Json<Value>> {
     auth::session(&state, &headers).await?;
     let mut view = state.storage.read_view().await?;
-    let conn = &mut *view.transaction;
+    Ok(Json(list_in(&mut view.transaction, &page).await?))
+}
+
+pub(crate) async fn list_in(conn: &mut sqlx::SqliteConnection, page: &Page) -> Result<Value> {
     let total: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM listens WHERE needs_review=1 AND trashed_at_ms IS NULL",
     )
@@ -154,9 +160,9 @@ pub async fn list(
         let evidence: Value = serde_json::from_str(r.get::<&str,_>("evidence_json")).unwrap_or(Value::Null);
         json!({"id":r.get::<String,_>("id"),"at_ms":r.get::<i64,_>("created_at_ms"),"count":evidence["before"].as_array().map_or(0,Vec::len),"removed":evidence["removed"]})
     }).collect();
-    Ok(Json(
+    Ok(
         json!({"total":total,"page":page.page,"groups":groups,"recent":recent,"decisions_total":decisions_total}),
-    ))
+    )
 }
 
 /// One value per field when every export variant agrees; null otherwise.

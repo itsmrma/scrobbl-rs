@@ -31,21 +31,19 @@ def unexpected_diff_entries(diff_lines):
     return [line for line in diff_lines if line and not allowed.match(line)]
 
 
-def verify_ai_backend(ai, ask, catalog_info, expected_backend="cpu"):
-    """Assert that AI settings, Ask status, and catalog report the expected backend."""
-    expected_label = "llama.cpp (CPU)"
-    assert ai.get("backend") == expected_backend, ai
-    assert ask.get("runtime_available") is True, ask
-    assert catalog_info.get("backend") == expected_backend, catalog_info
-    models = catalog_info.get("models") or []
-    assert models and models[0].get("backend") == expected_label, catalog_info
+def verify_mcp_server(settings, token_list, overview_result):
+    """Assert that MCP settings, token list, and overview tool call are well-formed."""
+    assert settings.get("enabled") is True, settings
+    assert settings.get("privacy_accepted") is True, settings
+    assert settings.get("tool_count", 0) >= 20, settings
+    assert isinstance(token_list.get("tokens"), list) and len(token_list["tokens"]) >= 1, token_list
+    assert overview_result.get("isError") is False, overview_result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image")
     parser.add_argument("--revision", required=True)
-    parser.add_argument("--backend", choices=("cpu",), default="cpu")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="scrobbl-docker-") as temporary:
         directory = Path(temporary)
@@ -134,34 +132,33 @@ def main():
             assert re.search(r"^SQLite source \d{4}-\d{2}-\d{2} .+ [0-9a-f]{64}$", version, re.MULTILINE), version
             labels = json.loads(docker("image", "inspect", args.image, capture=True))[0]["Config"]["Labels"]
             assert labels["org.opencontainers.image.revision"] == args.revision
-            # The official image compiles the CPU-only runtime, keeps AI off until
-            # consent, and stores model data under the writable /data volume even
-            # though the container root filesystem is read-only.
-            ai = request("/api/v1/ai/settings", {"enabled": True, "active_model": None,
-                                                 "threads": 4, "unload_minutes": 15,
-                                                 "model_dir": None})
-            assert ai["enabled"] and ai["runtime_available"], ai
-            assert ai["effective_model_dir"] == "/data/models", ai
-            assert not ai["model_installed"], ai
-            assert ai["message"] and "no model is selected" in ai["message"], ai
-            ask = request("/api/v1/ask/status")
-            assert ask["enabled"] and ask["runtime_available"] and not ask["model_ready"], ask
-            catalog_info = request("/api/v1/ai/catalog")
-            assert catalog_info["model_dir"] == "/data/models", catalog_info
-            verify_ai_backend(ai, ask, catalog_info, args.backend)
-            # The container user (10001) must be able to create and write the model
-            # folder inside the /data volume. Create it through the container so
-            # host-side ownership of the bind mount cannot make this check pass or
-            # fail for the wrong reason.
-            docker("exec", container, "sh", "-c", "mkdir -p /data/models && test -w /data/models")
+            # MCP server starts disabled until explicit privacy acceptance.
+            mcp_initial = request("/api/v1/mcp/settings")
+            assert not mcp_initial["enabled"] and not mcp_initial["privacy_accepted"], mcp_initial
+            try:
+                request("/api/v1/mcp/settings", {"enabled": True})
+                raise AssertionError("MCP must refuse enabling before privacy consent")
+            except urllib.error.HTTPError as exc:
+                assert exc.code == 400, exc.code
+            mcp_enabled = request("/api/v1/mcp/settings", {"enabled": True, "accept_privacy": True})
+            created = request("/api/v1/mcp/tokens", {"name": "Docker smoke", "scope": "read", "expires_in_days": 7})
+            token_list = request("/api/v1/mcp/tokens")
+            mcp_req = urllib.request.Request(
+                origin + "/mcp",
+                data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "get_archive_overview", "arguments": {}}}).encode(),
+                headers={"Origin": origin, "Content-Type": "application/json", "Authorization": f"Bearer {created['token']}"},
+            )
+            with urllib.request.urlopen(mcp_req, timeout=10) as mcp_resp:
+                mcp_payload = json.load(mcp_resp)
+            verify_mcp_server(mcp_enabled, token_list, mcp_payload["result"])
             docker("exec", container, "sh", "-c", "test ! -w /usr/local/bin")
             # Recreate, not just restart: authentication, preferences, archive and jobs must survive.
             stack("up", "-d", "--force-recreate", "--pull", "never")
             assert ready()["authenticated"]
             assert request("/api/v1/preferences")["name"] == "Docker persistence smoke"
             assert request("/api/history")["total"] == 1
-            restored_ai = request("/api/v1/ai/settings")
-            assert restored_ai["enabled"] and restored_ai["effective_model_dir"] == "/data/models", restored_ai
+            restored_mcp = request("/api/v1/mcp/settings")
+            assert restored_mcp["enabled"] and restored_mcp["privacy_accepted"], restored_mcp
             assert not request("/api/session")["setup_required"]
             export_id = request("/api/v1/recovery", {"kind": "export", "format": "json"})["id"]
             wait_asset(export_id)
@@ -283,7 +280,7 @@ def main():
             stack("start", "scrobbl")
             ready()
             stack("stop")
-            print("Docker smoke passed: import, persistence, AI /data model layout with read-only rootfs, portable backup/export, isolated verification, uploaded restore, fresh owner access, pause/resume, actual disk-full refusal, retained copies, source notices and SIGTERM")
+            print("Docker smoke passed: import, persistence, MCP server privacy gate & Bearer auth with read-only rootfs, portable backup/export, isolated verification, uploaded restore, fresh owner access, pause/resume, actual disk-full refusal, retained copies, source notices and SIGTERM")
         finally:
             if full_container:
                 subprocess.run(["docker", "rm", "--force", full_container], check=False)

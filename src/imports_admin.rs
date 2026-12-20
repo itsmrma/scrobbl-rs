@@ -35,6 +35,10 @@ pub async fn list(
 ) -> Result<Json<Vec<ImportFile>>> {
     auth::session(&state, &headers).await?;
     let mut view = state.storage.read_view().await?;
+    Ok(Json(list_in(&mut view.transaction).await?))
+}
+
+pub(crate) async fn list_in(conn: &mut sqlx::SqliteConnection) -> Result<Vec<ImportFile>> {
     let rows = sqlx::query(
         "SELECT i.file_id AS file_id,i.filename AS filename,i.job_id AS job_id,j.created_at_ms AS created_at_ms,\
          j.state AS state,j.outcome AS outcome,j.error_code AS error_code,\
@@ -50,28 +54,27 @@ pub async fn list(
          FROM job_inputs i JOIN jobs j ON j.id=i.job_id LEFT JOIN source_files f ON f.id=i.file_id \
          WHERE j.kind='spotify_import' ORDER BY j.created_at_ms DESC,i.ordinal",
     )
-    .fetch_all(&mut *view.transaction)
+    .fetch_all(conn)
     .await?;
-    Ok(Json(
-        rows.iter()
-            .map(|row| ImportFile {
-                file_id: row.get("file_id"),
-                filename: row.get("filename"),
-                job_id: row.get("job_id"),
-                created_at_ms: row.get("created_at_ms"),
-                state: row.get("state"),
-                outcome: row.get("outcome"),
-                error_code: row.get("error_code"),
-                size_bytes: row.get("size_bytes"),
-                received_at_ms: row.get("received_at_ms"),
-                listens: row.get("listens"),
-                added: row.get("added"),
-                duplicates: row.get("duplicates"),
-                invalid: row.get("invalid"),
-                skipped: row.get("skipped"),
-            })
-            .collect(),
-    ))
+    Ok(rows
+        .iter()
+        .map(|row| ImportFile {
+            file_id: row.get("file_id"),
+            filename: row.get("filename"),
+            job_id: row.get("job_id"),
+            created_at_ms: row.get("created_at_ms"),
+            state: row.get("state"),
+            outcome: row.get("outcome"),
+            error_code: row.get("error_code"),
+            size_bytes: row.get("size_bytes"),
+            received_at_ms: row.get("received_at_ms"),
+            listens: row.get("listens"),
+            added: row.get("added"),
+            duplicates: row.get("duplicates"),
+            invalid: row.get("invalid"),
+            skipped: row.get("skipped"),
+        })
+        .collect())
 }
 
 pub async fn delete_file(

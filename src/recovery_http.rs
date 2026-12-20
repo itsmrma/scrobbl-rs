@@ -301,7 +301,7 @@ async fn wipe(state: &AppState) -> Result<()> {
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    // A new generation invalidates cached API copies and the Ask projection.
+    // A new generation invalidates cached API copies.
     state.storage.rotate_generation().await.map_err(failure)?;
     Ok(())
 }

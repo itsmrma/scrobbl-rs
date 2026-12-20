@@ -182,38 +182,17 @@ test("gui polish fixes: registration match, account menu, app storage, ai downlo
     .getByRole("link", { name: "Application settings", exact: true })
     .click();
   await expect(page.getByText("Listens & catalog data")).toBeVisible();
-  await expect(page.getByText("AI models on disk")).toBeVisible();
+  await expect(page.getByText("AI models on disk")).toHaveCount(0);
   await expect(page.getByText("Total app data")).toBeVisible();
 
-  // 5. AI Settings: download enabled while AI off, no inline progress bar, speed & ETA rendered
-  await page.route("**/api/v1/ai/catalog", async (route) => {
-    const res = await route.fetch();
-    const json = await res.json();
-    if (json.models?.length) {
-      json.models[0].download_job = {
-        id: "job-1",
-        state: "running",
-        processed_bytes: 541 * 1024 * 1024,
-        expected_bytes: 1200 * 1024 * 1024,
-        bytes_per_second: 12 * 1024 * 1024,
-        eta_seconds: 55,
-        cancel_requested: false,
-        error_code: null,
-      };
-    }
-    await route.fulfill({ status: 200, json });
-  });
-  await page.goto("/settings/ai");
-  await expect(page.locator(".ai-inline-progress")).toHaveCount(0);
-  await expect(page.locator(".ai-progress-head")).toContainText("12.0 MB/s");
-  await expect(page.locator(".ai-progress-head")).toContainText("55s left");
-  const secondaryDownload = page
-    .getByRole("button", { name: "Download", exact: true })
-    .first();
-  if (await secondaryDownload.count()) {
-    await expect(secondaryDownload).toBeEnabled();
-  }
-  await page.unroute("**/api/v1/ai/catalog");
+  // 5. MCP Settings: renders privacy-gated MCP server controls cleanly
+  await page.goto("/settings/mcp");
+  await expect(
+    page.getByRole("heading", { name: "MCP server", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Enable MCP server" }),
+  ).toBeVisible();
 
   // 6. Debounced auto-search shows results directly, without a suggestion menu
   await page.goto("/search");

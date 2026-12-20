@@ -347,6 +347,37 @@ pub async fn password(
     Ok(Json(json!({"saved":true})))
 }
 
+fn directory_size(root: &std::path::Path) -> u64 {
+    let Ok(meta) = std::fs::symlink_metadata(root) else {
+        return 0;
+    };
+    if meta.file_type().is_symlink() {
+        return 0;
+    }
+    if meta.is_file() {
+        return meta.len();
+    }
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return 0;
+    };
+    let mut total = 0u64;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(entry_meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if entry_meta.file_type().is_symlink() {
+            continue;
+        }
+        if entry_meta.is_file() {
+            total = total.saturating_add(entry_meta.len());
+        } else if entry_meta.is_dir() {
+            total = total.saturating_add(directory_size(&path));
+        }
+    }
+    total
+}
+
 /// What the Application settings page shows about this instance.
 pub async fn application(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<Value>> {
     auth::session(&state, &headers).await?;
@@ -379,17 +410,10 @@ pub async fn application(State(state): State<AppState>, headers: HeaderMap) -> R
     .fetch_one(&state.read_db)
     .await?;
     let listens_bytes = archive_bytes.saturating_sub(artwork_bytes);
-    let models_bytes = match crate::ai::models::root(&state).await {
-        Ok(root) => crate::ai::models::directory_size(&root),
-        Err(_) => 0,
-    };
-    let backups_bytes = crate::ai::models::directory_size(&state.storage.directory.join("backups"));
-    let projection_bytes = crate::ask::projection::size_bytes(&state.storage.directory);
+    let backups_bytes = directory_size(&state.storage.directory.join("backups"));
     let total_storage_bytes = u64::try_from(archive_bytes)
         .unwrap_or(0)
-        .saturating_add(models_bytes)
-        .saturating_add(backups_bytes)
-        .saturating_add(projection_bytes);
+        .saturating_add(backups_bytes);
     Ok(Json(json!({
         "boot_id": state.application.boot_id,
         "version": env!("CARGO_PKG_VERSION"),
@@ -399,9 +423,7 @@ pub async fn application(State(state): State<AppState>, headers: HeaderMap) -> R
         "archive_bytes": archive_bytes,
         "artwork_bytes": artwork_bytes,
         "listens_bytes": listens_bytes,
-        "models_bytes": models_bytes,
         "backups_bytes": backups_bytes,
-        "projection_bytes": projection_bytes,
         "total_storage_bytes": total_storage_bytes,
         "listens": listens,
         "tracks": tracks,

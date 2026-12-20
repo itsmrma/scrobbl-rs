@@ -344,7 +344,7 @@ test("Slice 3: Cover native button + lightbox, rating stars group, Overview cata
   await expect(lightbox).toBeVisible();
 });
 
-test("Slice 4: duplicate tooltip Escape & full text, Ask SQL regions/caption/scalar", async ({
+test("Slice 4: duplicate tooltip Escape & full text", async ({
   page,
 }) => {
   await login(page, "/dashboard");
@@ -423,99 +423,4 @@ test("Slice 4: duplicate tooltip Escape & full text, Ask SQL regions/caption/sca
   await expect(tooltip).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(tooltip).toBeHidden();
-
-  // Ask SQL: scalar <p> has no aria-label; table wrapper has role="region" + name & <caption>; chart has role="region"
-  await page.route("**/api/v1/ask/status", (route) =>
-    route.fulfill({
-      status: 200,
-      json: {
-        enabled: true,
-        provider: "local",
-        active_model: "qwen",
-        custom_model_path: null,
-        openai_model: null,
-        runtime_available: true,
-        model_ready: true,
-        model_loading: false,
-      },
-    }),
-  );
-
-  let askMode = "scalar";
-  await page.route("**/api/v1/ask", (route) => {
-    if (askMode === "scalar") {
-      return route.fulfill({
-        status: 200,
-        json: {
-          status: "ok",
-          question: "How many plays?",
-          message: null,
-          runtime_available: true,
-          sql: {
-            sql: "SELECT COUNT(*) AS plays FROM listens",
-            title: "Total plays",
-            computed: "Count of plays.",
-            answer_kind: "value",
-            columns: [{ name: "plays", format: "integer" }],
-            rows: [[42]],
-            cell_links: [[null]],
-            truncated: false,
-            as_of_ms: Date.now(),
-            history_href: null,
-          },
-        },
-      });
-    }
-    return route.fulfill({
-      status: 200,
-      json: {
-        status: "ok",
-        question: "Top artists?",
-        message: null,
-        runtime_available: true,
-        sql: {
-          sql: "SELECT artist_name, COUNT(*) AS plays FROM listens GROUP BY artist_name",
-          title: "Top artists",
-          computed: "Top artists by plays.",
-          answer_kind: "ranking",
-          columns: [
-            { name: "artist_name", format: "text" },
-            { name: "plays", format: "integer" },
-          ],
-          rows: [
-            ["Dup Artist", 2],
-            ["Test Artist", 1],
-          ],
-          cell_links: [
-            [null, null],
-            [null, null],
-          ],
-          truncated: false,
-          as_of_ms: Date.now(),
-          history_href: null,
-        },
-      },
-    });
-  });
-
-  await page.goto("/ask");
-  await page
-    .getByLabel("Your question", { exact: true })
-    .fill("How many plays?");
-  await page.getByRole("button", { name: "Ask", exact: true }).click();
-  const scalarVal = page.locator(".ask-result-value");
-  await expect(scalarVal).toHaveText("42");
-  await expect(scalarVal).not.toHaveAttribute("aria-label");
-
-  askMode = "ranking";
-  await page.getByLabel("Your question", { exact: true }).fill("Top artists?");
-  await page.getByRole("button", { name: "Ask", exact: true }).click();
-  const chartScroll = page.locator(".chart-scroll");
-  await expect(chartScroll).toHaveAttribute("role", "region");
-  const tableWrap = page.locator(".ask-table-wrap");
-  await expect(tableWrap).toHaveAttribute("role", "region");
-  await expect(tableWrap).toHaveAttribute("aria-label", /.+/);
-  await expect(
-    tableWrap.locator("table > caption.visually-hidden"),
-  ).toHaveCount(1);
 });
