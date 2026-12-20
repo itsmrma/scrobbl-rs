@@ -244,7 +244,7 @@ pub async fn change(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    state.dashboard_cache.lock().await.clear();
+    state.clear_consultation_cache().await;
     Ok(Json(
         serde_json::json!({"saved":true,"group_id":new_id.unwrap_or(destination)}),
     ))

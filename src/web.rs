@@ -594,24 +594,28 @@ pub async fn dashboard(
     auth::session(&state, &headers).await?;
     let mut view = state.storage.read_view().await?;
     let preferences = crate::preferences::read(&mut view.transaction).await?;
-    // Absolute selections remain valid until archive identity/revision or preferences
-    // change. Relative periods depend on the clock and are always recalculated.
+    let now = auth::now_ms();
+    // Absolute selections remain valid until archive identity/revision or
+    // consultation-affecting preferences change. Relative periods share a 60s
+    // bucket and still invalidate immediately whenever archive revision increments.
     let cacheable = matches!(filters.period.as_deref().unwrap_or("all"), "all" | "custom")
         || filters.from.as_deref().is_some_and(|s| !s.is_empty())
         || filters.to.as_deref().is_some_and(|s| !s.is_empty());
-    let key = if cacheable {
-        let key = serde_json::to_string(&(&view.identity, &preferences, &filters))
-            .map_err(|_| AppError::Internal)?;
-        let cache = state.dashboard_cache.lock().await;
-        if let Some((_, value)) = cache.iter().find(|(stored, _)| stored == &key) {
-            return Ok(Json(
-                serde_json::from_value(value.clone()).map_err(|_| AppError::Internal)?,
-            ));
-        }
-        Some(key)
-    } else {
-        None
-    };
+    let time_bucket = (!cacheable).then_some(now / 60_000);
+    let key = AppState::consultation_cache_key(
+        "dashboard",
+        &view.identity,
+        &preferences,
+        &filters,
+        time_bucket,
+    );
+    if let Some(ref k) = key
+        && let Some(cached) = state
+            .cached_consultation_get::<crate::dto::Dashboard>(k)
+            .await
+    {
+        return Ok(Json(cached));
+    }
     let (need_totals, need_artists, need_albums, need_tracks, need_recent) =
         match filters.widgets.as_deref() {
             Some(w) => {
@@ -771,14 +775,7 @@ pub async fn dashboard(
         timezone: preferences.timezone,
     };
     if let Some(key) = key {
-        let value = serde_json::to_value(&response).map_err(|_| AppError::Internal)?;
-        let mut cache = state.dashboard_cache.lock().await;
-        if !cache.iter().any(|(stored, _)| stored == &key) {
-            if cache.len() == 16 {
-                cache.pop_front();
-            }
-            cache.push_back((key, value));
-        }
+        state.cached_consultation_put(key, &response).await;
     }
     Ok(Json(response))
 }

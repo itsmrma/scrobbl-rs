@@ -40,6 +40,8 @@ use sqlx::SqlitePool;
 use std::{collections::VecDeque, sync::Arc, time::Instant};
 use tokio::sync::Mutex;
 
+const CONSULTATION_CACHE_CAP: usize = 128;
+
 #[derive(Clone)]
 pub struct AppState {
     pub application: account::Application,
@@ -75,5 +77,67 @@ impl AppState {
             artwork_fetches: Arc::new(tokio::sync::Semaphore::new(8)),
             dashboard_cache: Default::default(),
         }
+    }
+
+    /// Build a revision-keyed consultation cache key using only preference fields
+    /// that affect consultation output (deliberately omitting `selected_period`,
+    /// `selected_from`, and `selected_to` so period persistence never invalidates cache).
+    pub(crate) fn consultation_cache_key<P: serde::Serialize>(
+        endpoint: &str,
+        identity: &consultation::Identity,
+        preferences: &dto::Preferences,
+        params: &P,
+        time_bucket: Option<i64>,
+    ) -> Option<String> {
+        serde_json::to_string(&(
+            endpoint,
+            identity,
+            (
+                &preferences.timezone,
+                preferences.week_start,
+                preferences.version,
+            ),
+            params,
+            time_bucket,
+        ))
+        .ok()
+    }
+
+    pub(crate) async fn cached_consultation_get<T: serde::de::DeserializeOwned>(
+        &self,
+        key: &str,
+    ) -> Option<T> {
+        let mut cache = self.dashboard_cache.lock().await;
+        let pos = cache.iter().position(|(stored, _)| stored == key)?;
+        let entry = cache.remove(pos)?;
+        let parsed = serde_json::from_value(entry.1.clone()).ok();
+        cache.push_back(entry);
+        parsed
+    }
+
+    pub(crate) async fn cached_consultation_put<T: serde::Serialize>(
+        &self,
+        key: String,
+        value: &T,
+    ) {
+        let Ok(json) = serde_json::to_value(value) else {
+            return;
+        };
+        let mut cache = self.dashboard_cache.lock().await;
+        if let Some(pos) = cache.iter().position(|(stored, _)| stored == &key) {
+            cache.remove(pos);
+        } else if cache.len() >= CONSULTATION_CACHE_CAP {
+            cache.pop_front();
+        }
+        cache.push_back((key, json));
+    }
+
+    pub(crate) async fn clear_consultation_cache(&self) {
+        self.dashboard_cache.lock().await.clear();
+    }
+
+    #[doc(hidden)]
+    pub async fn consultation_cache_len(&self) -> usize {
+        self.dashboard_cache.lock().await.len()
     }
 }

@@ -3055,4 +3055,162 @@ test.describe("consultation", () => {
     await artistAlbumLink.click();
     await expect(page).toHaveURL(/\/music\/albums\//);
   });
+
+  test("Overview and music pages coordinate dimming and reveal while keeping pinned and All-time widgets bright", async ({
+    archive: { page },
+  }) => {
+    await page.goto("/dashboard?period=all");
+    await expect(page.locator("#total-listens")).toHaveText("135");
+
+    // Add listening_milestones and pin activity_chart to 7d
+    await page.getByRole("button", { name: "Customize" }).click();
+    const chartWidget = page.locator(
+      ".dashboard-widget[data-widget-type='activity_chart']",
+    );
+    await chooseOption(
+      chartWidget.getByRole("combobox", { name: "Widget period" }),
+      "7d",
+    );
+    await page.getByRole("button", { name: "Add widget" }).click();
+    await page
+      .locator(".catalog-item-card", { hasText: "Listening milestones" })
+      .getByRole("button", { name: /Add/i })
+      .click();
+    await page.getByRole("button", { name: "Save layout" }).click();
+    const milestonesWidget = page.locator(
+      ".dashboard-widget[data-widget-type='listening_milestones']",
+    );
+    await expect(milestonesWidget.locator(".milestones-grid")).toBeVisible();
+
+    let milestoneRequests = 0;
+    let releasePatterns;
+    const patternsGate = new Promise((resolve) => {
+      releasePatterns = resolve;
+    });
+    await page.route("**/api/v1/consultation/milestones*", async (route) => {
+      milestoneRequests++;
+      await route.continue();
+    });
+    await page.route("**/api/v1/consultation/patterns*", async (route) => {
+      if (route.request().url().includes("period=month")) {
+        await patternsGate;
+      }
+      await route.continue();
+    });
+
+    const totalsWidget = page.locator(
+      ".dashboard-widget[data-widget-type='totals']",
+    );
+    const patternsWidget = page.locator(
+      ".dashboard-widget[data-widget-type='listening_patterns']",
+    );
+
+    const dashResolved = page.waitForResponse(
+      (res) =>
+        res.url().includes("/api/dashboard") &&
+        res.url().includes("period=month"),
+    );
+    await chooseOption(page.getByLabel("Period", { exact: true }), "month");
+    await dashResolved;
+
+    // Even after /api/dashboard resolves, totals MUST remain dimmed until patterns finishes.
+    await expect(totalsWidget).toHaveAttribute("data-refreshing", "true");
+    await expect(patternsWidget).toHaveAttribute("data-refreshing", "true");
+    const totalsDimmed = await totalsWidget.evaluate((el) =>
+      parseFloat(getComputedStyle(el).opacity),
+    );
+    expect(totalsDimmed).toBeLessThan(1);
+
+    // Pinned periodOverride and All-time milestones stay bright and do not refetch.
+    await expect(chartWidget).not.toHaveAttribute("data-refreshing", "true");
+    await expect(milestonesWidget).not.toHaveAttribute(
+      "data-refreshing",
+      "true",
+    );
+    expect(milestoneRequests).toBe(0);
+
+    releasePatterns();
+    await expect(totalsWidget).not.toHaveAttribute("data-refreshing", "true");
+    await expect(patternsWidget).not.toHaveAttribute("data-refreshing", "true");
+    await page.unroute("**/api/v1/consultation/patterns*");
+    await page.unroute("**/api/v1/consultation/milestones*");
+
+    // Verify MusicPage coordinates .music-rank and totals with a slow widget.
+    await page.goto("/rankings/artists?period=all");
+    await page.locator(".rank-name a.music-item-link").first().click();
+    const artistTotals = page.locator(
+      ".dashboard-widget[data-widget-type='totals']",
+    );
+    const artistRank = page.locator(".music-rank");
+    await expect(artistTotals).toBeVisible();
+
+    let releaseArtistPatterns;
+    const artistPatternsGate = new Promise((resolve) => {
+      releaseArtistPatterns = resolve;
+    });
+    await page.route("**/api/v1/consultation/patterns*", async (route) => {
+      if (route.request().url().includes("period=year")) {
+        await artistPatternsGate;
+      }
+      await route.continue();
+    });
+
+    const musicResolved = page.waitForResponse(
+      (res) =>
+        res.url().includes("/api/v1/consultation/music/artists/") &&
+        res.url().includes("period=year"),
+    );
+    await chooseOption(page.getByLabel("Period", { exact: true }), "year");
+    await musicResolved;
+
+    await expect(artistRank).toHaveAttribute("data-refreshing", "true");
+    await expect(artistTotals).toHaveAttribute("data-refreshing", "true");
+
+    releaseArtistPatterns();
+    await expect(artistRank).not.toHaveAttribute("data-refreshing", "true");
+    await expect(artistTotals).not.toHaveAttribute("data-refreshing", "true");
+    await page.unroute("**/api/v1/consultation/patterns*");
+  });
+
+  test("rapid period switching ignores stale out-of-order preferences/period responses", async ({
+    archive: { page },
+  }) => {
+    await page.goto("/dashboard?period=all");
+    await expect(page.locator("#total-listens")).toHaveText("135");
+
+    let releaseFirstPersist;
+    const firstPersistGate = new Promise((resolve) => {
+      releaseFirstPersist = resolve;
+    });
+    let persistCount = 0;
+    await page.route("**/api/v1/preferences/period", async (route) => {
+      persistCount++;
+      if (persistCount === 1) {
+        await firstPersistGate;
+      }
+      await route.continue();
+    });
+
+    await chooseOption(page.getByLabel("Period", { exact: true }), "week");
+    const secondPersistDone = page.waitForResponse(
+      (res) =>
+        res.url().includes("/api/v1/preferences/period") &&
+        res.request().postData()?.includes('"month"'),
+    );
+    await chooseOption(page.getByLabel("Period", { exact: true }), "month");
+    await secondPersistDone;
+
+    // Release the stale first response ("week") after "month" already succeeded.
+    releaseFirstPersist();
+    await page.waitForTimeout(150);
+
+    await expect(page.getByLabel("Period", { exact: true })).toContainText(
+      /This month|Month/i,
+    );
+    const stored = await page.evaluate(() =>
+      JSON.parse(localStorage.getItem("scrobbl:selected-period") || "null"),
+    );
+    expect(stored?.period).toBe("month");
+    await page.unroute("**/api/v1/preferences/period");
+  });
 });

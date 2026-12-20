@@ -7,13 +7,15 @@ Product decisions remain in the issue's linked contracts; this document describe
 
 `storage::open` owns the OS file lock for a data directory. Keep the returned `Storage` alive;
 drain requests and workers before `Storage::close`. A second process is rejected, including after
-resolving a directory alias. SQLite uses a single writer, four read-only connections, foreign keys,
-WAL and FULL synchronous durability. The writer page cache is capped at 128 MiB;
-readers and private storage use 8 MiB per connection. The archive writer requests a
-checkpoint after about 64 MiB of WAL (16,384 pages at the usual 4 KiB page size).
+resolving a directory alias. SQLite uses a single writer, up to eight read-only connections (with two warm idle readers),
+foreign keys, WAL and FULL synchronous durability. The writer page cache is capped at 32 MiB with
+a 256 MiB mmap; readers use 16 MiB per connection with a shared 256 MiB mmap and in-memory
+`temp_store`, while private storage uses 2 MiB. The archive writer requests a checkpoint after
+about 4 MiB of WAL (1,000 pages at the usual 4 KiB page size) with an 8 MiB journal size limit.
 This threshold is not a hard WAL disk limit; active readers can postpone checkpointing.
-The private database has
-its own single connection. The pool sizes are ceilings, not eagerly opened connections.
+The private database has its own single connection. Periodic maintenance checkpoints and runs
+`PRAGMA optimize` without evicting warm reader page caches; explicit `shrink_memory` runs only
+after bulk imports and recovery.
 
 Use local storage on the machine running the process. SMB/NFS storage is unsupported for the
 active database ([SQLite WAL restrictions](https://www.sqlite.org/wal.html)). Deployment must

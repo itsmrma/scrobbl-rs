@@ -3921,3 +3921,192 @@ async fn overview_global_listening_calendar_and_milestones() {
     assert_eq!(ms["first_listen"]["track_title"], "Overview Track 1");
     assert_eq!(ms["last_listen"]["track_title"], "Overview Track 1");
 }
+
+#[tokio::test]
+async fn consultation_cache_survives_selected_period_and_invalidates_on_edits() {
+    let (_dir, state, token) = setup().await;
+    let csrf = "test-csrf";
+
+    save(
+        &state.storage,
+        &[Event {
+            source: "spotify_import",
+            source_key: "cache-ev-1".into(),
+            source_timestamp_ms: 1_719_835_200_000,
+            played_at_ms: 1_719_835_200_000,
+            listened_ms: Some(180_000),
+            duration_kind: DurationKind::Actual,
+            counted: true,
+            track: parse_track(&json!({
+                "uri": "spotify:track:0000000000000000000091",
+                "type": "track",
+                "name": "Original Track Name",
+                "duration_ms": 180_000,
+                "album": { "id": "cache-alb-1", "name": "Cache Album", "images": [] },
+                "artists": [{ "id": "cache-art-1", "name": "Cache Artist" }]
+            }))
+            .unwrap(),
+            raw: json!({}),
+        }],
+    )
+    .await;
+
+    // Prime consultation caches across multiple endpoints.
+    let (status, dash1) = get(&state, &token, "/api/dashboard?period=all").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(dash1["totals"]["listens"], 1);
+    let (status, patterns1) = get(&state, &token, "/api/v1/consultation/patterns?period=all").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(patterns1["total"], 1);
+
+    let (status, rated_empty) = get(&state, &token, "/api/v1/top-rated").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(rated_empty["artists"].as_array().unwrap().len(), 0);
+
+    // Changing only selected_period must NOT evict cached consultation entries.
+    let cache_len_before = state.consultation_cache_len().await;
+    assert!(cache_len_before >= 3);
+    let (status, _) = post(
+        &state,
+        Some(&token),
+        Some(csrf),
+        "/api/v1/preferences/period",
+        json!({ "period": "month", "from": null, "to": null }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let cache_len_after = state.consultation_cache_len().await;
+    assert!(cache_len_after >= cache_len_before);
+    // Re-requesting /api/dashboard?period=all must reuse the exact same cache entry count.
+    let (status, dash2) = get(&state, &token, "/api/dashboard?period=all").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(dash2["totals"]["listens"], 1);
+    assert_eq!(state.consultation_cache_len().await, cache_len_after);
+
+    // Editing an entity (e.g. rating) must clear the consultation cache so top-rated updates.
+    let artist_id: String = sqlx::query_scalar("SELECT id FROM artists LIMIT 1")
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+    let (status, _) = post(
+        &state,
+        Some(&token),
+        Some(csrf),
+        &format!("/api/v1/library/artists/{artist_id}"),
+        json!({ "name": "Renamed Cache Artist", "rating": 4.5 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(state.consultation_cache_len().await, 0);
+
+    let (status, rated_after) = get(&state, &token, "/api/v1/top-rated").await;
+    assert_eq!(status, StatusCode::OK);
+    let rated_artists = rated_after["artists"].as_array().unwrap();
+    assert_eq!(rated_artists.len(), 1);
+    assert_eq!(rated_artists[0]["name"], "Renamed Cache Artist");
+    assert_eq!(rated_artists[0]["rating"], 4.5);
+}
+
+#[tokio::test]
+async fn listening_patterns_handles_empty_single_and_conflicting_contexts() {
+    let (_dir, state, token) = setup().await;
+    let base_ts = 1_719_835_200_000i64; // 2024-07-01T12:00:00Z (Monday)
+
+    save(
+        &state.storage,
+        &[
+            // 1. Empty context (non-spotify_import / empty JSON object)
+            Event {
+                source: "spotify_recent",
+                source_key: "pat-empty".into(),
+                source_timestamp_ms: base_ts,
+                played_at_ms: base_ts,
+                listened_ms: Some(120_000),
+                duration_kind: DurationKind::Estimated,
+                counted: true,
+                track: parse_track(&json!({
+                    "uri": "spotify:track:0000000000000000000092",
+                    "type": "track",
+                    "name": "Pattern Track 1",
+                    "duration_ms": 120_000,
+                    "album": { "id": "pat-alb", "name": "Pattern Album", "images": [] },
+                    "artists": [{ "id": "pat-art", "name": "Pattern Artist" }]
+                }))
+                .unwrap(),
+                raw: json!({}),
+            },
+            // 2. Single rich Spotify export context
+            Event {
+                source: "spotify_import",
+                source_key: "pat-single".into(),
+                source_timestamp_ms: base_ts + 3_600_000,
+                played_at_ms: base_ts + 3_600_000,
+                listened_ms: Some(180_000),
+                duration_kind: DurationKind::Actual,
+                counted: true,
+                track: parse_track(&json!({
+                    "uri": "spotify:track:0000000000000000000093",
+                    "type": "track",
+                    "name": "Pattern Track 2",
+                    "duration_ms": 180_000,
+                    "album": { "id": "pat-alb", "name": "Pattern Album", "images": [] },
+                    "artists": [{ "id": "pat-art", "name": "Pattern Artist" }]
+                }))
+                .unwrap(),
+                raw: json!({
+                    "platform": "iOS",
+                    "conn_country": "IT",
+                    "shuffle": true,
+                    "skipped": false,
+                    "offline": true,
+                    "reason_start": "clickrow",
+                    "reason_end": "trackdone"
+                }),
+            },
+        ],
+    )
+    .await;
+
+    // Insert a second conflicting observation variant on the second listen.
+    let listen_id: String = sqlx::query_scalar("SELECT id FROM listens WHERE played_at_ms = ?")
+        .bind(base_ts + 3_600_000)
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+    let (obs_id, payload_id): (String, i64) = sqlx::query_as(
+        "SELECT id, payload_id FROM observations WHERE listen_id = ? AND source = 'spotify_import' LIMIT 1",
+    )
+    .bind(&listen_id)
+    .fetch_one(&state.db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO observation_variants(id, observation_id, fingerprint, payload_id, played_at_ms, listened_ms, duration_kind, counted, policy_version, context_json) VALUES(?,?,?,?,?,?,?,?,1,?)",
+    )
+    .bind(scrobbl_rs::db::new_id())
+    .bind(&obs_id)
+    .bind("pat-conflict-fp")
+    .bind(payload_id)
+    .bind(base_ts + 3_600_000)
+    .bind(180_000i64)
+    .bind("actual")
+    .bind(true)
+    .bind(json!({"platform": "Android", "conn_country": "IT", "shuffle": false}).to_string())
+    .execute(&state.db)
+    .await
+    .unwrap();
+
+    let (status, patterns) = get(&state, &token, "/api/v1/consultation/patterns?period=all").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(patterns["total"], 2);
+    assert_eq!(patterns["coverage"]["devices"]["unknown"], 1);
+    assert_eq!(patterns["coverage"]["devices"]["conflicting"], 1);
+    assert_eq!(patterns["coverage"]["devices"]["known"], 0);
+    assert_eq!(patterns["coverage"]["countries"]["known"], 1);
+    assert_eq!(patterns["coverage"]["countries"]["unknown"], 1);
+    assert_eq!(patterns["coverage"]["shuffle"]["conflicting"], 1);
+    assert_eq!(patterns["coverage"]["offline"]["known"], 1);
+    assert_eq!(patterns["series"]["hours"].as_array().unwrap().len(), 24);
+    assert_eq!(patterns["series"]["weekdays"].as_array().unwrap().len(), 7);
+}

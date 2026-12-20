@@ -32,7 +32,7 @@ export function ListeningPatterns({
   const [inspected, setInspected] = useState<string | null>(null);
   const entityScope = entityScopeKey(params);
   const result = useLoad(
-    () => api.listeningPatterns(params),
+    (signal) => api.listeningPatterns(params, signal),
     `patterns:${params}:${version}`,
     !hasIncompleteCustomPeriod(params),
     undefined,
@@ -195,7 +195,7 @@ export function ListeningPatternsWidget({
   const [inspected, setInspected] = useState<string | null>(null);
   const entityScope = entityScopeKey(params);
   const result = useLoad(
-    () => api.listeningPatterns(params),
+    (signal) => api.listeningPatterns(params, signal),
     `patterns:${params}:${version}`,
     !hasIncompleteCustomPeriod(params),
     undefined,

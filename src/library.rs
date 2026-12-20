@@ -223,7 +223,7 @@ pub(crate) async fn edit_entity(state: &AppState, kind: &str, id: &str, form: Ed
         .collect();
     db::publish(&mut tx, &ids).await?;
     tx.commit().await?;
-    state.dashboard_cache.lock().await.clear();
+    state.clear_consultation_cache().await;
     Ok(())
 }
 
@@ -334,6 +334,7 @@ pub async fn upload_image(
     }
     exists(&state, &kind, &id).await?;
     save_image(&state, &kind, &id, "custom", &data, None).await?;
+    state.clear_consultation_cache().await;
     Ok(Json(serde_json::json!({"saved":true})))
 }
 #[derive(Deserialize)]
@@ -382,6 +383,7 @@ pub async fn image_url(
             .execute(&state.db)
             .await?;
     }
+    state.clear_consultation_cache().await;
     Ok(Json(serde_json::json!({"saved":true})))
 }
 
