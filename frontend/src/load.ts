@@ -25,7 +25,7 @@ function previous<T>(key: string): T | null {
   return entry.data as T;
 }
 export function useLoad<T>(
-  load: () => Promise<T>,
+  load: (signal: AbortSignal) => Promise<T>,
   key: string,
   enabled = true,
   interval?: number,
@@ -37,14 +37,13 @@ export function useLoad<T>(
     remember ? previous<T>(key) : null,
   );
   const [error, setError] = useState("");
-  const [loadedKey, setLoadedKey] = useState<string | null>(() =>
-    remember && previous<T>(key) !== null ? key : null,
-  );
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [fetching, setFetching] = useState<boolean>(enabled);
   const dataKey = useRef<string | null>(key);
   const scopeKey = useRef<string | null>(keepScope);
   const loadRef = useRef(load);
   loadRef.current = load;
+  const requestSeq = useRef(0);
   const refreshRef = useRef<(showLoading: boolean) => Promise<void>>(
     async () => {},
   );
@@ -60,8 +59,10 @@ export function useLoad<T>(
     if (dataKey.current !== key) {
       const cached = remember ? previous<T>(key) : null;
       if (cached !== null) {
-        setData(cached);
-        setLoadedKey(key);
+        if (!sameScope) {
+          setData(cached);
+        }
+        setLoadedKey(null);
       } else if (!sameScope) {
         setData(null);
         setLoadedKey(null);
@@ -74,6 +75,7 @@ export function useLoad<T>(
       busy = false,
       refreshAgain = false,
       revision = 0;
+    const controller = new AbortController();
     const refresh = async (showLoading: boolean) => {
       if (showLoading && active) {
         setFetching(true);
@@ -85,10 +87,16 @@ export function useLoad<T>(
       busy = true;
       const startedAtRevision = revision;
       const startedAtGeneration = cacheGeneration;
+      const seq = ++requestSeq.current;
       let chained = false;
       try {
-        const result = await loadRef.current();
-        if (active && startedAtRevision === revision) {
+        const result = await loadRef.current(controller.signal);
+        if (
+          active &&
+          !controller.signal.aborted &&
+          seq === requestSeq.current &&
+          startedAtRevision === revision
+        ) {
           if (remember && startedAtGeneration === cacheGeneration) {
             remembered.delete(key);
             remembered.set(key, { data: result, at: Date.now() });
@@ -100,17 +108,32 @@ export function useLoad<T>(
           setError("");
         }
       } catch (e) {
-        if (active && startedAtRevision === revision) {
+        if (
+          controller.signal.aborted ||
+          (e instanceof DOMException && e.name === "AbortError")
+        ) {
+          return;
+        }
+        if (
+          active &&
+          seq === requestSeq.current &&
+          startedAtRevision === revision
+        ) {
           setError(String(e instanceof Error ? e.message : e));
           setLoadedKey(key);
         }
       } finally {
         busy = false;
-        if (active && refreshAgain) {
+        if (active && !controller.signal.aborted && refreshAgain) {
           refreshAgain = false;
           chained = true;
           void refresh(true);
-        } else if (active && !chained) {
+        } else if (
+          active &&
+          !controller.signal.aborted &&
+          seq === requestSeq.current &&
+          !chained
+        ) {
           setFetching(false);
         }
       }
@@ -130,6 +153,7 @@ export function useLoad<T>(
     if (remember) window.addEventListener("read-data-changed", invalidate);
     return () => {
       active = false;
+      controller.abort();
       refreshRef.current = async () => {};
       document.removeEventListener("visibilitychange", wake);
       window.removeEventListener("read-data-changed", invalidate);
@@ -150,14 +174,46 @@ export function useLoad<T>(
     data:
       dataKey.current === key
         ? data
-        : cached !== null
-          ? cached
-          : sameScope
-            ? data
+        : sameScope
+          ? data
+          : cached !== null
+            ? cached
             : null,
     error,
     loading: enabled && (fetching || loadedKey !== key),
   };
+}
+
+/**
+ * Coordinates a refresh wave across participating widgets so every element
+ * that joins the wave stays dimmed until all participants finish, then all
+ * return to full visibility in the same render frame. Participants that never
+ * entered the wave (such as pinned periodOverride or All-time widgets) stay
+ * bright throughout.
+ */
+export function useCoordinatedRefresh(
+  selfRefreshingById: Record<string, boolean>,
+): Record<string, boolean> {
+  const heldRef = useRef<Set<string>>(new Set());
+  const keys = Object.keys(selfRefreshingById);
+  const keySet = new Set(keys);
+  for (const id of Array.from(heldRef.current)) {
+    if (!keySet.has(id)) heldRef.current.delete(id);
+  }
+  const anyActive = keys.some((id) => Boolean(selfRefreshingById[id]));
+  const result: Record<string, boolean> = {};
+  if (anyActive) {
+    for (const id of keys) {
+      if (selfRefreshingById[id]) heldRef.current.add(id);
+      result[id] = Boolean(selfRefreshingById[id] || heldRef.current.has(id));
+    }
+  } else {
+    heldRef.current.clear();
+    for (const id of keys) {
+      result[id] = false;
+    }
+  }
+  return result;
 }
 
 const WidgetRefreshingContext = createContext<((busy: boolean) => void) | null>(

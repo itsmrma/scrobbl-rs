@@ -200,6 +200,16 @@ pub async fn ranking_page(
         page_size: size,
     })
 }
+fn is_clock_independent(filters: &Filters) -> bool {
+    matches!(filters.period.as_deref().unwrap_or("all"), "all" | "custom")
+        || filters.from.as_deref().is_some_and(|s| !s.is_empty())
+        || filters.to.as_deref().is_some_and(|s| !s.is_empty())
+}
+
+fn cache_time_bucket(filters: &Filters, now: i64) -> Option<i64> {
+    (!is_clock_independent(filters)).then_some(now / 60_000)
+}
+
 pub async fn music(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -208,9 +218,25 @@ pub async fn music(
 ) -> Result<Json<MusicPage>> {
     auth::session(&state, &headers).await?;
     let mut view = state.storage.read_view().await?;
-    Ok(Json(
-        music_in(&mut view.transaction, &kind, &id, filters).await?,
-    ))
+    let preferences = crate::preferences::read(&mut view.transaction).await?;
+    let now = auth::now_ms();
+    let key = AppState::consultation_cache_key(
+        "music",
+        &view.identity,
+        &preferences,
+        &(&kind, &id, &filters),
+        cache_time_bucket(&filters, now),
+    );
+    if let Some(ref k) = key
+        && let Some(cached) = state.cached_consultation_get::<MusicPage>(k).await
+    {
+        return Ok(Json(cached));
+    }
+    let result = music_in(&mut view.transaction, &kind, &id, filters).await?;
+    if let Some(k) = key {
+        state.cached_consultation_put(k, &result).await;
+    }
+    Ok(Json(result))
 }
 
 pub(crate) async fn music_in(
@@ -325,9 +351,25 @@ pub async fn activity(
 ) -> Result<Json<ActivityChart>> {
     auth::session(&state, &headers).await?;
     let mut view = state.storage.read_view().await?;
-    Ok(Json(
-        activity_chart(&mut view.transaction, &filters, auth::now_ms()).await?,
-    ))
+    let preferences = crate::preferences::read(&mut view.transaction).await?;
+    let now = auth::now_ms();
+    let key = AppState::consultation_cache_key(
+        "activity",
+        &view.identity,
+        &preferences,
+        &filters,
+        cache_time_bucket(&filters, now),
+    );
+    if let Some(ref k) = key
+        && let Some(cached) = state.cached_consultation_get::<ActivityChart>(k).await
+    {
+        return Ok(Json(cached));
+    }
+    let result = activity_chart(&mut view.transaction, &filters, now).await?;
+    if let Some(k) = key {
+        state.cached_consultation_put(k, &result).await;
+    }
+    Ok(Json(result))
 }
 pub async fn discovery_ratio(
     State(state): State<AppState>,
@@ -342,9 +384,25 @@ pub async fn discovery_ratio(
         ));
     }
     let mut view = state.storage.read_view().await?;
-    Ok(Json(
-        discovery_ratio_calc(&mut view.transaction, &filters, auth::now_ms()).await?,
-    ))
+    let preferences = crate::preferences::read(&mut view.transaction).await?;
+    let now = auth::now_ms();
+    let key = AppState::consultation_cache_key(
+        "discovery_ratio",
+        &view.identity,
+        &preferences,
+        &filters,
+        cache_time_bucket(&filters, now),
+    );
+    if let Some(ref k) = key
+        && let Some(cached) = state.cached_consultation_get::<DiscoveryRatio>(k).await
+    {
+        return Ok(Json(cached));
+    }
+    let result = discovery_ratio_calc(&mut view.transaction, &filters, now).await?;
+    if let Some(k) = key {
+        state.cached_consultation_put(k, &result).await;
+    }
+    Ok(Json(result))
 }
 
 pub async fn calendar(
@@ -355,9 +413,25 @@ pub async fn calendar(
     auth::session(&state, &headers).await?;
     filters.normalize_scope()?;
     let mut view = state.storage.read_view().await?;
-    Ok(Json(
-        listening_calendar(&mut view.transaction, &filters, auth::now_ms()).await?,
-    ))
+    let preferences = crate::preferences::read(&mut view.transaction).await?;
+    let now = auth::now_ms();
+    let key = AppState::consultation_cache_key(
+        "calendar",
+        &view.identity,
+        &preferences,
+        &filters,
+        cache_time_bucket(&filters, now),
+    );
+    if let Some(ref k) = key
+        && let Some(cached) = state.cached_consultation_get::<ListeningCalendar>(k).await
+    {
+        return Ok(Json(cached));
+    }
+    let result = listening_calendar(&mut view.transaction, &filters, now).await?;
+    if let Some(k) = key {
+        state.cached_consultation_put(k, &result).await;
+    }
+    Ok(Json(result))
 }
 
 pub async fn milestones(
@@ -368,9 +442,28 @@ pub async fn milestones(
     auth::session(&state, &headers).await?;
     filters.normalize_scope()?;
     let mut view = state.storage.read_view().await?;
-    Ok(Json(
-        listening_milestones(&mut view.transaction, &filters, auth::now_ms()).await?,
-    ))
+    let preferences = crate::preferences::read(&mut view.transaction).await?;
+    let now = auth::now_ms();
+    let normalized = all_time_filters(&filters);
+    let key = AppState::consultation_cache_key(
+        "milestones",
+        &view.identity,
+        &preferences,
+        &normalized,
+        None,
+    );
+    if let Some(ref k) = key
+        && let Some(cached) = state
+            .cached_consultation_get::<ListeningMilestones>(k)
+            .await
+    {
+        return Ok(Json(cached));
+    }
+    let result = listening_milestones(&mut view.transaction, &normalized, now).await?;
+    if let Some(k) = key {
+        state.cached_consultation_put(k, &result).await;
+    }
+    Ok(Json(result))
 }
 
 fn all_time_filters(filters: &Filters) -> Filters {
@@ -910,9 +1003,25 @@ pub async fn on_this_day(
 ) -> Result<Json<OnThisDay>> {
     auth::session(&state, &headers).await?;
     let mut view = state.storage.read_view().await?;
-    Ok(Json(
-        on_this_day_at(&mut view.transaction, auth::now_ms()).await?,
-    ))
+    let preferences = crate::preferences::read(&mut view.transaction).await?;
+    let now = auth::now_ms();
+    let key = AppState::consultation_cache_key(
+        "on_this_day",
+        &view.identity,
+        &preferences,
+        &(),
+        Some(now / 60_000),
+    );
+    if let Some(ref k) = key
+        && let Some(cached) = state.cached_consultation_get::<OnThisDay>(k).await
+    {
+        return Ok(Json(cached));
+    }
+    let result = on_this_day_at(&mut view.transaction, now).await?;
+    if let Some(k) = key {
+        state.cached_consultation_put(k, &result).await;
+    }
+    Ok(Json(result))
 }
 
 pub async fn on_this_day_at(conn: &mut SqliteConnection, now: i64) -> Result<OnThisDay> {
@@ -1074,7 +1183,19 @@ pub async fn top_rated(
 ) -> Result<Json<TopRated>> {
     auth::session(&state, &headers).await?;
     let mut view = state.storage.read_view().await?;
-    Ok(Json(top_rated_in(&mut view.transaction).await?))
+    let preferences = crate::preferences::read(&mut view.transaction).await?;
+    let key =
+        AppState::consultation_cache_key("top_rated", &view.identity, &preferences, &(), None);
+    if let Some(ref k) = key
+        && let Some(cached) = state.cached_consultation_get::<TopRated>(k).await
+    {
+        return Ok(Json(cached));
+    }
+    let result = top_rated_in(&mut view.transaction).await?;
+    if let Some(k) = key {
+        state.cached_consultation_put(k, &result).await;
+    }
+    Ok(Json(result))
 }
 
 pub async fn top_rated_in(conn: &mut SqliteConnection) -> Result<TopRated> {
@@ -1208,9 +1329,25 @@ pub async fn period_comparison(
     auth::session(&state, &headers).await?;
     filters.normalize_scope()?;
     let mut view = state.storage.read_view().await?;
-    Ok(Json(
-        period_comparison_calc(&mut view.transaction, &filters, auth::now_ms()).await?,
-    ))
+    let preferences = crate::preferences::read(&mut view.transaction).await?;
+    let now = auth::now_ms();
+    let key = AppState::consultation_cache_key(
+        "period_comparison",
+        &view.identity,
+        &preferences,
+        &filters,
+        cache_time_bucket(&filters, now),
+    );
+    if let Some(ref k) = key
+        && let Some(cached) = state.cached_consultation_get::<PeriodComparison>(k).await
+    {
+        return Ok(Json(cached));
+    }
+    let result = period_comparison_calc(&mut view.transaction, &filters, now).await?;
+    if let Some(k) = key {
+        state.cached_consultation_put(k, &result).await;
+    }
+    Ok(Json(result))
 }
 
 fn comparison_delta(current: i64, previous: i64) -> PeriodComparisonDelta {

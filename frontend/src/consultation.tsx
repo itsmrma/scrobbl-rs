@@ -28,7 +28,12 @@ import type {
   PeriodComparisonDelta,
 } from "./generated";
 import { api } from "./api";
-import { useLoad, useReportRefreshing, WidgetRefreshingProvider } from "./load";
+import {
+  useCoordinatedRefresh,
+  useLoad,
+  useReportRefreshing,
+  WidgetRefreshingProvider,
+} from "./load";
 import { ListenList } from "./listens";
 import { Collage } from "./collage";
 import { ArtworkCredits } from "./image-credit";
@@ -691,14 +696,14 @@ function RankingsPanel({
   query.set("page_size", scrolling ? "100" : String(list.size));
   const entityScope = `${kind}:${entityScopeKey(params)}`;
   const result = useLoad(
-    async () => {
-      const first = await api.rankings(kind, query);
+    async (signal) => {
+      const first = await api.rankings(kind, query, signal);
       if (!scrolling) return first;
       const items = [...first.items];
       for (let page = 2; items.length < first.total; page++) {
         const next = new URLSearchParams(query);
         next.set("page", String(page));
-        const batch = await api.rankings(kind, next);
+        const batch = await api.rankings(kind, next, signal);
         if (!batch.items.length) break;
         items.push(...batch.items);
       }
@@ -984,7 +989,7 @@ function Chart({
   chartParams.delete("grain");
   const entityScope = entityScopeKey(chartParams);
   const result = useLoad(
-    () => api.chart(chartParams),
+    (signal) => api.chart(chartParams, signal),
     `chart:${chartParams}:${version}`,
     visible && !hasIncompleteCustomPeriod(chartParams),
     undefined,
@@ -1548,7 +1553,7 @@ export function RecentListensWidget({
   const isPreview =
     params.get("track") === "preview" || params.get("artist") === "preview";
   const fetched = useLoad(
-    () => api.history(historyParams!),
+    (signal) => api.history(historyParams!, signal),
     `recent-widget:${historyParams?.toString()}:${preferences.version}`,
     needsFetch && !isPreview,
     undefined,
@@ -1618,7 +1623,7 @@ export function ListeningCalendarWidget({
   const entityScope = entityScopeKey(queryParams);
   const isGlobal = isGlobalScope(queryParams);
   const result = useLoad(
-    () => api.calendar(queryParams),
+    (signal) => api.calendar(queryParams, signal),
     `calendar:${queryParams.toString()}:${version}`,
     !hasIncompleteCustomPeriod(queryParams),
     undefined,
@@ -1750,11 +1755,35 @@ export function ListeningMilestonesWidget({
   version: number;
 }) {
   const entityScope = entityScopeKey(params);
-  const isGlobal = isGlobalScope(params);
+  const milestoneParams = useMemo(() => {
+    const p = new URLSearchParams();
+    for (const key of [
+      "artist",
+      "album",
+      "track",
+      "kind",
+      "id",
+      "entity_type",
+      "entity_id",
+    ]) {
+      const val = params.get(key);
+      if (val) p.set(key, val);
+    }
+    return p;
+  }, [
+    params.get("artist"),
+    params.get("album"),
+    params.get("track"),
+    params.get("kind"),
+    params.get("id"),
+    params.get("entity_type"),
+    params.get("entity_id"),
+  ]);
+  const isGlobal = isGlobalScope(milestoneParams);
   const result = useLoad(
-    () => api.milestones(params),
-    `milestones:${params.toString()}:${version}`,
-    !hasIncompleteCustomPeriod(params),
+    (signal) => api.milestones(milestoneParams, signal),
+    `milestones:${milestoneParams.toString()}:${version}`,
+    true,
     undefined,
     true,
     `milestones:${entityScope}`,
@@ -1895,7 +1924,7 @@ export function DiscoveryRatioWidget({
 }) {
   const entityScope = entityScopeKey(params);
   const result = useLoad(
-    () => api.discoveryRatio(params),
+    (signal) => api.discoveryRatio(params, signal),
     `discovery-ratio:${params}:${version}`,
     !hasIncompleteCustomPeriod(params),
     undefined,
@@ -2039,7 +2068,7 @@ function formatMonthDay(monthDay: string): string {
 
 export function OnThisDayWidget({ version }: { version: number }) {
   const result = useLoad<OnThisDay>(
-    () => api.onThisDay(),
+    (signal) => api.onThisDay(signal),
     `on-this-day:${version}`,
     true,
     120_000,
@@ -2232,7 +2261,7 @@ function ComparisonDeltaBadge({
 export function TopRatedWidget({ version }: { version: number }) {
   const [kind, setKind] = useState<Kind>("artists");
   const result = useLoad<TopRated>(
-    () => api.topRated(),
+    (signal) => api.topRated(signal),
     `top-rated:${version}`,
     true,
     120_000,
@@ -2335,7 +2364,7 @@ export function PeriodComparisonWidget({
 }) {
   const entityScope = entityScopeKey(params);
   const result = useLoad<PeriodComparison>(
-    () => api.periodComparison(params),
+    (signal) => api.periodComparison(params, signal),
     `period-comparison:${params}:${version}`,
     !hasIncompleteCustomPeriod(params),
     undefined,
@@ -2523,7 +2552,7 @@ function OverriddenDashboardWidget({
   }, [widgetParams.toString(), widget.type]);
 
   const result = useLoad<Dashboard>(
-    () => api.dashboard(queryParams),
+    (signal) => api.dashboard(queryParams, signal),
     `dashboard-override:${widget.id}:${queryParams.toString()}:${preferences.version}`,
     visible && !hasIncompleteCustomPeriod(queryParams),
     (status?.sync_seconds || 120) * 1000,
@@ -3279,7 +3308,7 @@ function OverriddenArtistTotalsWidget({
 }) {
   const isPreview = id === "preview";
   const result = useLoad(
-    () => api.music(kind, id, widgetParams),
+    (signal) => api.music(kind, id, widgetParams, signal),
     `music-totals-override:${kind}:${id}:${widgetParams.toString()}`,
     !isPreview && !hasIncompleteCustomPeriod(widgetParams),
     undefined,
@@ -3388,7 +3417,7 @@ export function Overview({
   }, [params, requestedWidgets]);
 
   const result = useLoad<Dashboard>(
-    () => api.dashboard(dashboardParams),
+    (signal) => api.dashboard(dashboardParams, signal),
     `${dashboardParams}:${preferences.version}`,
     visible &&
       requestedWidgets.length > 0 &&
@@ -3405,6 +3434,24 @@ export function Overview({
       Boolean(prev[id]) === busy ? prev : { ...prev, [id]: busy },
     );
   }, []);
+
+  const selfRefreshingById: Record<string, boolean> = {};
+  for (const w of layoutEditor.layout.widgets) {
+    const isSharedWidget =
+      !w.periodOverride &&
+      [
+        "totals",
+        "unified_rankings",
+        "top_artists",
+        "top_albums",
+        "top_tracks",
+        "recent_listens",
+      ].includes(w.type);
+    selfRefreshingById[w.id] =
+      (isSharedWidget && result.loading && result.data !== null) ||
+      Boolean(refreshingIds[w.id]);
+  }
+  const coordinatedRefreshing = useCoordinatedRefresh(selfRefreshingById);
 
   const renderWidgetContent = (widget: WidgetConfig) => {
     const widgetParams = getWidgetParams(params, widget.periodOverride);
@@ -3633,19 +3680,7 @@ export function Overview({
           </span>
         )}
         {layoutEditor.layout.widgets.map((w, index) => {
-          const isSharedWidget =
-            !w.periodOverride &&
-            [
-              "totals",
-              "unified_rankings",
-              "top_artists",
-              "top_albums",
-              "top_tracks",
-              "recent_listens",
-            ].includes(w.type);
-          const isRefreshing =
-            (isSharedWidget && result.loading && result.data !== null) ||
-            Boolean(refreshingIds[w.id]);
+          const isRefreshing = Boolean(coordinatedRefreshing[w.id]);
           return (
             <div
               key={w.id}
@@ -4035,7 +4070,7 @@ export function HistoryPage({
     ? `embedded:${musicKind || ""}:${params.get("artist") || ""}:${params.get("album") || ""}:${params.get("track") || ""}`
     : "history-page";
   const result = useLoad<History>(
-    () => api.history(params),
+    (signal) => api.history(params, signal),
     `history:${params}:${preferences.version}`,
     visible && !hasIncompleteCustomPeriod(params),
     undefined,
@@ -4453,7 +4488,7 @@ export function MusicPage({
   }, []);
 
   const apiResult = useLoad(
-    () => api.music(kind, id, musicParams),
+    (signal) => api.music(kind, id, musicParams, signal),
     `music:${kind}:${id}:${musicParams}:${preferences.version}:${artVersion}`,
     !isPreview && !hasIncompleteCustomPeriod(musicParams),
     undefined,
@@ -4481,6 +4516,19 @@ export function MusicPage({
       Boolean(prev[widgetId]) === busy ? prev : { ...prev, [widgetId]: busy },
     );
   }, []);
+
+  const selfRefreshingById: Record<string, boolean> = {
+    __music_rank__: !isPreview && result.loading && result.data !== null,
+  };
+  for (const w of layoutEditor.layout.widgets) {
+    const isSharedWidget =
+      !w.periodOverride && w.type === "totals" && !isPreview;
+    selfRefreshingById[w.id] =
+      (isSharedWidget && result.loading && result.data !== null) ||
+      Boolean(refreshingIds[w.id]);
+  }
+  const coordinatedRefreshing = useCoordinatedRefresh(selfRefreshingById);
+  const rankRefreshing = Boolean(coordinatedRefreshing.__music_rank__);
 
   const headerSize: HeaderSize = layoutEditor.layout.headerSize ?? "medium";
   const introduction = useRef<HTMLDivElement>(null);
@@ -4733,9 +4781,9 @@ export function MusicPage({
                   )}
                 </Heading>
                 <p
-                  className={`music-rank${result.loading ? " is-refreshing" : ""}`}
-                  data-refreshing={result.loading ? "true" : undefined}
-                  aria-busy={result.loading ? "true" : undefined}
+                  className={`music-rank${rankRefreshing ? " is-refreshing" : ""}`}
+                  data-refreshing={rankRefreshing ? "true" : undefined}
+                  aria-busy={rankRefreshing ? "true" : undefined}
                   title={
                     result.data.rank !== null
                       ? `Position ${result.data.rank} by plays in this period`
@@ -4858,11 +4906,7 @@ export function MusicPage({
           </div>
         ) : (
           layoutEditor.layout.widgets.map((w, index) => {
-            const isSharedWidget =
-              !w.periodOverride && w.type === "totals" && !isPreview;
-            const isRefreshing =
-              (isSharedWidget && result.loading && result.data !== null) ||
-              Boolean(refreshingIds[w.id]);
+            const isRefreshing = Boolean(coordinatedRefreshing[w.id]);
             return (
               <div
                 key={w.id}

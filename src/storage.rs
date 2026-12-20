@@ -78,14 +78,7 @@ impl Storage {
             .execute(&self.writer)
             .await;
         let _ = sqlx::query("PRAGMA optimize").execute(&self.writer).await;
-        let _ = sqlx::query("PRAGMA shrink_memory")
-            .execute(&self.writer)
-            .await;
         let _ = sqlx::query("PRAGMA optimize").execute(&self.private).await;
-        let _ = sqlx::query("PRAGMA shrink_memory")
-            .execute(&self.private)
-            .await;
-        reclaim_memory();
     }
 }
 
@@ -172,7 +165,8 @@ pub async fn open(directory: &Path) -> anyhow::Result<Storage> {
     let writer = pool(
         options
             .clone()
-            .pragma("cache_size", "-16384")
+            .pragma("cache_size", "-32768")
+            .pragma("mmap_size", "268435456")
             .pragma("journal_size_limit", "8388608")
             .pragma("wal_autocheckpoint", "1000"),
         1,
@@ -222,7 +216,17 @@ pub async fn open(directory: &Path) -> anyhow::Result<Storage> {
         private.close().await;
         return Err(error);
     }
-    let readers = match reader_pool(options.read_only(true).pragma("query_only", "ON"), 4).await {
+    let readers = match reader_pool(
+        options
+            .read_only(true)
+            .pragma("query_only", "ON")
+            .pragma("cache_size", "-16384")
+            .pragma("mmap_size", "268435456")
+            .pragma("temp_store", "MEMORY"),
+        8,
+    )
+    .await
+    {
         Ok(pool) => pool,
         Err(error) => {
             writer.close().await;
@@ -304,8 +308,8 @@ async fn pool(options: SqliteConnectOptions, size: u32) -> anyhow::Result<Sqlite
 async fn reader_pool(options: SqliteConnectOptions, size: u32) -> anyhow::Result<SqlitePool> {
     Ok(SqlitePoolOptions::new()
         .max_connections(size)
-        .min_connections(0)
-        .idle_timeout(Duration::from_secs(300))
+        .min_connections(2)
+        .idle_timeout(Duration::from_secs(1800))
         .acquire_timeout(Duration::from_secs(120))
         .connect_with(options)
         .await?)

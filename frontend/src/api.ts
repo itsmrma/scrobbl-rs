@@ -295,8 +295,10 @@ export const api = {
   changePassword: (current_password: string, password: string) =>
     post("/api/v1/account/password", { current_password, password }),
   application: () => request<ApplicationInfo>("/api/v1/application"),
-  onThisDay: () => request<OnThisDay>("/api/v1/on-this-day"),
-  topRated: () => request<TopRated>("/api/v1/top-rated"),
+  onThisDay: (signal?: AbortSignal) =>
+    request<OnThisDay>("/api/v1/on-this-day", { signal }),
+  topRated: (signal?: AbortSignal) =>
+    request<TopRated>("/api/v1/top-rated", { signal }),
   updateStatus: (options?: RequestOptions) =>
     request<UpdateStatus>("/api/v1/application/update", {
       priority: "low",
@@ -305,7 +307,7 @@ export const api = {
   checkUpdate: () => post<UpdateStatus>("/api/v1/application/update/check"),
   controlApplication: (action: "restart" | "stop") =>
     post("/api/v1/application", { action, confirmed: true }),
-  listeningPatterns: (params: URLSearchParams) =>
+  listeningPatterns: (params: URLSearchParams, signal?: AbortSignal) =>
     request<{
       total: number;
       series: Record<string, { label: string; count: number }[]>;
@@ -313,7 +315,7 @@ export const api = {
         string,
         { known: number; unknown: number; conflicting: number }
       >;
-    }>(`/api/v1/consultation/patterns?${params}`),
+    }>(`/api/v1/consultation/patterns?${params}`, { signal }),
   reviewTrash: (page = 0) =>
     request<{
       total: number;
@@ -455,10 +457,10 @@ export const api = {
         : "/api/v1/dashboard/layout",
       layout,
     ),
-  dashboard: (params: URLSearchParams) =>
-    request<Dashboard>(`/api/dashboard?${params}`),
-  history: (params: URLSearchParams) =>
-    request<History>(`/api/history?${params}`),
+  dashboard: (params: URLSearchParams, signal?: AbortSignal) =>
+    request<Dashboard>(`/api/dashboard?${params}`, { signal }),
+  history: (params: URLSearchParams, signal?: AbortSignal) =>
+    request<History>(`/api/history?${params}`, { signal }),
   choices: (kind: string, q: string) =>
     request<EntityChoice[]>(
       `/api/v1/consultation/choices/${kind}?${new URLSearchParams({ q })}`,
@@ -468,22 +470,40 @@ export const api = {
       `/api/v1/consultation/search/${kind}?${new URLSearchParams({ q })}`,
       { signal },
     ),
-  rankings: (kind: string, params: URLSearchParams) =>
-    request<RankingPage>(`/api/v1/consultation/rankings/${kind}?${params}`),
-  music: (kind: string, id: string, params: URLSearchParams) =>
+  rankings: (kind: string, params: URLSearchParams, signal?: AbortSignal) =>
+    request<RankingPage>(`/api/v1/consultation/rankings/${kind}?${params}`, {
+      signal,
+    }),
+  music: (
+    kind: string,
+    id: string,
+    params: URLSearchParams,
+    signal?: AbortSignal,
+  ) =>
     request<MusicPage>(
       `/api/v1/consultation/music/${kind}/${encodeURIComponent(id)}?${params}`,
+      { signal },
     ),
-  chart: (params: URLSearchParams) =>
-    request<ActivityChart>(`/api/v1/consultation/activity?${params}`),
-  discoveryRatio: (params: URLSearchParams) =>
-    request<DiscoveryRatio>(`/api/v1/consultation/discovery-ratio?${params}`),
-  calendar: (params: URLSearchParams) =>
-    request<ListeningCalendar>(`/api/v1/consultation/calendar?${params}`),
-  milestones: (params: URLSearchParams) =>
-    request<ListeningMilestones>(`/api/v1/consultation/milestones?${params}`),
-  periodComparison: (params: URLSearchParams) =>
-    request<PeriodComparison>(`/api/v1/period-comparison?${params}`),
+  chart: (params: URLSearchParams, signal?: AbortSignal) =>
+    request<ActivityChart>(`/api/v1/consultation/activity?${params}`, {
+      signal,
+    }),
+  discoveryRatio: (params: URLSearchParams, signal?: AbortSignal) =>
+    request<DiscoveryRatio>(`/api/v1/consultation/discovery-ratio?${params}`, {
+      signal,
+    }),
+  calendar: (params: URLSearchParams, signal?: AbortSignal) =>
+    request<ListeningCalendar>(`/api/v1/consultation/calendar?${params}`, {
+      signal,
+    }),
+  milestones: (params: URLSearchParams, signal?: AbortSignal) =>
+    request<ListeningMilestones>(`/api/v1/consultation/milestones?${params}`, {
+      signal,
+    }),
+  periodComparison: (params: URLSearchParams, signal?: AbortSignal) =>
+    request<PeriodComparison>(`/api/v1/period-comparison?${params}`, {
+      signal,
+    }),
   bootStatus: async (signal?: AbortSignal): Promise<BootStatus | null> => {
     try {
       const res = await fetch("/api/boot-status", {

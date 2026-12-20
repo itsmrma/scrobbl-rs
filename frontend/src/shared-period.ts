@@ -18,6 +18,8 @@ type SharedPeriod = { period: string; from: string; to: string };
 
 let memory: SharedPeriod | null = null;
 let lastPersisted = "";
+let persistSeq = 0;
+let inFlightPersist = 0;
 
 const isPeriod = (v: unknown): v is string =>
   typeof v === "string" && /^[a-z0-9]{1,16}$/.test(v);
@@ -59,6 +61,7 @@ export function hydrateSharedPeriod(
   from?: string | null,
   to?: string | null,
 ) {
+  if (inFlightPersist > 0) return;
   if (!isPeriod(period)) return;
   const next: SharedPeriod = {
     period,
@@ -107,14 +110,20 @@ export function setSharedPeriod(
   const sig = `${next.period}:${next.from}:${next.to}`;
   if (persist && complete && sig !== lastPersisted) {
     lastPersisted = sig;
+    const seq = ++persistSeq;
+    inFlightPersist++;
     void api
       .saveSelectedPeriod(next.period, next.from, next.to)
       .then((prefs) => {
+        if (seq !== persistSeq) return;
         window.dispatchEvent(
           new CustomEvent("preferences-updated", { detail: prefs }),
         );
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        inFlightPersist = Math.max(0, inFlightPersist - 1);
+      });
   }
 }
 
