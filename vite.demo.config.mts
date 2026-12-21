@@ -11,6 +11,37 @@ const toPosix = (value: string) => value.split("\\").join("/");
 const demoApiPath = toPosix(join(rootDir, "demo", "src", "api.ts"));
 const demoOutDir = resolve(rootDir, "site", "public", "demo");
 
+const DEMO_URL = "https://scrobblrs.benassimatteo.dev/demo/";
+const DEMO_SOCIAL_IMAGE = "https://scrobblrs.benassimatteo.dev/social.jpg";
+const DEMO_TITLE = "scrobbl.rs — Interactive demo";
+const DEMO_DESCRIPTION =
+  "Explore scrobbl.rs with invented data: a self-hosted listening archive with rankings, charts, search and curation. The demo runs entirely in your browser — nothing you do is sent to a server.";
+
+/**
+ * Search-engine metadata for the demo document. The HTML entry
+ * (frontend/index.html) is shared with the production build, so the tags are
+ * injected here instead of the source file and can never leak into the
+ * production bundle. The app replaces the title at runtime once a route
+ * boots; these tags serve crawlers and the pre-boot splash.
+ */
+const DEMO_SEO_META = [
+  `<meta name="description" content="${DEMO_DESCRIPTION}" />`,
+  `<link rel="canonical" href="${DEMO_URL}" />`,
+  `<meta property="og:type" content="website" />`,
+  `<meta property="og:site_name" content="scrobbl.rs" />`,
+  `<meta property="og:title" content="${DEMO_TITLE}" />`,
+  `<meta property="og:description" content="${DEMO_DESCRIPTION}" />`,
+  `<meta property="og:url" content="${DEMO_URL}" />`,
+  `<meta property="og:image" content="${DEMO_SOCIAL_IMAGE}" />`,
+  `<meta property="og:image:width" content="1200" />`,
+  `<meta property="og:image:height" content="675" />`,
+  `<meta property="og:image:alt" content="The scrobbl.rs Overview with a demo archive" />`,
+  `<meta name="twitter:card" content="summary_large_image" />`,
+  `<meta name="twitter:title" content="${DEMO_TITLE}" />`,
+  `<meta name="twitter:description" content="${DEMO_DESCRIPTION}" />`,
+  `<meta name="twitter:image" content="${DEMO_SOCIAL_IMAGE}" />`,
+].join("\n    ");
+
 /**
  * Redirect every resolution of the production API boundary
  * (frontend/src/api.ts) to the demo stub. Rewriting by resolved id keeps the
@@ -39,12 +70,25 @@ function demoApiAlias(): Plugin {
   };
 }
 
-/** The self-hosted web manifest does not exist on the static site. */
+/**
+ * The self-hosted web manifest does not exist on the static site, and the
+ * demo document carries its own search metadata (ticket #350).
+ */
 function demoHtml(): Plugin {
   return {
     name: "demo-html",
     transformIndexHtml(html) {
-      return html.replace(/\s*<link\s+rel="manifest"[^>]*>/g, "");
+      let out = html.replace(/\s*<link\s+rel="manifest"[^>]*>/g, "");
+      const titleTag = "<title>scrobbl.rs</title>";
+      if (out.includes(titleTag)) {
+        out = out.replace(
+          titleTag,
+          `<title>${DEMO_TITLE}</title>\n    ${DEMO_SEO_META}`,
+        );
+      } else {
+        out = out.replace("</head>", `    ${DEMO_SEO_META}\n  </head>`);
+      }
+      return out;
     },
   };
 }

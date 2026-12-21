@@ -54,9 +54,10 @@ test("home page shows navigation, title with accent dot and footer", async ({ pa
   expect(res.status()).toBe(200);
   const nav = page.getByRole("navigation", { name: "Primary" });
   await expect(page.getByRole("banner").getByRole("link", { name: /scrobbl\.rs/ })).toBeVisible();
-  for (const name of ["Features", "How it counts", "Install", "GitHub"]) {
+  for (const name of ["Demo", "Features", "How it counts", "Install", "GitHub"]) {
     await expect(nav.getByRole("link", { name })).toBeVisible();
   }
+  await expect(nav.getByRole("link", { name: "Demo" })).toHaveAttribute("href", "/demo/");
   await expect(nav.getByRole("link", { name: "Get started" })).toBeVisible();
   const h1 = page.getByRole("heading", { level: 1 });
   await expect(h1).toBeVisible();
@@ -122,6 +123,15 @@ test("privacy page publishes GDPR controller, hosting, cookie policy and sets no
   await expect(page.locator("main")).toContainText(/Data Privacy Framework/i);
   await expect(page.locator("main")).toContainText(/Garante per la protezione dei dati personali/i);
   await expect(page.locator("main")).toContainText(/not affiliated with, endorsed by, or sponsored by Spotify/i);
+  // The policy separates the strictly zero-storage informational pages from
+  // the strictly functional, local-only storage used inside /demo/.
+  await expect(page.locator("main")).toContainText(/strictly zero storage/i);
+  await expect(page.locator("main")).toContainText(/strictly functional, local-only storage/i);
+  await expect(page.locator("main")).toContainText(/never transmitted to any server/i);
+  await expect(page.locator("main")).toContainText(/Reset demo/i);
+  await expect(
+    page.locator("main").getByRole("link", { name: "/demo/", exact: true }),
+  ).toHaveAttribute("href", "/demo/");
   expect(await page.locator("[style]").count()).toBe(0);
   expect(await page.locator("script").count()).toBe(0);
   expect(await context.cookies()).toEqual([]);

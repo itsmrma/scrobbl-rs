@@ -152,3 +152,24 @@ test("unknown site paths still answer 404 with the branded not-found page", asyn
     "/",
   );
 });
+
+test("/demo/ serves dedicated SEO metadata for crawlers", async ({ request }) => {
+  // Crawlers read the served document before any JavaScript runs, so the
+  // assertions run against the raw HTML, not the booted DOM.
+  const res = await request.get("/demo/");
+  expect(res.status()).toBe(200);
+  const html = await res.text();
+  expect(html).toContain("<title>scrobbl.rs — Interactive demo</title>");
+  expect(html).toMatch(/<meta\s+name="description"\s+content="[^"]+"/);
+  expect(html).toMatch(
+    /<link\s+rel="canonical"\s+href="https:\/\/scrobblrs\.benassimatteo\.dev\/demo\/"\s*\/?>/,
+  );
+  expect(html).toMatch(
+    /property="og:url"\s+content="https:\/\/scrobblrs\.benassimatteo\.dev\/demo\/"/,
+  );
+  expect(html).toMatch(
+    /property="og:image"\s+content="https:\/\/scrobblrs\.benassimatteo\.dev\/social\.jpg"/,
+  );
+  expect(html).toMatch(/name="twitter:card"\s+content="summary_large_image"/);
+  expect(html).toMatch(/property="og:title"\s+content="[^"]*Interactive demo[^"]*"/);
+});

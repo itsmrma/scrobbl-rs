@@ -2,11 +2,16 @@ const { test, expect } = require("@playwright/test");
 
 // Hero section: copy, calls to action and the demo Overview preview.
 
-test("hero shows title, description, both calls to action and the fact line", async ({ page }) => {
+test("hero shows title, description, all three calls to action and the fact line", async ({ page }) => {
   await page.goto("/");
   const hero = page.locator("#hero");
   await expect(hero.getByRole("heading", { level: 1 })).toHaveText("Your listening history, kept on your server.");
   await expect(hero.locator(".lede")).not.toBeEmpty();
+  const demo = hero.getByRole("link", { name: "Try live demo" });
+  await expect(demo).toHaveAttribute("href", "/demo/");
+  await expect(demo).toHaveClass(/primary/);
+  const demoBox = await demo.boundingBox();
+  expect(demoBox.height).toBeGreaterThanOrEqual(44);
   await expect(hero.getByRole("link", { name: "Install with Docker" })).toHaveAttribute("href", "#install");
   await expect(hero.getByRole("link", { name: "View source" })).toHaveAttribute(
     "href",
