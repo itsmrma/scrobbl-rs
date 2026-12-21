@@ -95,7 +95,12 @@ export function StartupScreen({
       <div className="startup-card">
         <div className="startup-header">
           <div className="startup-brand">
-            <img src="/favicon.svg" alt="" width="30" height="30" />
+            <img
+              src={`${import.meta.env.BASE_URL}favicon.svg`}
+              alt=""
+              width="30"
+              height="30"
+            />
             <Wordmark name={instanceName} />
           </div>
           <span

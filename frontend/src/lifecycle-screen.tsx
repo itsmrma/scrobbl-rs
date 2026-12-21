@@ -119,7 +119,12 @@ export function LifecycleScreen({
       <div className="startup-card lifecycle-card">
         <div className="startup-header">
           <div className="lifecycle-brand startup-brand">
-            <img src="/favicon.svg" alt="" width="30" height="30" />
+            <img
+              src={`${import.meta.env.BASE_URL}favicon.svg`}
+              alt=""
+              width="30"
+              height="30"
+            />
             <Wordmark />
           </div>
           {action === "restart" && phase !== "ready" && (

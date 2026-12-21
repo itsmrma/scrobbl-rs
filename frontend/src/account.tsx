@@ -151,7 +151,12 @@ export function UsernameSetup({ done }: { done: () => Promise<void> }) {
     <div className="auth-layout">
       <div className="auth-story">
         <div className="brand">
-          <img src="/favicon.svg" alt="" width="34" height="34" />
+          <img
+            src={`${import.meta.env.BASE_URL}favicon.svg`}
+            alt=""
+            width="34"
+            height="34"
+          />
           <Wordmark />
         </div>
         <h1>
@@ -245,7 +250,12 @@ export function Auth({
     <div className="auth-layout">
       <div className="auth-story">
         <a className="brand" href="/">
-          <img src="/favicon.svg" alt="" width="34" height="34" />
+          <img
+            src={`${import.meta.env.BASE_URL}favicon.svg`}
+            alt=""
+            width="34"
+            height="34"
+          />
           <Wordmark />
         </a>
         <h1>

@@ -5,6 +5,7 @@ import type { Preferences } from "./generated";
 import { useLoad } from "./load";
 import { ErrorText, Icon, SegmentedControl, useToast } from "./ui";
 import { Link } from "./navigation";
+import { ServerDownloadAnchor } from "./server-download";
 import { SkeletonList } from "./skeleton";
 
 export function ListenBrainzImport({
@@ -343,12 +344,11 @@ export function ListenBrainzOriginals({ id }: { id: string }) {
           </p>
           {data.files.map((file) => (
             <p key={`${file.file_id}:${file.name}`}>
-              <a
+              <ServerDownloadAnchor
                 href={`/api/v1/listenbrainz/jobs/${encodeURIComponent(id)}/files/${encodeURIComponent(file.file_id)}`}
-                download
               >
                 Download original: {file.name}
-              </a>
+              </ServerDownloadAnchor>
             </p>
           ))}
           {data.rows.map((row) => (

@@ -282,6 +282,46 @@ export function artworkPreviewUrl(url: string): string {
   return `/api/v1/artwork-preview?${new URLSearchParams({ url })}`;
 }
 
+// ---------------------------------------------------------------------------
+// Demo seams (ticket #335). The demo build aliases this module to the demo
+// API implementation, which is compile-time checked to satisfy the same
+// exported contract. The self-hosted production implementations below are
+// inert: Cover keeps firing its /api/v1/artwork/... requests, anchors
+// download server-only URLs natively, and Licenses links route to the
+// server-rendered /licenses page.
+// ---------------------------------------------------------------------------
+
+/**
+ * Optional synchronous artwork resolver consulted by the Cover component
+ * before it fires an HTTP request. The production build provides no resolver
+ * and returns null; the demo implementation returns a locally resolved source
+ * (for example a data URL) for /api/v1/artwork/... paths, preventing 404s.
+ */
+export function resolveArtworkSource(path: string): string | null {
+  void path; // The self-hosted build provides no resolver.
+  return null;
+}
+
+/**
+ * Server-only download URLs (Data & recovery assets, ListenBrainz original
+ * files). The production build returns false so the browser navigates the
+ * anchor natively; the demo implementation generates the file locally as a
+ * Blob, triggers the download, and returns true.
+ */
+export function downloadServerFile(href: string): boolean {
+  void href; // The self-hosted build lets the anchor navigate natively.
+  return false;
+}
+
+/**
+ * Licenses link target. The production build routes to the server-rendered
+ * /licenses page; the demo implementation returns the bundled third-party
+ * notices document instead.
+ */
+export function licensesUrl(): string {
+  return "/licenses";
+}
+
 export const api = {
   account: () => request<AccountProfile>("/api/v1/account"),
   saveAccount: (name: string, email?: string) =>

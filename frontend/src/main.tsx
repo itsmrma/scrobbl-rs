@@ -3,7 +3,7 @@ import { useDisclosureMotion } from "./disclosure";
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { Session } from "./api";
-import { api, setCsrf } from "./api";
+import { api, licensesUrl, setCsrf } from "./api";
 import type { Activity, Preferences, SpotifyStatus } from "./generated";
 import { Activities, ActivityMenu } from "./activities";
 import {
@@ -43,6 +43,7 @@ import { Auth, UsernameSetup } from "./account";
 import { UnavailableArtworkPage } from "./unavailable-artwork";
 import { AccountMenu } from "./account-settings";
 import { SearchPage } from "./search";
+import { TopbarDemoSlot } from "./topbar-slot";
 import { StartupScreen } from "./startup-screen";
 
 function Shell({
@@ -377,7 +378,12 @@ function Shell({
           >
             <div className="sidebar-heading">
               <Link to="/dashboard" className="brand">
-                <img src="/favicon.svg" alt="" width="30" height="30" />
+                <img
+                  src={`${import.meta.env.BASE_URL}favicon.svg`}
+                  alt=""
+                  width="30"
+                  height="30"
+                />
                 <span className="nav-copy">
                   <Wordmark name={preferences.name} />
                 </span>
@@ -503,6 +509,9 @@ function Shell({
               </button>
               <span className="topbar-breadcrumb">{breadcrumb}</span>
               <div className="topbar-actions">
+                {/* Demo seam (ticket #335): mount point for the demo build's
+                    compact Demo popover control. */}
+                {__DEMO_MODE__ && <TopbarDemoSlot />}
                 {showArtworkPill && (
                   <Link
                     to="/activities"
@@ -673,7 +682,7 @@ function Shell({
             </main>
             <footer>
               <div className="footer-meta">
-                <a href="/licenses" target="_blank" rel="noreferrer">
+                <a href={licensesUrl()} target="_blank" rel="noreferrer">
                   Licenses
                 </a>
                 <span className="footer-separator" aria-hidden="true">

@@ -2,6 +2,31 @@ import { useEffect, useState } from "react";
 import type { CSSProperties, MouseEvent, ReactNode } from "react";
 import { Icon } from "./ui";
 import { applySharedPeriod } from "./shared-period";
+import { parseHashRoute, routeHref } from "./hash-routing";
+import type { HashRoute } from "./hash-routing";
+
+// Compile-time demo seam (ticket #335). The self-hosted production build
+// defines __DEMO_MODE__ as false in vite.config.mts, so esbuild folds every
+// gated branch away and location.pathname stays the single route source.
+// The demo build enables hash routing so the SPA runs under a sub-path base
+// URL (for example /demo/#/dashboard?period=year), where every deep link and
+// refresh is served as the same static document.
+const HASH_ROUTING = __DEMO_MODE__;
+
+let lastHashRoute: HashRoute = { path: "/", search: "" };
+function currentRoute(): HashRoute {
+  if (!HASH_ROUTING)
+    return { path: location.pathname, search: location.search };
+  const route = parseHashRoute(location.hash);
+  // A fragment that is not a route (for example the "#main" skip-link
+  // target) must never replace the active route.
+  if (!route) return lastHashRoute;
+  lastHashRoute = route;
+  return route;
+}
+function routeUrl(target: string): string {
+  return HASH_ROUTING ? routeHref(target) : target;
+}
 
 type NavigationState = {
   index: number;
@@ -26,11 +51,11 @@ const isConsultation = (path: string) =>
   path.startsWith("/rankings/") ||
   path.startsWith("/music/");
 function rememberSelection() {
-  if (isConsultation(location.pathname))
+  const route = currentRoute();
+  if (isConsultation(route.path))
     selections.set(
-      location.pathname === "/" ? "/dashboard" : location.pathname,
-      (location.pathname === "/" ? "/dashboard" : location.pathname) +
-        location.search,
+      route.path === "/" ? "/dashboard" : route.path,
+      (route.path === "/" ? "/dashboard" : route.path) + route.search,
     );
 }
 function destination(path: string) {
@@ -78,14 +103,15 @@ export function navigate(path: string, restore = true) {
   rememberSelection();
   const target = restore ? destination(path) : path;
   const current = navigationState();
+  const route = currentRoute();
   const back =
-    new URL(target, location.href).pathname === location.pathname
+    new URL(target, location.href).pathname === route.path
       ? current.back
-      : { index: current.index, url: location.pathname + location.search };
+      : { index: current.index, url: route.path + route.search };
   history.pushState(
     { scrobblNavigation: { index: current.index + 1, back } },
     "",
-    target,
+    routeUrl(target),
   );
   window.dispatchEvent(new PopStateEvent("popstate"));
 }
@@ -98,7 +124,11 @@ export function returnTo(path: string) {
   ) {
     history.go(current.back.index - current.index);
   } else {
-    history.replaceState({ scrobblNavigation: current }, "", destination(path));
+    history.replaceState(
+      { scrobblNavigation: current },
+      "",
+      routeUrl(destination(path)),
+    );
     window.dispatchEvent(new PopStateEvent("popstate"));
   }
 }
@@ -145,7 +175,7 @@ export function Link({
 }) {
   return (
     <a
-      href={destination(to)}
+      href={routeUrl(destination(to))}
       {...props}
       onClick={(event: MouseEvent<HTMLAnchorElement>) => {
         props.onClick?.();
@@ -167,30 +197,41 @@ export function Link({
   );
 }
 export function useLocation() {
-  const [path, setPath] = useState(location.pathname);
+  const [path, setPath] = useState(currentRoute().path);
   useEffect(() => {
-    const legacy = location.hash.slice(1);
-    if (["dashboard", "history", "import", "settings"].includes(legacy)) {
-      history.replaceState(
-        history.state,
-        "",
-        legacy === "settings" ? "/settings/connections" : `/${legacy}`,
-      );
-      setPath(location.pathname);
+    if (!HASH_ROUTING) {
+      const legacy = location.hash.slice(1);
+      if (["dashboard", "history", "import", "settings"].includes(legacy)) {
+        history.replaceState(
+          history.state,
+          "",
+          legacy === "settings" ? "/settings/connections" : `/${legacy}`,
+        );
+        setPath(location.pathname);
+      }
     }
-    const update = () => setPath(location.pathname);
+    const update = () => setPath(currentRoute().path);
     window.addEventListener("popstate", update);
-    return () => window.removeEventListener("popstate", update);
+    // Hash-mode routes also change when the fragment is edited directly.
+    if (HASH_ROUTING) window.addEventListener("hashchange", update);
+    return () => {
+      window.removeEventListener("popstate", update);
+      if (HASH_ROUTING) window.removeEventListener("hashchange", update);
+    };
   }, []);
   return path;
 }
 
 export function useSearch() {
-  const [search, setSearch] = useState(location.search);
+  const [search, setSearch] = useState(currentRoute().search);
   useEffect(() => {
-    const update = () => setSearch(location.search);
+    const update = () => setSearch(currentRoute().search);
     window.addEventListener("popstate", update);
-    return () => window.removeEventListener("popstate", update);
+    if (HASH_ROUTING) window.addEventListener("hashchange", update);
+    return () => {
+      window.removeEventListener("popstate", update);
+      if (HASH_ROUTING) window.removeEventListener("hashchange", update);
+    };
   }, []);
   return search;
 }

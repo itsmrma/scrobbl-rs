@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { api, setCsrf } from "./api";
+import { api, licensesUrl, setCsrf } from "./api";
 import type { AccountProfile } from "./api";
 import type { UpdateStatus } from "./generated";
 import { useLoad } from "./load";
@@ -731,7 +731,9 @@ function AboutApplication() {
           Report a problem
           <Icon>open_in_new</Icon>
         </a>
-        <a href="/licenses">Licenses · {data?.license ?? "GPL-3.0-or-later"}</a>
+        <a href={licensesUrl()}>
+          Licenses · {data?.license ?? "GPL-3.0-or-later"}
+        </a>
       </div>
     </article>
   );
