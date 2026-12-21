@@ -13,10 +13,12 @@
  * The stub answers every endpoint with an authenticated demo session and
  * valid empty/minimal DTOs, so `/demo/` boots directly into the Overview
  * shell with zero network requests (no 404s, no third-party calls). The
- * deterministic synthetic archive (ticket #337), the SVG artwork templates
- * (ticket #338), and the sandboxed demo flows (tickets #339–#349) replace
- * these placeholders progressively; until then every mutation simply echoes
- * a valid empty result.
+ * copyright-safe SVG artwork seam (ticket #338) is live: covers, image
+ * picker candidates, custom uploads, credits, and the unavailable-artwork
+ * view all resolve locally. The deterministic synthetic archive (ticket
+ * #337) and the sandboxed demo flows (tickets #339–#349) replace the
+ * remaining placeholders progressively; until then every mutation simply
+ * echoes a valid empty result.
  */
 import type {
   ImageCredit,
@@ -25,6 +27,27 @@ import type {
   SpotifyStatus,
   Totals,
 } from "../../frontend/src/generated";
+import {
+  ARTWORK_TEMPLATES,
+  defaultTemplateIndex,
+  encodeUploadedImage,
+  entityArtworkDataUrl,
+  entityArtworkSvg,
+  placeholderDataUrl,
+  placeholderSvg,
+  proceduralCredit,
+  validateUploadFile,
+} from "./artwork.ts";
+import {
+  clearEntityArtwork,
+  getArtworkSettings,
+  getCustomUpload,
+  getTemplateSelection,
+  hasEntityArtwork,
+  saveArtworkSettings,
+  setCustomUpload,
+  setTemplateSelection,
+} from "./artwork-store.ts";
 
 // ---------------------------------------------------------------------------
 // Types owned by the production API boundary, mirrored here so the demo
@@ -233,41 +256,170 @@ function emptyTotals(): Totals {
 }
 
 // ---------------------------------------------------------------------------
-// Artwork seam: locally resolved placeholders, never HTTP (ticket #335/#336).
-// The full copyright-safe SVG template set lands with ticket #338; this
-// minimal brand-motif placeholder keeps every Cover free of 404s meanwhile.
+// Artwork seam: locally resolved, copyright-safe placeholders (tickets
+// #335/#336/#338). The demo never issues HTTP requests for artwork: every
+// /api/v1/artwork/{kind}/{id} path resolves synchronously to a data URL
+// backed by the minimal SVG template set (./artwork.ts) and the compact
+// overlay store (./artwork-store.ts). Cover, the artwork lightbox, download
+// anchors, and image credit lookups all work offline with zero 404s.
 // ---------------------------------------------------------------------------
 
-const PLACEHOLDER_ARTWORK_SVG =
-  '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">' +
-  '<rect width="512" height="512" fill="#1c1f27"/>' +
-  '<circle cx="256" cy="256" r="120" fill="none" stroke="#c9ee8b" stroke-width="20"/>' +
-  '<circle cx="256" cy="256" r="36" fill="#c9ee8b"/>' +
-  "</svg>";
+const ARTWORK_PATH = /^\/api\/v1\/artwork\/(artists|albums|tracks)\/([^/?#]+)$/;
 
-function placeholderArtworkDataUrl(): string {
-  return `data:image/svg+xml,${encodeURIComponent(PLACEHOLDER_ARTWORK_SVG)}`;
+const DEMO_PROVIDER_ID = "scrobbl_demo";
+const DEMO_PROVIDER_LABEL = "scrobbl.rs demo";
+
+/**
+ * Two pre-seeded unavailable artwork entries for the Unavailable artwork
+ * view (spec #334). Fictional entities keep the demo copyright-safe; the
+ * synthetic archive (ticket #337) may re-key them onto its catalog. An
+ * entry leaves the list once curation gives it artwork (and returns when
+ * that artwork is cleared).
+ */
+const UNAVAILABLE_ARTWORK_SEED = [
+  {
+    kind: "artists",
+    id: "hollow-signal",
+    name: "Hollow Signal",
+    subtitle: "2 albums · 9 tracks",
+    last_checked_at_ms: Date.UTC(2026, 11, 1),
+  },
+  {
+    kind: "albums",
+    id: "paper-lanterns",
+    name: "Paper Lanterns",
+    subtitle: "Hollow Signal",
+    last_checked_at_ms: Date.UTC(2026, 11, 3),
+  },
+];
+
+/** Splits an artwork path into its kind and decoded id, or null. */
+function parseArtworkPath(path: string): { kind: string; id: string } | null {
+  const clean = path.split("?")[0];
+  const match = ARTWORK_PATH.exec(clean);
+  if (!match) return null;
+  let id = match[2];
+  try {
+    id = decodeURIComponent(match[2]);
+  } catch {
+    // Keep the raw segment when percent-decoding fails.
+  }
+  return { kind: match[1], id };
+}
+
+/** The ?template= selection of a picker candidate URL, when valid. */
+function templateParam(url: string): number | null {
+  const queryIndex = url.indexOf("?");
+  if (queryIndex < 0) return null;
+  const raw = new URLSearchParams(url.slice(queryIndex + 1)).get("template");
+  if (raw === null || !/^\d+$/.test(raw)) return null;
+  const value = Number(raw);
+  return value < ARTWORK_TEMPLATES.length ? value : null;
+}
+
+/** The entity's selected template, or its deterministic default. */
+function selectedTemplate(kind: string, id: string): number {
+  const stored = getTemplateSelection(kind, id);
+  if (
+    stored !== null &&
+    Number.isInteger(stored) &&
+    stored >= 0 &&
+    stored < ARTWORK_TEMPLATES.length
+  )
+    return stored;
+  return defaultTemplateIndex(kind, id);
+}
+
+/** The synchronous cover source: custom upload, else the chosen template. */
+function resolveEntityArtwork(kind: string, id: string): string {
+  const custom = getCustomUpload(kind, id);
+  if (custom) return custom;
+  return entityArtworkDataUrl(kind, id, selectedTemplate(kind, id));
+}
+
+/** The picker-facing URL that selects one template candidate. */
+function templateCandidateUrl(
+  kind: string,
+  id: string,
+  template: number,
+): string {
+  return `/api/v1/artwork/${kind}/${encodeURIComponent(id)}?template=${template}`;
+}
+
+/** The entity's current artwork URL, as the image picker understands it. */
+function currentImageUrl(kind: string, id: string): string {
+  const custom = getCustomUpload(kind, id);
+  if (custom) return custom;
+  return templateCandidateUrl(kind, id, selectedTemplate(kind, id));
+}
+
+/** The credit of the currently displayed artwork, when it has provenance. */
+function currentCredit(kind: string, id: string): ImageCredit | null {
+  if (getCustomUpload(kind, id)) return null;
+  return proceduralCredit(kind, id, selectedTemplate(kind, id));
+}
+
+/** Decodes a stored data URL back into a Blob for download anchors. */
+function dataUrlToBlob(dataUrl: string): Blob | null {
+  const match = /^data:([^;,]+)?(;base64)?,(.*)$/s.exec(dataUrl);
+  if (!match) return null;
+  const mime = match[1] || "application/octet-stream";
+  try {
+    if (match[2]) {
+      const binary = atob(match[3]);
+      const bytes = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index += 1)
+        bytes[index] = binary.charCodeAt(index);
+      return new Blob([bytes], { type: mime });
+    }
+    return new Blob([decodeURIComponent(match[3])], { type: mime });
+  } catch {
+    return null;
+  }
 }
 
 export function resolveArtworkSource(path: string): string | null {
-  return path.startsWith("/api/v1/artwork/")
-    ? placeholderArtworkDataUrl()
-    : null;
+  const target = parseArtworkPath(path);
+  return target ? resolveEntityArtwork(target.kind, target.id) : null;
 }
 
 export function artworkPreviewUrl(url: string): string {
-  void url; // The demo has no server-rendered previews; show the placeholder.
-  return placeholderArtworkDataUrl();
+  const target = parseArtworkPath(url);
+  if (target) {
+    const template = templateParam(url);
+    if (template !== null)
+      return entityArtworkDataUrl(target.kind, target.id, template);
+    return resolveEntityArtwork(target.kind, target.id);
+  }
+  // External URLs are never fetched in the demo: show a local placeholder.
+  return placeholderDataUrl();
 }
 
 export async function downloadArtwork(path: string): Promise<Blob> {
-  void path;
-  return new Blob([PLACEHOLDER_ARTWORK_SVG], { type: "image/svg+xml" });
+  const target = parseArtworkPath(path);
+  if (target) {
+    const custom = getCustomUpload(target.kind, target.id);
+    if (custom) {
+      const blob = dataUrlToBlob(custom);
+      if (blob) return blob;
+    }
+    const template =
+      templateParam(path) ?? selectedTemplate(target.kind, target.id);
+    return new Blob([entityArtworkSvg(target.kind, target.id, template)], {
+      type: "image/svg+xml",
+    });
+  }
+  return new Blob([placeholderSvg()], { type: "image/svg+xml" });
 }
 
+// The field is declared explicitly instead of as a constructor parameter
+// property: Node's strip-only type stripping (used by demo/tests) rejects
+// parameter properties, and this form keeps the production contract intact.
 export class ArtworkRetry extends Error {
-  constructor(public readonly delayMs: number) {
+  readonly delayMs: number;
+  constructor(delayMs: number) {
     super("Artwork temporarily unavailable");
+    this.delayMs = delayMs;
   }
 }
 
@@ -386,17 +538,30 @@ export const api: (typeof import("../../frontend/src/api"))["api"] = {
     Promise.resolve({ total: 0, files: [], rows: [] }),
   importListenBrainz: () => Promise.resolve({ jobs: [] }),
   fetchListenBrainz: () => Promise.resolve({ jobs: [] }),
-  libraryDetails: () =>
+  libraryDetails: (kind, id) =>
     Promise.resolve({
+      // The synthetic archive (ticket #337) supplies names and ratings.
       name: "",
       original_name: "",
       rating: null,
-      custom_image: false,
+      custom_image: hasEntityArtwork(kind, id),
       spotify_url: null,
-      image_credit: null,
+      image_credit: currentCredit(kind, id),
     }),
   editMusic: () => Promise.resolve(undefined),
-  uploadArtwork: () => Promise.resolve(undefined),
+  uploadArtwork: (kind, id, file) => {
+    if (kind !== "artists" && kind !== "albums")
+      return Promise.reject(
+        new Error("Custom images are available for artists and albums."),
+      );
+    const error = validateUploadFile(file);
+    if (error) return Promise.reject(new Error(error));
+    // Resize client-side, then store the compact data URL synchronously so
+    // the artwork-updated revision bump re-resolves the cover immediately.
+    return encodeUploadedImage(file).then((dataUrl) => {
+      setCustomUpload(kind, id, dataUrl);
+    });
+  },
   artworkCandidates: (kind, id, q) =>
     Promise.resolve({
       target_kind: kind,
@@ -404,23 +569,32 @@ export const api: (typeof import("../../frontend/src/api"))["api"] = {
       target_name: "",
       default_query: "",
       query: q?.trim() ?? "",
-      current_image_url: null,
-      current_provider: null,
-      candidates: [],
-      warnings: [],
-    }),
-  artworkSettings: () =>
-    Promise.resolve({
-      providers: [
-        { provider: "deezer", enabled: true },
-        { provider: "itunes", enabled: true },
-        { provider: "cover_art_archive", enabled: true },
-        { provider: "wikimedia", enabled: true },
+      current_image_url: currentImageUrl(kind, id),
+      current_provider: getCustomUpload(kind, id) ? "custom" : DEMO_PROVIDER_ID,
+      candidates: ARTWORK_TEMPLATES.map((template, index) => ({
+        id: template.id,
+        title: template.title,
+        subtitle: template.subtitle,
+        provider: DEMO_PROVIDER_ID,
+        provider_label: DEMO_PROVIDER_LABEL,
+        preview_url: templateCandidateUrl(kind, id, index),
+        image_url: templateCandidateUrl(kind, id, index),
+        source_url: "",
+        credit: proceduralCredit(kind, id, index),
+      })),
+      warnings: [
+        "Live image providers are unavailable in the demo — the three built-in copyright-safe SVG placeholders are the only candidates.",
       ],
-      version: 1,
     }),
-  artworkCredit: () => Promise.resolve(null),
-  saveArtworkSettings: (settings) => Promise.resolve(settings),
+  artworkSettings: () => Promise.resolve(getArtworkSettings()),
+  artworkCredit: (url) => {
+    const target = parseArtworkPath(url);
+    return Promise.resolve(
+      target ? currentCredit(target.kind, target.id) : null,
+    );
+  },
+  saveArtworkSettings: (settings) =>
+    Promise.resolve(saveArtworkSettings(settings.providers)),
   backfillArtwork: () =>
     Promise.resolve({
       ok: true,
@@ -428,15 +602,56 @@ export const api: (typeof import("../../frontend/src/api"))["api"] = {
       queued_albums: 0,
       queued_artists: 0,
     }),
-  unavailableArtwork: () =>
-    Promise.resolve({
-      total: 0,
-      page: 0,
-      page_size: 50,
-      counts: { artists: 0, albums: 0 },
-      items: [],
-    }),
-  artworkUrl: () => Promise.resolve(undefined),
+  unavailableArtwork: (params) => {
+    const pending = UNAVAILABLE_ARTWORK_SEED.filter(
+      (item) => !hasEntityArtwork(item.kind, item.id),
+    );
+    const kind = params?.kind;
+    const filtered =
+      kind === "artists" || kind === "albums"
+        ? pending.filter((item) => item.kind === kind)
+        : pending;
+    const page = Math.max(1, Math.floor(params?.page ?? 1));
+    const pageSize = Math.min(
+      100,
+      Math.max(1, Math.floor(params?.page_size ?? 24)),
+    );
+    const start = (page - 1) * pageSize;
+    return Promise.resolve({
+      total: filtered.length,
+      page,
+      page_size: pageSize,
+      counts: {
+        artists: pending.filter((item) => item.kind === "artists").length,
+        albums: pending.filter((item) => item.kind === "albums").length,
+      },
+      items: filtered
+        .slice(start, start + pageSize)
+        .map((item) => ({ ...item })),
+    });
+  },
+  artworkUrl: (kind, id, url, credit) => {
+    void credit; // The demo regenerates procedural credits deterministically.
+    if (kind !== "artists" && kind !== "albums")
+      return Promise.reject(
+        new Error("Custom images are available for artists and albums."),
+      );
+    if (url === null) {
+      clearEntityArtwork(kind, id);
+      return Promise.resolve(undefined);
+    }
+    const target = parseArtworkPath(url);
+    const template = templateParam(url);
+    if (target && template !== null) {
+      setTemplateSelection(target.kind, target.id, template);
+      return Promise.resolve(undefined);
+    }
+    return Promise.reject(
+      new Error(
+        "The demo cannot download images from external URLs. Upload a local file or pick a built-in placeholder.",
+      ),
+    );
+  },
   session: () => Promise.resolve(demoSession()),
   login: () => Promise.resolve({ csrf: "" }),
   setUsername: () => Promise.resolve(undefined),
