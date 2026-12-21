@@ -5,14 +5,16 @@
  *
  * The overlay persists ONLY the seed, the session anchor timestamp, and user
  * mutations (account/profile, preferences, personal ratings, local name
- * corrections). The ~36,000 base listens are never serialized: they are
- * rebuilt deterministically in memory from the seed + anchor on every boot
- * (spec #334, "Compact Persistence & In-Memory Query Engine").
+ * corrections, sandboxed MCP state). The ~36,000 base listens are never
+ * serialized: they are rebuilt deterministically in memory from the seed +
+ * anchor on every boot (spec #334, "Compact Persistence & In-Memory Query
+ * Engine").
  *
  * Storage access is fully defensive: blocked or unavailable `localStorage`
  * (strict private browsing, quota exceeded) degrades the demo to in-memory
  * state for the current visit without ever throwing an uncaught exception.
  */
+import type { McpScope } from "../../frontend/src/generated";
 
 /** Dedicated demo key namespace; Reset demo wipes exactly this key. */
 export const DEMO_OVERLAY_KEY = "scrobbl.demo.overlay.v1";
@@ -36,6 +38,31 @@ export interface DemoOverlayPreferences {
   week_start?: number;
 }
 
+/**
+ * Persisted MCP token row (ticket #347): the summary fields of the real
+ * `mcp_tokens` table. The plaintext secret is never stored — it is shown
+ * once by the demo module and then unrecoverable, like the real server.
+ */
+export interface DemoOverlayMcpToken {
+  id: string;
+  name: string;
+  prefix: string;
+  scope: McpScope;
+  created_at_ms: number;
+  last_used_at_ms: number | null;
+  expires_at_ms: number | null;
+}
+
+/** Sandboxed MCP server state (ticket #347), disabled until consent. */
+export interface DemoOverlayMcp {
+  /** Raw enable flag; effective enablement also requires privacy consent. */
+  enabled: boolean;
+  /** Consent timestamp; null until the privacy notice is accepted. */
+  privacy_accepted_at_ms: number | null;
+  /** Token summaries; newest first is applied at read time, not here. */
+  tokens: DemoOverlayMcpToken[];
+}
+
 export interface DemoOverlay {
   version: 1;
   /** PRNG seed for the deterministic base archive. */
@@ -52,6 +79,8 @@ export interface DemoOverlay {
   ratings: Record<string, number>;
   /** User local name corrections layered over the catalog names. */
   localNames: Record<string, string>;
+  /** Sandboxed MCP server settings and simulated token summaries. */
+  mcp: DemoOverlayMcp;
 }
 
 /** Minimal storage surface so tests can inject failing/quota-limited stubs. */
@@ -110,6 +139,7 @@ export function freshOverlay(nowMs?: number): DemoOverlay {
     preferences: null,
     ratings: {},
     localNames: {},
+    mcp: { enabled: false, privacy_accepted_at_ms: null, tokens: [] },
   };
 }
 
@@ -135,6 +165,63 @@ function stringRecord(value: unknown): Record<string, string> | null {
     result[key] = item;
   }
   return result;
+}
+
+function finiteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+/** Validates one persisted token row; malformed rows are dropped. */
+function sanitizeMcpToken(value: unknown): DemoOverlayMcpToken | null {
+  if (!isRecord(value)) return null;
+  const { id, name, prefix, scope, created_at_ms } = value;
+  if (typeof id !== "string" || id.length === 0) return null;
+  if (typeof name !== "string") return null;
+  if (typeof prefix !== "string") return null;
+  if (scope !== "read" && scope !== "read_write") return null;
+  if (!finiteNumber(created_at_ms)) return null;
+  const lastUsed = value.last_used_at_ms;
+  if (lastUsed !== null && lastUsed !== undefined && !finiteNumber(lastUsed))
+    return null;
+  const expires = value.expires_at_ms;
+  if (expires !== null && expires !== undefined && !finiteNumber(expires))
+    return null;
+  return {
+    id,
+    name,
+    prefix,
+    scope,
+    created_at_ms,
+    last_used_at_ms: finiteNumber(lastUsed) ? lastUsed : null,
+    expires_at_ms: finiteNumber(expires) ? expires : null,
+  };
+}
+
+/**
+ * Validates the MCP slice. Overlays persisted before ticket #347 carry no
+ * slice at all: they fall back to the disabled-by-default state instead of
+ * being rejected, and malformed token rows are dropped individually.
+ */
+function sanitizeMcp(value: unknown): DemoOverlayMcp {
+  const fresh: DemoOverlayMcp = {
+    enabled: false,
+    privacy_accepted_at_ms: null,
+    tokens: [],
+  };
+  if (!isRecord(value)) return fresh;
+  const acceptedAt = value.privacy_accepted_at_ms;
+  const tokens: DemoOverlayMcpToken[] = [];
+  if (Array.isArray(value.tokens)) {
+    for (const item of value.tokens) {
+      const token = sanitizeMcpToken(item);
+      if (token) tokens.push(token);
+    }
+  }
+  return {
+    enabled: value.enabled === true,
+    privacy_accepted_at_ms: finiteNumber(acceptedAt) ? acceptedAt : null,
+    tokens,
+  };
 }
 
 /**
@@ -182,6 +269,7 @@ function sanitizeOverlay(parsed: unknown): DemoOverlay | null {
     preferences,
     ratings,
     localNames,
+    mcp: sanitizeMcp(parsed.mcp),
   };
 }
 

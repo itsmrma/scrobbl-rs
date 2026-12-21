@@ -50,6 +50,7 @@ import {
 } from "./artwork-store.ts";
 import { CATALOG } from "./catalog.ts";
 import { generateArchive, type DemoArchive } from "./archive.ts";
+import { createMcpDemoServer, type McpDemoServer } from "./mcp.ts";
 import {
   clearOverlay,
   loadOverlay,
@@ -530,6 +531,34 @@ export function setCsrf(value: string | null) {
 }
 
 // ---------------------------------------------------------------------------
+// Sandboxed MCP server simulation (ticket #347): the privacy-gated settings
+// and scoped token flow run entirely client-side on the shared demo overlay
+// (./mcp.ts), mirroring the real server's contract errors.
+// ---------------------------------------------------------------------------
+
+function mcpServer(): McpDemoServer {
+  const session = demoEngine();
+  return createMcpDemoServer({
+    overlay: session.overlay,
+    storage: session.storage,
+  });
+}
+
+/**
+ * MCP contract errors (privacy gate, validation) reject exactly like the
+ * HTTP boundary would: the real client throws `Error(data.error)`.
+ */
+function mcpResult<T>(run: () => T): Promise<T> {
+  try {
+    return Promise.resolve(run());
+  } catch (error) {
+    return Promise.reject(
+      error instanceof Error ? error : new Error(String(error)),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
 // The API boundary. The object literal is contextually typed against the
 // production contract, so TypeScript rejects any missing method or
 // incompatible signature before the demo build ever runs.
@@ -973,48 +1002,9 @@ export const api: (typeof import("../../frontend/src/api"))["api"] = {
   uploadBackup: () => Promise.resolve(undefined),
   restoreBackup: () => Promise.resolve(undefined),
   resumeRecovery: () => Promise.resolve(undefined),
-  mcpSettings: () =>
-    Promise.resolve({
-      enabled: false,
-      privacy_accepted: false,
-      privacy_accepted_at_ms: null,
-      privacy_version: "2026-12",
-      endpoint_url: "",
-      active_tokens: 0,
-      tool_count: 0,
-      read_tool_count: 0,
-      write_tool_count: 0,
-      resource_count: 0,
-      prompt_count: 0,
-    }),
-  saveMcpSettings: (form) =>
-    Promise.resolve({
-      enabled: form.enabled,
-      privacy_accepted: form.accept_privacy,
-      privacy_accepted_at_ms: form.accept_privacy ? Date.now() : null,
-      privacy_version: "2026-12",
-      endpoint_url: "",
-      active_tokens: 0,
-      tool_count: 0,
-      read_tool_count: 0,
-      write_tool_count: 0,
-      resource_count: 0,
-      prompt_count: 0,
-    }),
-  mcpTokens: () => Promise.resolve({ tokens: [] }),
-  createMcpToken: (form) =>
-    Promise.resolve({
-      token: "",
-      summary: {
-        id: "",
-        name: form.name,
-        prefix: "",
-        scope: form.scope,
-        created_at_ms: Date.now(),
-        last_used_at_ms: null,
-        expires_at_ms: null,
-        expired: false,
-      },
-    }),
-  revokeMcpToken: () => Promise.resolve({ revoked: true }),
+  mcpSettings: () => mcpResult(() => mcpServer().settings()),
+  saveMcpSettings: (form) => mcpResult(() => mcpServer().save(form)),
+  mcpTokens: () => mcpResult(() => mcpServer().tokens()),
+  createMcpToken: (form) => mcpResult(() => mcpServer().create(form)),
+  revokeMcpToken: (id) => mcpResult(() => mcpServer().revoke(id)),
 };
