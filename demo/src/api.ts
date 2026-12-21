@@ -48,6 +48,15 @@ import {
   setCustomUpload,
   setTemplateSelection,
 } from "./artwork-store.ts";
+import { CATALOG } from "./catalog.ts";
+import { generateArchive, type DemoArchive } from "./archive.ts";
+import {
+  clearOverlay,
+  loadOverlay,
+  saveOverlay,
+  type DemoOverlay,
+  type DemoStorageAdapter,
+} from "./overlay.ts";
 
 // ---------------------------------------------------------------------------
 // Types owned by the production API boundary, mirrored here so the demo
@@ -253,6 +262,70 @@ function emptyTotals(): Totals {
     estimated_ms: 0,
     unknown_durations: 0,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Demo session engine (ticket #337). The deterministic base archive is built
+// lazily from the compact overlay (seed + anchor timestamp + user mutations)
+// and never serialized back: only the overlay itself is persisted. Storage
+// unavailability degrades the whole session to in-memory state without
+// throwing. Downstream demo tickets (#339-#349) build consultation endpoints
+// on top of `demoEngine()`; this ticket wires the boot-critical hooks only
+// (session, account, preferences, application info, archive reset).
+// ---------------------------------------------------------------------------
+
+interface DemoEngineSession {
+  overlay: DemoOverlay;
+  /** null when localStorage is unavailable (in-memory demo session). */
+  storage: DemoStorageAdapter | null;
+  archive: DemoArchive;
+  startedAtMs: number;
+  /** Serialized archive size, computed once on first application() call. */
+  archiveBytes: number | null;
+}
+
+let engineSession: DemoEngineSession | null = null;
+
+function demoEngine(): DemoEngineSession {
+  if (engineSession) return engineSession;
+  const { overlay, persisted, storage } = loadOverlay();
+  // Pin the fresh seed + anchor so relative windows stay stable per visitor
+  // until Reset demo; persistence failures simply keep it in-memory.
+  if (!persisted && storage) saveOverlay(overlay, storage);
+  engineSession = {
+    overlay,
+    storage,
+    archive: generateArchive({
+      seed: overlay.seed,
+      anchorMs: overlay.anchorMs,
+      timezone: overlay.timezone,
+      weekStart: overlay.weekStart,
+    }),
+    startedAtMs: Date.now(),
+    archiveBytes: null,
+  };
+  return engineSession;
+}
+
+function demoPreferencesFor(session: DemoEngineSession): Preferences {
+  const merged = demoPreferences();
+  const saved = session.overlay.preferences;
+  if (!saved) return merged;
+  if (saved.name !== undefined) merged.name = saved.name;
+  if (saved.initial_period !== undefined) {
+    merged.initial_period = saved.initial_period;
+  }
+  if (saved.selected_period !== undefined) {
+    merged.selected_period = saved.selected_period;
+  }
+  if (saved.selected_from !== undefined) {
+    merged.selected_from = saved.selected_from;
+  }
+  if (saved.selected_to !== undefined) merged.selected_to = saved.selected_to;
+  if (saved.hour_format !== undefined) merged.hour_format = saved.hour_format;
+  if (saved.timezone !== undefined) merged.timezone = saved.timezone;
+  if (saved.week_start !== undefined) merged.week_start = saved.week_start;
+  return merged;
 }
 
 // ---------------------------------------------------------------------------
@@ -463,32 +536,47 @@ export function setCsrf(value: string | null) {
 // ---------------------------------------------------------------------------
 
 export const api: (typeof import("../../frontend/src/api"))["api"] = {
-  account: () => Promise.resolve(INITIAL_ACCOUNT),
-  saveAccount: (name, email) => Promise.resolve(demoAccount(name, email)),
+  account: () => {
+    const account = demoEngine().overlay.account;
+    if (!account) return Promise.resolve(INITIAL_ACCOUNT);
+    return Promise.resolve(demoAccount(account.name, account.email));
+  },
+  saveAccount: (name, email) => {
+    const session = demoEngine();
+    session.overlay.account = { name, email };
+    saveOverlay(session.overlay, session.storage);
+    return Promise.resolve(demoAccount(name, email));
+  },
   uploadAvatar: () => Promise.resolve(INITIAL_ACCOUNT),
   removeAvatar: () => Promise.resolve(INITIAL_ACCOUNT),
   changePassword: () => Promise.resolve(undefined),
-  application: () =>
-    Promise.resolve({
+  application: () => {
+    const session = demoEngine();
+    if (session.archiveBytes === null) {
+      // One-off honest size report for Settings; cached for the session.
+      session.archiveBytes = JSON.stringify(session.archive.listens).length;
+    }
+    return Promise.resolve({
       boot_id: "demo",
       version: "demo",
       revision: "demo",
-      started_at_ms: Date.now(),
+      started_at_ms: session.startedAtMs,
       schema: null,
-      archive_bytes: 0,
+      archive_bytes: session.archiveBytes,
       artwork_bytes: 0,
       listens_bytes: 0,
       backups_bytes: 0,
-      total_storage_bytes: 0,
-      listens: 0,
-      tracks: 0,
-      artists: 0,
-      albums: 0,
+      total_storage_bytes: session.archiveBytes,
+      listens: session.archive.totals.records,
+      tracks: CATALOG.tracks.length,
+      artists: CATALOG.artists.length,
+      albums: CATALOG.albums.length,
       images: 0,
-      first_listen_ms: null,
+      first_listen_ms: session.archive.firstListenMs,
       license: "GPL-3.0-or-later",
       repository: "https://github.com/itsmrma/scrobbl-rs",
-    }),
+    });
+  },
   onThisDay: () =>
     Promise.resolve({
       month_day: new Date().toISOString().slice(5, 10),
@@ -658,16 +746,50 @@ export const api: (typeof import("../../frontend/src/api"))["api"] = {
   // The demo stays signed in: every fresh session is authenticated, so
   // Sign out simply returns to the shell (the polite toast lands with #348).
   logout: () => Promise.resolve(undefined),
-  preferences: () => Promise.resolve(demoPreferences()),
-  savePreferences: (form) =>
-    Promise.resolve({ preferences: form.preferences, job_id: null }),
-  saveSelectedPeriod: (period, from, to) =>
-    Promise.resolve({
-      ...demoPreferences(),
+  preferences: () => Promise.resolve(demoPreferencesFor(demoEngine())),
+  savePreferences: (form) => {
+    const session = demoEngine();
+    const next = form.preferences;
+    session.overlay.preferences = {
+      name: next.name,
+      initial_period: next.initial_period,
+      selected_period: next.selected_period,
+      selected_from: next.selected_from,
+      selected_to: next.selected_to,
+      hour_format: next.hour_format,
+      timezone: next.timezone,
+      week_start: next.week_start,
+    };
+    if (
+      next.timezone !== session.overlay.timezone ||
+      next.week_start !== session.overlay.weekStart
+    ) {
+      // Keep the in-memory archive consistent with the new assigned calendar
+      // (regeneration is ~80 ms and preserves seed + anchor).
+      session.overlay.timezone = next.timezone;
+      session.overlay.weekStart = next.week_start;
+      session.archive = generateArchive({
+        seed: session.overlay.seed,
+        anchorMs: session.overlay.anchorMs,
+        timezone: session.overlay.timezone,
+        weekStart: session.overlay.weekStart,
+      });
+      session.archiveBytes = null;
+    }
+    saveOverlay(session.overlay, session.storage);
+    return Promise.resolve({ preferences: next, job_id: null });
+  },
+  saveSelectedPeriod: (period, from, to) => {
+    const session = demoEngine();
+    session.overlay.preferences = {
+      ...session.overlay.preferences,
       selected_period: period,
       selected_from: from || null,
       selected_to: to || null,
-    }),
+    };
+    saveOverlay(session.overlay, session.storage);
+    return Promise.resolve(demoPreferencesFor(session));
+  },
   dashboardLayout: () =>
     Promise.resolve({
       version: 1,
@@ -791,7 +913,14 @@ export const api: (typeof import("../../frontend/src/api"))["api"] = {
   imports: () => Promise.resolve([]),
   deleteImportFile: () => Promise.resolve({ removed: 0 }),
   deleteAllImports: () => Promise.resolve({ removed: 0 }),
-  resetArchive: () => Promise.resolve({ ok: true }),
+  // Archive-level reset: wipes the demo overlay namespace (seed, anchor,
+  // mutations) so the next access boots a fresh deterministic archive. The
+  // full "Reset demo" chrome (app preference keys + reload) lands with #349.
+  resetArchive: () => {
+    clearOverlay(engineSession ? engineSession.storage : undefined);
+    engineSession = null;
+    return Promise.resolve({ ok: true });
+  },
   importSpotify: () => Promise.resolve({ job_id: "" }),
   activities: () => Promise.resolve([]),
   activity: (id) =>
