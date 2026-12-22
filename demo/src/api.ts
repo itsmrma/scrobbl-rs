@@ -67,6 +67,7 @@ import {
   readDashboardLayout,
   saveDashboardLayout as saveDashboardLayoutToOverlay,
 } from "./layout-store.ts";
+import { choicesFor, historyFor, searchFor } from "./search-history.ts";
 import { createMcpDemoServer, type McpDemoServer } from "./mcp.ts";
 import {
   clearOverlay,
@@ -861,16 +862,29 @@ export const api: (typeof import("../../frontend/src/api"))["api"] = {
     }),
   dashboard: (params) =>
     analyticsCall(() => dashboardFor(demoEngine().archive, params, Date.now())),
-  history: () =>
-    Promise.resolve({
-      items: [],
-      total: 0,
-      page: 0,
-      page_size: 50,
-      timezone: DEMO_TIMEZONE,
+  // Library search, entity choices, and Listening History filtering
+  // (ticket #341): the deterministic archive answers through
+  // ./search-history.ts behind the same async boundary as the analytics.
+  history: (params) =>
+    analyticsCall(() => {
+      const session = demoEngine();
+      return historyFor(
+        session.archive,
+        params,
+        session.overlay.localNames,
+        Date.now(),
+      );
     }),
-  choices: () => Promise.resolve([]),
-  search: () => Promise.resolve([]),
+  choices: (kind, q) =>
+    analyticsCall(() => {
+      const session = demoEngine();
+      return choicesFor(session.archive, kind, q, session.overlay.localNames);
+    }),
+  search: (kind, q) =>
+    analyticsCall(() => {
+      const session = demoEngine();
+      return searchFor(session.archive, kind, q, session.overlay.localNames);
+    }),
   rankings: () =>
     Promise.resolve({ items: [], total: 0, page: 0, page_size: 50 }),
   music: (kind, id) =>
