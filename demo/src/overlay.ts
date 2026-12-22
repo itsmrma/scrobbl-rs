@@ -119,6 +119,28 @@ export interface DemoOverlay {
     revisions: Record<string, number>;
     nextDecisionSeq: number;
   };
+  /** Simulated Spotify connection & Now Playing state (ticket #344). */
+  spotify?: {
+    configured: boolean;
+    connected: boolean;
+    sync_seconds: number;
+    now_playing_seconds: number;
+    last_attempt_ms: number | null;
+    last_sync_ms: number | null;
+    last_added: number | null;
+    verified_at_ms: number | null;
+    sync_count: number;
+    appended_listens: number;
+    connect_attempt: string | null;
+    connect_started_ms: number | null;
+  };
+  /** Simulated imports & Activities feed (ticket #345). */
+  imports?: {
+    files: unknown[];
+    activities: unknown[];
+    seenFilenames: string[];
+    nextSeq: number;
+  };
 }
 
 /** Minimal storage surface so tests can inject failing/quota-limited stubs. */
@@ -315,6 +337,12 @@ function sanitizeOverlay(parsed: unknown): DemoOverlay | null {
     layouts: isRecord(parsed.layouts) ? parsed.layouts : {},
     review: isRecord(parsed.review)
       ? (parsed.review as DemoOverlay["review"])
+      : undefined,
+    spotify: isRecord(parsed.spotify)
+      ? (parsed.spotify as DemoOverlay["spotify"])
+      : undefined,
+    imports: isRecord(parsed.imports)
+      ? (parsed.imports as DemoOverlay["imports"])
       : undefined,
   };
 }

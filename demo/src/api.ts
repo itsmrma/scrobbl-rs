@@ -36,6 +36,31 @@ import {
   undoReviewFlow,
 } from "./duplicates.ts";
 import {
+  acknowledgeAllDemoActivities,
+  acknowledgeDemoActivity,
+  cancelDemoActivity,
+  deleteAllDemoImports,
+  deleteDemoImportFile,
+  demoActivitiesList,
+  demoActivityDetail,
+  demoImportLimits,
+  demoImportsList,
+  demoListenBrainzOriginals,
+  queueSimulatedArtworkBackfill,
+  queueSimulatedImport,
+} from "./imports-activities.ts";
+import {
+  cancelDemoSpotifyConnect,
+  demoNowPlayingFor,
+  demoSpotifyConnectStatus,
+  demoSpotifyStatusFor,
+  disconnectDemoSpotify,
+  runDemoSpotifySync,
+  saveDemoSpotifyCredentials,
+  saveDemoSpotifyIntervals,
+  startDemoSpotifyConnect,
+} from "./live-spotify.ts";
+import {
   ARTWORK_TEMPLATES,
   defaultTemplateIndex,
   encodeUploadedImage,
@@ -257,27 +282,8 @@ function demoPreferences(): Preferences {
 }
 
 function demoSpotifyStatus(): SpotifyStatus {
-  return {
-    configured: false,
-    connected: false,
-    credentials_from_env: false,
-    redirect_uri: "",
-    sync_seconds: 900,
-    now_playing_seconds: 30,
-    connection: "",
-    collection: "",
-    last_attempt_ms: null,
-    last_sync_ms: null,
-    last_added: null,
-    verified_at_ms: null,
-    last_error: null,
-    now_playing_error: null,
-    now_playing_timing: null,
-    coverage_warning: null,
-    retry_at_ms: null,
-    rate_limit_reason: null,
-    review_count: reviewCount(demoEngine().overlay),
-  };
+  const session = demoEngine();
+  return demoSpotifyStatusFor(session.overlay, reviewCount(session.overlay));
 }
 
 function demoUpdateStatus() {
@@ -700,17 +706,39 @@ export const api: (typeof import("../../frontend/src/api"))["api"] = {
         member_ids,
       );
     }),
-  listenBrainzLimits: () =>
-    Promise.resolve({
-      upload_bytes: 0,
-      expanded_bytes: 0,
-      members: 0,
-      row_bytes: 0,
+  listenBrainzLimits: () => Promise.resolve(demoImportLimits()),
+  listenBrainzOriginals: (id, offset) =>
+    analyticsCall(() =>
+      demoListenBrainzOriginals(demoEngine().overlay, id, offset),
+    ),
+  importListenBrainz: (form) =>
+    analyticsCall(() => {
+      const session = demoEngine();
+      const file = form.get("file");
+      const name =
+        file && typeof (file as { name?: unknown }).name === "string"
+          ? String((file as { name: string }).name)
+          : "listenbrainz-upload.jsonl";
+      const res = queueSimulatedImport(
+        session.overlay,
+        session.storage,
+        "listenbrainz_import",
+        name,
+      );
+      return { jobs: [res.jobId] };
     }),
-  listenBrainzOriginals: () =>
-    Promise.resolve({ total: 0, files: [], rows: [] }),
-  importListenBrainz: () => Promise.resolve({ jobs: [] }),
-  fetchListenBrainz: () => Promise.resolve({ jobs: [] }),
+  fetchListenBrainz: (form) =>
+    analyticsCall(() => {
+      const session = demoEngine();
+      const label = `listenbrainz-${(form.username || "sora").trim()}-${form.from || "all"}.jsonl`;
+      const res = queueSimulatedImport(
+        session.overlay,
+        session.storage,
+        "listenbrainz_fetch",
+        label,
+      );
+      return { jobs: [res.jobId] };
+    }),
   // Library details & edits (ticket #342): local name corrections and
   // personal ratings layer over the deterministic catalog through ./curation.ts
   // and persist in the demo overlay; the original source names stay recoverable.
@@ -768,11 +796,9 @@ export const api: (typeof import("../../frontend/src/api"))["api"] = {
   saveArtworkSettings: (settings) =>
     Promise.resolve(saveArtworkSettings(settings.providers)),
   backfillArtwork: () =>
-    Promise.resolve({
-      ok: true,
-      queued: 0,
-      queued_albums: 0,
-      queued_artists: 0,
+    analyticsCall(() => {
+      const session = demoEngine();
+      return queueSimulatedArtworkBackfill(session.overlay, session.storage);
     }),
   unavailableArtwork: (params) => {
     const pending = UNAVAILABLE_ARTWORK_SEED.filter(
@@ -983,37 +1009,77 @@ export const api: (typeof import("../../frontend/src/api"))["api"] = {
   // The demo archive is already open: no boot status to wait for.
   bootStatus: () => Promise.resolve(null),
   spotify: () => Promise.resolve(demoSpotifyStatus()),
-  saveSpotifyIntervals: (intervals) => Promise.resolve(intervals),
-  nowPlaying: () => Promise.resolve(null),
-  credentials: () => Promise.resolve(undefined),
-  connect: () => Promise.resolve({ url: "", attempt: "" }),
-  connectStatus: () => Promise.resolve({ outcome: "pending", message: null }),
-  cancelConnect: () => Promise.resolve(undefined),
+  saveSpotifyIntervals: (intervals) =>
+    analyticsCall(() => {
+      const session = demoEngine();
+      return saveDemoSpotifyIntervals(
+        session.overlay,
+        session.storage,
+        intervals,
+      );
+    }),
+  nowPlaying: () =>
+    Promise.resolve(demoNowPlayingFor(demoEngine().overlay, Date.now())),
+  credentials: () =>
+    analyticsCall(() => {
+      const session = demoEngine();
+      saveDemoSpotifyCredentials(session.overlay, session.storage);
+    }),
+  connect: () =>
+    analyticsCall(() => {
+      const session = demoEngine();
+      return startDemoSpotifyConnect(session.overlay, session.storage);
+    }),
+  connectStatus: () =>
+    analyticsCall(() => {
+      const session = demoEngine();
+      return demoSpotifyConnectStatus(session.overlay, session.storage);
+    }),
+  cancelConnect: () =>
+    analyticsCall(() => {
+      const session = demoEngine();
+      cancelDemoSpotifyConnect(session.overlay, session.storage);
+    }),
   sync: () =>
-    Promise.resolve({
-      originals: 0,
-      variants: 0,
-      added: 0,
-      reconciled: 0,
-      duplicates: 0,
-      skipped: 0,
-      invalid: 0,
-      ambiguous: 0,
-      errors: [],
+    analyticsCall(() => {
+      const session = demoEngine();
+      return runDemoSpotifySync(session.overlay, session.storage);
     }),
-  retrySpotifyNow: () => Promise.resolve({ status: "ok", message: "" }),
-  disconnect: () => Promise.resolve(undefined),
-  importLimits: () =>
-    Promise.resolve({
-      upload_bytes: 0,
-      expanded_bytes: 0,
-      member_bytes: 0,
-      row_bytes: 0,
-      files: 0,
+  retrySpotifyNow: () =>
+    analyticsCall(() => {
+      const session = demoEngine();
+      const res = runDemoSpotifySync(session.overlay, session.storage);
+      return {
+        status: "ok",
+        message: `Synced ${res.added} simulated listen${res.added === 1 ? "" : "s"}.`,
+      };
     }),
-  imports: () => Promise.resolve([]),
-  deleteImportFile: () => Promise.resolve({ removed: 0 }),
-  deleteAllImports: () => Promise.resolve({ removed: 0 }),
+  disconnect: () =>
+    analyticsCall(() => {
+      const session = demoEngine();
+      disconnectDemoSpotify(session.overlay, session.storage);
+    }),
+  importLimits: () => {
+    const limits = demoImportLimits();
+    return Promise.resolve({
+      upload_bytes: limits.upload_bytes,
+      expanded_bytes: limits.expanded_bytes,
+      member_bytes: limits.expanded_bytes,
+      row_bytes: limits.row_bytes,
+      files: limits.members,
+    });
+  },
+  imports: () => analyticsCall(() => demoImportsList(demoEngine().overlay)),
+  deleteImportFile: (file_id) =>
+    analyticsCall(() => {
+      const session = demoEngine();
+      return deleteDemoImportFile(session.overlay, session.storage, file_id);
+    }),
+  deleteAllImports: () =>
+    analyticsCall(() => {
+      const session = demoEngine();
+      return deleteAllDemoImports(session.overlay, session.storage);
+    }),
   // Archive-level reset: wipes the demo overlay namespace (seed, anchor,
   // mutations) so the next access boots a fresh deterministic archive. The
   // full "Reset demo" chrome (app preference keys + reload) lands with #349.
@@ -1022,45 +1088,43 @@ export const api: (typeof import("../../frontend/src/api"))["api"] = {
     engineSession = null;
     return Promise.resolve({ ok: true });
   },
-  importSpotify: () => Promise.resolve({ job_id: "" }),
-  activities: () => Promise.resolve([]),
-  activity: (id) =>
-    Promise.resolve({
-      source_parameters: {},
-      issues: [],
-      activity: {
-        id,
-        created_at_ms: 0,
-        kind: "",
-        state: "completed",
-        filename: null,
-        attempt: 1,
-        processed: 0,
-        added: 0,
-        reconciled: 0,
-        duplicates: 0,
-        invalid: 0,
-        skipped: 0,
-        ambiguous: 0,
-        retry_at_ms: null,
-        error_code: null,
-        expected_rows: null,
-        phase: "",
-        outcome: null,
-        inventory_complete: true,
-        originals: 0,
-        variants: 0,
-        below_threshold: 0,
-        target_timezone: null,
-        target_week_start: null,
-        acknowledged_at_ms: null,
-      },
-      members: [],
+  importSpotify: (form) =>
+    analyticsCall(() => {
+      const session = demoEngine();
+      const file = form.get("file");
+      const name =
+        file && typeof (file as { name?: unknown }).name === "string"
+          ? String((file as { name: string }).name)
+          : "Streaming_History_Audio_Demo.json";
+      const res = queueSimulatedImport(
+        session.overlay,
+        session.storage,
+        "spotify_import",
+        name,
+      );
+      return { job_id: res.jobId };
     }),
-  activityAction: () => Promise.resolve(undefined),
-  acknowledgeActivity: () => Promise.resolve({ ok: true }),
+  activities: (page = 0, kind = "") =>
+    analyticsCall(() => demoActivitiesList(demoEngine().overlay, page, kind)),
+  activity: (id) =>
+    analyticsCall(() => demoActivityDetail(demoEngine().overlay, id)),
+  activityAction: (id, action) =>
+    analyticsCall(() => {
+      if (action === "cancel") {
+        const session = demoEngine();
+        cancelDemoActivity(session.overlay, session.storage, id);
+      }
+    }),
+  acknowledgeActivity: (id) =>
+    analyticsCall(() => {
+      const session = demoEngine();
+      return acknowledgeDemoActivity(session.overlay, session.storage, id);
+    }),
   acknowledgeAllActivities: () =>
-    Promise.resolve({ ok: true, acknowledged: 0 }),
+    analyticsCall(() => {
+      const session = demoEngine();
+      return acknowledgeAllDemoActivities(session.overlay, session.storage);
+    }),
   recovery: () =>
     Promise.resolve({
       assets: [],
