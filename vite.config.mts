@@ -17,6 +17,10 @@ const backend: ProxyOptions = {
 
 export default defineConfig({
   root: "frontend",
+  // Compile-time demo seam flag (ticket #335), pinned to false for the
+  // self-hosted production build so esbuild folds every __DEMO_MODE__ branch
+  // away. The demo build (ticket #336+) defines it as true under /demo/.
+  define: { __DEMO_MODE__: false },
   build: {
     outDir: "../static/dist",
     emptyOutDir: true,

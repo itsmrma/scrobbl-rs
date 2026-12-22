@@ -7,6 +7,7 @@ COPY frontend ./frontend
 COPY vite.config.mts ./
 COPY scripts/lint-frontend.cjs ./scripts/lint-frontend.cjs
 COPY scripts/frontend-notices.cjs ./scripts/frontend-notices.cjs
+COPY scripts/verify-no-demo-leak.cjs ./scripts/verify-no-demo-leak.cjs
 RUN npm run build
 
 FROM rust:1.100.1-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85 AS build

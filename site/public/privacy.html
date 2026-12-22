@@ -24,6 +24,7 @@
         <span>scrobbl<span class="accent">.</span>rs</span>
       </a>
       <nav class="nav-links" aria-label="Primary">
+        <a href="/demo/">Demo</a>
         <a href="/#features">Features</a>
         <a href="/#trust">How it counts</a>
         <a href="/#install">Install</a>
@@ -36,10 +37,10 @@
   <main id="main" class="wrap legal">
     <article class="legal-article">
       <h1>Privacy &amp; Cookie Policy<span class="accent">.</span></h1>
-      <p class="legal-meta">Last updated: December 10, 2026 &middot; Notice pursuant to Art. 13 Regulation (EU) 2016/679 (GDPR) and Art. 122 Italian Legislative Decree 196/2003.</p>
+      <p class="legal-meta">Last updated: December 21, 2026 &middot; Notice pursuant to Art. 13 Regulation (EU) 2016/679 (GDPR) and Art. 122 Italian Legislative Decree 196/2003.</p>
 
       <div class="legal-summary">
-        <p><strong>Plain-language summary:</strong> This is a static informational website for an open-source project. It has no user accounts, no forms, no analytics, no marketing trackers, no first-party cookies, and no browser storage. Only standard network connection data is processed by Cloudflare to deliver the pages and protect the site from abuse.</p>
+        <p><strong>Plain-language summary:</strong> This is a static informational website for an open-source project. The informational pages (<code>/</code> and <code>/privacy</code>) have no user accounts, no forms, no analytics, no marketing trackers, no first-party cookies, and no browser storage. The interactive demo at <a href="/demo/"><code>/demo/</code></a> runs entirely in your browser on invented data: it uses strictly functional, user-initiated <code>localStorage</code> solely on your device to remember your demo changes, never sends that storage to any server, and erases it immediately when you use Reset demo. Only standard network connection data is processed by Cloudflare to deliver the pages and protect the site from abuse.</p>
       </div>
 
       <h2>1. Scope</h2>
@@ -78,7 +79,8 @@
       <h2>6. Cookies and Browser Storage</h2>
       <p>Pursuant to Art. 122 of the Italian Privacy Code (Legislative Decree 196/2003) and the Guidelines of the Italian Data Protection Authority (<em>Garante per la protezione dei dati personali</em>) of 10 June 2021:</p>
       <ul>
-        <li><strong>No first-party cookies or web storage:</strong> this Website sets no first-party cookies, makes no use of <code>localStorage</code>, <code>sessionStorage</code>, or <code>IndexedDB</code>, and performs no browser fingerprinting. The accent colour picker on the home page keeps its state only in page memory and resets on reload.</li>
+        <li><strong>Informational pages (<code>/</code> and <code>/privacy</code>) &mdash; strictly zero storage:</strong> these pages set no first-party cookies, make no use of <code>localStorage</code>, <code>sessionStorage</code>, or <code>IndexedDB</code>, and perform no browser fingerprinting. The accent colour picker on the home page keeps its state only in page memory and resets on reload.</li>
+        <li><strong>Interactive demo (<code>/demo/</code>) &mdash; strictly functional, local-only storage:</strong> the demo runs entirely in your browser against invented data and never contacts a server with your data. When you interact with it &mdash; for example changing preferences, rating music, or correcting a name &mdash; it stores those changes in a dedicated <code>localStorage</code> entry (<code>scrobbl.demo.overlay.v1</code>) solely on your device so they survive a reload. This storage is strictly functional and user-initiated: it is never transmitted to any server or third party, and it is erased immediately when you use the demo&rsquo;s Reset demo action or clear your browser data. Because it is strictly necessary to provide the demo experience you explicitly requested, it does not require prior consent pursuant to Art. 122 of the Italian Privacy Code.</li>
         <li><strong>No analytics, marketing, or third-party scripts:</strong> this Website loads no third-party fonts, CDNs, social embeds, or analytics scripts (including Cloudflare Web Analytics). A strict <code>Content-Security-Policy</code> (<code>default-src 'self'</code>) enforces this in your browser.</li>
         <li><strong>Strictly necessary security cookies (Cloudflare):</strong> if automated abuse or bot-mitigation challenges are triggered by Cloudflare&rsquo;s network, Cloudflare may set strictly technical security cookies (such as <code>cf_clearance</code> or <code>__cf_bm</code>, with short lifetimes typically ranging from 30 minutes to 24 hours) solely to distinguish human visitors from automated abuse. Because these cookies are strictly technical and necessary for security, they do not require prior consent or a cookie banner.</li>
       </ul>

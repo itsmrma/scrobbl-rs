@@ -1,4 +1,5 @@
 import { queueArtwork, useArtworkRevision } from "./artwork-activity";
+import { resolveArtworkSource } from "./api";
 import {
   createContext,
   useContext,
@@ -257,6 +258,13 @@ export function Cover({
 
   useEffect(() => {
     if (!local || !source) return;
+    // Demo seam (ticket #335): when the API boundary resolves the artwork
+    // synchronously, skip the /api/v1/artwork/... HTTP request entirely.
+    const resolved = resolveArtworkSource(cleanUrl);
+    if (resolved !== null) {
+      setReady({ source, src: resolved });
+      return;
+    }
     if (hero) {
       if (cacheMiss !== source) {
         setReady({ source, src: `${source}&cached=true` });

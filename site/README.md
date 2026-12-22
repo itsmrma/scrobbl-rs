@@ -6,12 +6,24 @@ named `scrobbl-site` (see `wrangler.jsonc`). Assets live in `public/`.
 ## Run and test locally
 
 ```sh
+# From repo root: rebuild the committed interactive demo at site/public/demo/
+npm ci
+npm run lint:web
+npm run typecheck:demo
+npm run build:demo
+npm run test:web
+
+# Site dev server, Playwright tests, and Worker validation
 cd site
 npm ci
-npm run dev           # wrangler dev on http://127.0.0.1:8788
-npm test              # Playwright tests
+npm run dev             # wrangler dev on http://127.0.0.1:8788
+npm test                # Playwright tests (includes /demo/)
 npm run deploy:dry-run  # validate the Worker bundle without deploying
 ```
+
+`site/public/demo/` is committed so Cloudflare Workers Builds deploys with no
+build command. Rebuild via `npm run build:demo` whenever `frontend/` or `demo/`
+sources change; CI enforces freshness with `git diff --exit-code site/public/demo`.
 
 ## One-time Cloudflare Workers Builds setup
 
@@ -47,6 +59,7 @@ is written in:
 
 - `../README.md` (repository root): the "Website" link
 - `public/index.html`: `canonical`, `og:url`, `og:image`, `twitter:image`
+- `public/demo/index.html` (generated via `vite.demo.config.mts`): `canonical`, `og:url`, `og:image`, `twitter:image`
 - `public/privacy.html`: `canonical` and website URL in section 1
 - `public/robots.txt`: the `Sitemap:` line
 - `public/sitemap.xml`: `<loc>` entries

@@ -1,7 +1,13 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-const ROOT = path.resolve(__dirname, "..", "frontend", "src");
+// The production frontend sources and the isolated demo workspace share the
+// same architectural rules (ticket #336). The demo API stub is deliberately
+// NOT exempt from [no-raw-fetch]: the demo must issue zero network requests.
+const ROOTS = [
+  path.resolve(__dirname, "..", "frontend", "src"),
+  path.resolve(__dirname, "..", "demo", "src"),
+].filter((dir, index) => index === 0 || fs.existsSync(dir));
 
 function listTsFiles(dir) {
   const results = [];
@@ -74,8 +80,9 @@ function stripCommentsPreservingLines(source) {
   return out;
 }
 
+const checkedFiles = ROOTS.flatMap((root) => listTsFiles(root));
 const violations = [];
-for (const file of listTsFiles(ROOT)) {
+for (const file of checkedFiles) {
   const rel = path
     .relative(path.resolve(__dirname, ".."), file)
     .replace(/\\/g, "/");
@@ -122,5 +129,5 @@ if (violations.length > 0) {
 }
 
 console.log(
-  `Frontend lint passed (${listTsFiles(ROOT).length} TypeScript files checked).`,
+  `Frontend lint passed (${checkedFiles.length} TypeScript files checked).`,
 );

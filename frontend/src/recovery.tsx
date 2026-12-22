@@ -17,6 +17,7 @@ import {
 } from "./recovery-progress";
 import { date, ErrorText, Icon, lookupRecord, Modal, useToast } from "./ui";
 import { Link } from "./navigation";
+import { ServerDownloadAnchor } from "./server-download";
 import { SkeletonList } from "./skeleton";
 
 export function Recovery({
@@ -355,13 +356,12 @@ export function Recovery({
         <ErrorText>{asset.error}</ErrorText>
         <div className="connection-actions">
           {asset.state === "ready" && (
-            <a
+            <ServerDownloadAnchor
               className="button secondary"
               href={`/api/v1/recovery/${asset.id}`}
-              download
             >
               <Icon>download</Icon>Download
-            </a>
+            </ServerDownloadAnchor>
           )}
           {asset.state === "ready" && asset.format === "zip" && (
             <>
