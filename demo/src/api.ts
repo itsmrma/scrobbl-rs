@@ -51,6 +51,7 @@ import {
 import { CATALOG } from "./catalog.ts";
 import { generateArchive, type DemoArchive } from "./archive.ts";
 import { createMcpDemoServer, type McpDemoServer } from "./mcp.ts";
+import { rankingPage } from "./rankings.ts";
 import {
   clearOverlay,
   loadOverlay,
@@ -850,8 +851,17 @@ export const api: (typeof import("../../frontend/src/api"))["api"] = {
     }),
   choices: () => Promise.resolve([]),
   search: () => Promise.resolve([]),
-  rankings: () =>
-    Promise.resolve({ items: [], total: 0, page: 0, page_size: 50 }),
+  rankings: (kind, params) => {
+    // The rankings engine throws the production BadRequest messages; reject
+    // exactly like the HTTP boundary would (the client throws Error(error)).
+    try {
+      return Promise.resolve(rankingPage(demoEngine().archive, kind, params));
+    } catch (error) {
+      return Promise.reject(
+        error instanceof Error ? error : new Error(String(error)),
+      );
+    }
+  },
   music: (kind, id) =>
     Promise.resolve({
       id,
