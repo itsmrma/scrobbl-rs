@@ -47,8 +47,16 @@ import {
   demoImportsList,
   demoListenBrainzOriginals,
   queueSimulatedArtworkBackfill,
+  queueSimulatedCalendarJob,
   queueSimulatedImport,
 } from "./imports-activities.ts";
+import {
+  createDemoBackup,
+  createDemoExport,
+  demoBackupAction,
+  demoRecoveryOverview,
+  uploadDemoBackup,
+} from "./recovery.ts";
 import {
   cancelDemoSpotifyConnect,
   demoNowPlayingFor,
@@ -853,9 +861,12 @@ export const api: (typeof import("../../frontend/src/api"))["api"] = {
   session: () => Promise.resolve(demoSession()),
   login: () => Promise.resolve({ csrf: "" }),
   setUsername: () => Promise.resolve(undefined),
-  // The demo stays signed in: every fresh session is authenticated, so
-  // Sign out simply returns to the shell (the polite toast lands with #348).
-  logout: () => Promise.resolve(undefined),
+  // The demo stays signed in: rejecting triggers the non-locking toast in
+  // account-settings.tsx without stranding the visitor on a login wall.
+  logout: () =>
+    Promise.reject(
+      new Error("Demo mode stays signed in — use Reset demo to start fresh."),
+    ),
   preferences: () => Promise.resolve(demoPreferencesFor(demoEngine())),
   savePreferences: (form) => {
     const session = demoEngine();
@@ -870,6 +881,7 @@ export const api: (typeof import("../../frontend/src/api"))["api"] = {
       timezone: next.timezone,
       week_start: next.week_start,
     };
+    let job_id: string | null = null;
     if (
       next.timezone !== session.overlay.timezone ||
       next.week_start !== session.overlay.weekStart
@@ -885,9 +897,17 @@ export const api: (typeof import("../../frontend/src/api"))["api"] = {
         weekStart: session.overlay.weekStart,
       });
       session.archiveBytes = null;
+      if (form.calendar_scope === "all") {
+        job_id = queueSimulatedCalendarJob(
+          session.overlay,
+          session.storage,
+          next.timezone,
+          next.week_start,
+        );
+      }
     }
     saveOverlay(session.overlay, session.storage);
-    return Promise.resolve({ preferences: next, job_id: null });
+    return Promise.resolve({ preferences: next, job_id });
   },
   saveSelectedPeriod: (period, from, to) => {
     const session = demoEngine();
@@ -1126,16 +1146,27 @@ export const api: (typeof import("../../frontend/src/api"))["api"] = {
       return acknowledgeAllDemoActivities(session.overlay, session.storage);
     }),
   recovery: () =>
-    Promise.resolve({
-      assets: [],
-      paused: false,
-      restart_required: false,
-      active_jobs: [],
+    analyticsCall(() => demoRecoveryOverview(demoEngine().overlay)),
+  createBackup: () =>
+    analyticsCall(() => {
+      const session = demoEngine();
+      createDemoBackup(session.overlay, session.storage);
     }),
-  createBackup: () => Promise.resolve(undefined),
-  exportArchive: () => Promise.resolve(undefined),
-  backupAction: () => Promise.resolve(undefined),
-  uploadBackup: () => Promise.resolve(undefined),
+  exportArchive: (format) =>
+    analyticsCall(() => {
+      const session = demoEngine();
+      createDemoExport(session.overlay, session.storage, format);
+    }),
+  backupAction: (id, action) =>
+    analyticsCall(() => {
+      const session = demoEngine();
+      demoBackupAction(session.overlay, session.storage, id, action);
+    }),
+  uploadBackup: (file) =>
+    analyticsCall(() => {
+      const session = demoEngine();
+      uploadDemoBackup(session.overlay, session.storage, file.size);
+    }),
   restoreBackup: () => Promise.resolve(undefined),
   resumeRecovery: () => Promise.resolve(undefined),
   mcpSettings: () => mcpResult(() => mcpServer().settings()),

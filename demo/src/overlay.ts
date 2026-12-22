@@ -141,6 +141,11 @@ export interface DemoOverlay {
     seenFilenames: string[];
     nextSeq: number;
   };
+  /** Simulated Data & Recovery assets (ticket #346). */
+  recovery?: {
+    assets: unknown[];
+    nextSeq: number;
+  };
 }
 
 /** Minimal storage surface so tests can inject failing/quota-limited stubs. */
@@ -343,6 +348,9 @@ function sanitizeOverlay(parsed: unknown): DemoOverlay | null {
       : undefined,
     imports: isRecord(parsed.imports)
       ? (parsed.imports as DemoOverlay["imports"])
+      : undefined,
+    recovery: isRecord(parsed.recovery)
+      ? (parsed.recovery as DemoOverlay["recovery"])
       : undefined,
   };
 }
