@@ -3,8 +3,8 @@
   "private": true,
   "scripts": {
     "test:e2e": "node scripts/test-e2e.cjs",
-    "test:web": "node scripts/tests/test_verify_no_demo_leak.cjs && node scripts/tests/test_hash_routing.mjs && node --test demo/tests",
-    "test:demo": "node --test demo/tests/",
+    "test:web": "node scripts/tests/test_verify_no_demo_leak.cjs && node scripts/tests/test_hash_routing.mjs && node --test \"demo/tests/*.test.mjs\"",
+    "test:demo": "node --test \"demo/tests/*.test.mjs\"",
     "format:web": "prettier --write frontend/src/*.{ts,tsx,css} frontend/index.html vite.config.mts tests/*.cjs scripts/*.cjs playwright.config.cjs demo/src/*.ts demo/*.cjs vite.demo.config.mts",
     "lint:web": "node scripts/lint-frontend.cjs",
     "verify:no-demo-leak": "node scripts/verify-no-demo-leak.cjs",
