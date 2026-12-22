@@ -341,3 +341,57 @@ export function clearOverlay(storage?: DemoStorageAdapter | null): void {
     // Nothing to clean up when storage is blocked.
   }
 }
+
+/**
+ * The artwork curation overlay key. Mirrors the private STORAGE_KEY of
+ * ./artwork-store.ts: Reset demo (ticket #349) wipes both demo overlays, but
+ * the artwork module stays untouched, so the key is pinned here and covered
+ * by demo/tests/demo-reset.test.mjs.
+ */
+export const DEMO_ARTWORK_KEY = "scrobbl:demo:artwork:v1";
+
+/**
+ * The browser UI preference keys Reset demo restores to defaults (ticket
+ * #349). Mirrors the `scrobbl:${key}` namespace written by
+ * frontend/src/preferences.ts (theme + the legacy theme key, accent),
+ * main.tsx (sidebar width/collapsed state), selection.ts (page size and the
+ * ranking view, including its scoped `ranking-view-${kind}` variants), and
+ * shared-period.ts (shared period).
+ */
+export const DEMO_UI_PREFERENCE_KEYS: readonly string[] = [
+  "scrobbl:theme",
+  "scrobbl-theme",
+  "scrobbl:accent",
+  "scrobbl:sidebar-collapsed",
+  "scrobbl:sidebar-width",
+  "scrobbl:ranking-view",
+  "scrobbl:ranking-view-artists",
+  "scrobbl:ranking-view-albums",
+  "scrobbl:ranking-view-tracks",
+  "scrobbl:page-size",
+  "scrobbl:selected-period",
+];
+
+/**
+ * Reset demo (ticket #349): wipe the demo overlay, the artwork curation
+ * overlay, and the browser UI preference keys so the next boot starts from
+ * the factory demo. Mirrors clearOverlay's storage contract: an explicit
+ * adapter (including null) overrides browserStorage(), and blocked or
+ * failing storage never throws.
+ */
+export function clearDemoState(storage?: DemoStorageAdapter | null): void {
+  const adapter = storage === undefined ? browserStorage() : storage;
+  if (!adapter) return;
+  const keys: readonly string[] = [
+    DEMO_OVERLAY_KEY,
+    DEMO_ARTWORK_KEY,
+    ...DEMO_UI_PREFERENCE_KEYS,
+  ];
+  for (const key of keys) {
+    try {
+      adapter.removeItem(key);
+    } catch {
+      // Blocked or failing storage: the visit is in-memory anyway.
+    }
+  }
+}
