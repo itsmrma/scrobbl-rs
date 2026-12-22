@@ -50,6 +50,15 @@ no software behaviour beyond the claim listed next to them.
 | Info | Removed listens go to a recoverable trash | `GLOSSARY.md` Possibile duplicato di ascolto, Cestino; `docs/gui-audit.md` (review "Comparisons and Trash views") |
 | Info | A decision can be undone | `GLOSSARY.md` Possibile duplicato di ascolto ("con possibilità di annullamento"); `docs/gui-audit.md` ("persistent paginated decisions expose Undo") |
 
+## Interactive demo (`/demo/`)
+
+| Where | Claim on the page | Source |
+| --- | --- | --- |
+| Hero & Navbar | Try live demo / Demo | Links to `/demo/`, built from the real React/TypeScript frontend via `vite.demo.config.mts` (`ADR-0012`) |
+| Demo popover | Interactive demo · changes stay in your browser | `demo/src/demo-popover.tsx`, `demo/src/overlay.ts` (browser-local `localStorage`, cleared by Reset demo) |
+| Dataset & artwork | Synthetic 42-artist archive with minimal SVG placeholder covers | `demo/src/catalog.ts`, `demo/src/archive.ts`, `demo/src/artwork.ts` (non-affiliation; zero external Spotify/CDN requests; `spotify_url: null`) |
+| Privacy Policy (`/privacy`) | Informational pages remain zero-storage; `/demo/` uses strictly functional device-local storage | `site/public/privacy.html`, `site/public/_headers` (scoped `/demo/*` CSP) |
+
 ## Deliberately not claimed
 
 No performance figures, collection intervals or supported platforms. The

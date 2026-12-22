@@ -62,6 +62,9 @@ jobs:
               continue
             elif [[ "$file" == site/* ]]; then
               run_site=true
+            elif [[ "$file" == frontend/* || "$file" == demo/* || "$file" == vite.demo.config.mts || "$file" == package.json || "$file" == package-lock.json ]]; then
+              run_checks=true
+              run_site=true
             elif [[ "$file" == .github/workflows/checks.yml ]]; then
               run_checks=true
               run_site=true
@@ -208,6 +211,13 @@ jobs:
           node-version: "24"
           cache: npm
           cache-dependency-path: site/package-lock.json
+      - name: Verify committed /demo/ bundle freshness and demo unit tests
+        working-directory: .
+        run: |
+          npm ci
+          npm run build:demo
+          npm run test:web
+          git diff --exit-code site/public/demo
       - run: npm ci
       - run: npm test
         env:
