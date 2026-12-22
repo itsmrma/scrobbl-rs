@@ -6,13 +6,13 @@
    strictly from the design system's surface, border, and OKLab tint tokens.
    ========================================================================== */
 
-/* Pill trigger: the shared button base already enforces the 44px minimum
-   touch target, focus ring, and hover transitions; the pill only reshapes
-   the surface with the accent-tinted OKLab tokens of the topbar pills. */
+/* Square-cornered trigger matching the topbar icon buttons: the shared button
+   base already enforces the 44px minimum touch target, focus ring, and hover
+   transitions; this only tints the surface with the accent OKLab tokens. */
 .demo-trigger {
   min-width: 44px;
   padding: 4px 14px;
-  border-radius: 999px;
+  border-radius: var(--radius-control);
   background: color-mix(in oklab, var(--accent) 14%, var(--surface-raised));
   border: 1px solid color-mix(in oklab, var(--accent) 45%, var(--border-strong));
   font-size: 0.8125rem;

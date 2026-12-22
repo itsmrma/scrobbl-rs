@@ -50,6 +50,7 @@ import {
   Link,
   hasBackNavigation,
   navigate,
+  useLocation,
   useSearch,
 } from "./navigation";
 import {
@@ -366,17 +367,7 @@ function Stats({
             </strong>
           </article>
         )}
-      </div>{" "}
-      {(embedded || totals.unknown_durations > 0) && (
-        <p className={embedded ? "warning widget-totals-note" : "warning"}>
-          {totals.unknown_durations > 0 && (
-            <>
-              Missing durations limit the completeness of listening-time totals
-              and rankings.
-            </>
-          )}
-        </p>
-      )}
+      </div>
     </>
   );
 }
@@ -678,6 +669,7 @@ function RankingsPanel({
     if (savedCardSize === 180) setCardSize(220);
   }, [savedCardSize, setCardSize]);
   const [collage, setCollage] = useState(false);
+  const path = useLocation();
   const search = useSearch();
   const [draft, setDraft] = useState(params.get("q") || "");
   useEffect(() => setDraft(params.get("q") || ""), [search]);
@@ -717,7 +709,7 @@ function RankingsPanel({
   );
   useReportRefreshing(result.loading && result.data !== null);
   const update = (patch: Record<string, string>, resetPages = true) => {
-    const next = new URLSearchParams(location.search);
+    const next = new URLSearchParams(search);
     if (resetPages)
       for (const key of [
         "page",
@@ -746,7 +738,7 @@ function RankingsPanel({
     }
     const qs = next.toString();
     // Preserve the URL and browser history for return navigation.
-    navigate(qs ? `${location.pathname}?${qs}` : location.pathname);
+    navigate(qs ? `${path}?${qs}` : path);
   };
   const reset = () =>
     update({

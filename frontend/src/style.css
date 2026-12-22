@@ -2333,6 +2333,11 @@ dialog.lifecycle-screen {
   font-size: 1rem;
 }
 
+.sidebar-now.artwork-expanded .playback-copy {
+  grid-column: 1 / -1;
+  padding-right: 0;
+}
+
 .playback-copy {
   display: grid;
   gap: 2px;

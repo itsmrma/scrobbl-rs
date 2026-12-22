@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { navigate, useSearch } from "./navigation";
+import { navigate, useLocation, useSearch } from "./navigation";
 import { stored } from "./preferences";
 import {
   applySharedPeriod,
@@ -61,6 +61,7 @@ export function useListPreferences(defaultView = "list", scope = "") {
   };
 }
 export function useSelection(visible: boolean, initialPeriod = "all") {
+  const path = useLocation();
   const search = useSearch();
   const [saved, setSaved] = useState(search);
   const [, setPeriodTick] = useState(0);
@@ -120,7 +121,7 @@ export function useSelection(visible: boolean, initialPeriod = "all") {
       }
     }
     const qs = next.toString();
-    navigate(qs ? `${location.pathname}?${qs}` : location.pathname, false);
+    navigate(qs ? `${path}?${qs}` : path, false);
   };
   return { params, update };
 }

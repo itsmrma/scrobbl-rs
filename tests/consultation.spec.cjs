@@ -1095,7 +1095,7 @@ test.describe("consultation", () => {
       page.getByText("Missing durations limit the completeness", {
         exact: false,
       }),
-    ).toBeVisible();
+    ).toHaveCount(0);
   });
 
   test("artist template customization persists layout, updates across artists, and isolates home", async ({
