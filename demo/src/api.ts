@@ -27,6 +27,15 @@ import type {
   SpotifyStatus,
 } from "../../frontend/src/generated";
 import {
+  decideReviewFlow,
+  executeAutomaticReviewFlow,
+  previewAutomaticReview,
+  reviewCount,
+  reviewPage,
+  reviewTrashPage,
+  undoReviewFlow,
+} from "./duplicates.ts";
+import {
   ARTWORK_TEMPLATES,
   defaultTemplateIndex,
   encodeUploadedImage,
@@ -267,7 +276,7 @@ function demoSpotifyStatus(): SpotifyStatus {
     coverage_warning: null,
     retry_at_ms: null,
     rate_limit_reason: null,
-    review_count: 0,
+    review_count: reviewCount(demoEngine().overlay),
   };
 }
 
@@ -638,28 +647,33 @@ export const api: (typeof import("../../frontend/src/api"))["api"] = {
   controlApplication: () => Promise.resolve(undefined),
   listeningPatterns: (params) =>
     analyticsCall(() => patternsFor(demoEngine().archive, params, Date.now())),
-  reviewTrash: () => Promise.resolve({ total: 0, items: [] }),
+  reviewTrash: (page = 0) =>
+    analyticsCall(() => reviewTrashPage(demoEngine().overlay, page)),
   automaticReview: () =>
-    Promise.resolve({
-      token: "",
-      groups: 0,
-      records: 0,
-      trash: 0,
-      separate: 0,
-      lonely: 0,
-      remaining: 0,
+    analyticsCall(() => previewAutomaticReview(demoEngine().overlay)),
+  executeAutomaticReview: (token) =>
+    analyticsCall(() => {
+      const session = demoEngine();
+      return executeAutomaticReviewFlow(session.overlay, session.storage, token);
     }),
-  executeAutomaticReview: () => Promise.resolve({ removed: 0 }),
-  review: () =>
-    Promise.resolve({
-      total: 0,
-      page: 0,
-      decisions_total: 0,
-      groups: [],
-      recent: [],
+  review: (page = 0, decisionsPage = 0) =>
+    analyticsCall(() => reviewPage(demoEngine().overlay, page, decisionsPage)),
+  decideReview: (ids, revisions, keep_id) =>
+    analyticsCall(() => {
+      const session = demoEngine();
+      return decideReviewFlow(
+        session.overlay,
+        session.storage,
+        ids,
+        revisions,
+        keep_id,
+      );
     }),
-  decideReview: () => Promise.resolve({ decision_id: "", removed: 0 }),
-  undoReview: () => Promise.resolve(undefined),
+  undoReview: (id) =>
+    analyticsCall(() => {
+      const session = demoEngine();
+      undoReviewFlow(session.overlay, session.storage, id);
+    }),
   // Reversible name grouping (ticket #342): the group inspector and the
   // separate/rejoin flow run on ./curation.ts over the demo overlay; source
   // entries and listens are never merged or deleted.

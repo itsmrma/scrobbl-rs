@@ -95,6 +95,30 @@ export interface DemoOverlay {
    * Overlays persisted before the slice fall back to an empty record.
    */
   layouts: Record<string, unknown>;
+  /**
+   * Duplicate review queue, decisions, and Trash state (ticket #343).
+   * Optional so pre-#343 overlays seed cleanly on first access.
+   */
+  review?: {
+    resolvedGroups: string[];
+    decisions: {
+      id: string;
+      at_ms: number;
+      group_id: string;
+      item_ids: string[];
+      keep_id: string | null;
+      trashed_ids: string[];
+      count: number;
+      removed: number;
+    }[];
+    trash: {
+      id: string;
+      decision_id: string | null;
+      trashed_at_ms: number;
+    }[];
+    revisions: Record<string, number>;
+    nextDecisionSeq: number;
+  };
 }
 
 /** Minimal storage surface so tests can inject failing/quota-limited stubs. */
@@ -289,6 +313,9 @@ function sanitizeOverlay(parsed: unknown): DemoOverlay | null {
     nameGroups: stringRecord(parsed.nameGroups) ?? {},
     mcp: sanitizeMcp(parsed.mcp),
     layouts: isRecord(parsed.layouts) ? parsed.layouts : {},
+    review: isRecord(parsed.review)
+      ? (parsed.review as DemoOverlay["review"])
+      : undefined,
   };
 }
 
