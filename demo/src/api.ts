@@ -25,7 +25,6 @@ import type {
   Listen,
   Preferences,
   SpotifyStatus,
-  Totals,
 } from "../../frontend/src/generated";
 import {
   ARTWORK_TEMPLATES,
@@ -50,6 +49,16 @@ import {
 } from "./artwork-store.ts";
 import { CATALOG } from "./catalog.ts";
 import { generateArchive, type DemoArchive } from "./archive.ts";
+import {
+  changeNameGroup as changeNameGroupFlow,
+  consultationScope,
+  detailsFor,
+  editEntity,
+  entityCalendarFor,
+  entityMilestonesFor,
+  musicFor,
+  nameGroupPage,
+} from "./curation.ts";
 import {
   analyticsCall,
   calendarFor,
@@ -269,17 +278,6 @@ function demoUpdateStatus() {
     release_url: null,
     checked_at_ms: null,
     error: null,
-  };
-}
-
-function emptyTotals(): Totals {
-  return {
-    records: 0,
-    listens: 0,
-    tracks: 0,
-    actual_ms: 0,
-    estimated_ms: 0,
-    unknown_durations: 0,
   };
 }
 
@@ -661,9 +659,32 @@ export const api: (typeof import("../../frontend/src/api"))["api"] = {
     }),
   decideReview: () => Promise.resolve({ decision_id: "", removed: 0 }),
   undoReview: () => Promise.resolve(undefined),
-  nameGroup: () =>
-    Promise.resolve({ members: [], total: 0, page: 0, can_rejoin: false }),
-  changeNameGroup: () => Promise.resolve({ group_id: "" }),
+  // Reversible name grouping (ticket #342): the group inspector and the
+  // separate/rejoin flow run on ./curation.ts over the demo overlay; source
+  // entries and listens are never merged or deleted.
+  nameGroup: (kind, id, q, page) =>
+    analyticsCall(() =>
+      nameGroupPage(
+        demoEngine().archive,
+        kind,
+        id,
+        q,
+        page,
+        demoEngine().overlay,
+      ),
+    ),
+  changeNameGroup: (kind, id, action, member_ids) =>
+    analyticsCall(() => {
+      const session = demoEngine();
+      return changeNameGroupFlow(
+        session.overlay,
+        session.storage,
+        kind,
+        id,
+        action,
+        member_ids,
+      );
+    }),
   listenBrainzLimits: () =>
     Promise.resolve({
       upload_bytes: 0,
@@ -675,17 +696,16 @@ export const api: (typeof import("../../frontend/src/api"))["api"] = {
     Promise.resolve({ total: 0, files: [], rows: [] }),
   importListenBrainz: () => Promise.resolve({ jobs: [] }),
   fetchListenBrainz: () => Promise.resolve({ jobs: [] }),
+  // Library details & edits (ticket #342): local name corrections and
+  // personal ratings layer over the deterministic catalog through ./curation.ts
+  // and persist in the demo overlay; the original source names stay recoverable.
   libraryDetails: (kind, id) =>
-    Promise.resolve({
-      // The synthetic archive (ticket #337) supplies names and ratings.
-      name: "",
-      original_name: "",
-      rating: null,
-      custom_image: hasEntityArtwork(kind, id),
-      spotify_url: null,
-      image_credit: currentCredit(kind, id),
+    analyticsCall(() => detailsFor(demoEngine().overlay, kind, id)),
+  editMusic: (kind, id, form) =>
+    analyticsCall(() => {
+      const session = demoEngine();
+      editEntity(session.overlay, session.storage, kind, id, form);
     }),
-  editMusic: () => Promise.resolve(undefined),
   uploadArtwork: (kind, id, file) => {
     if (kind !== "artists" && kind !== "albums")
       return Promise.reject(
@@ -883,31 +903,51 @@ export const api: (typeof import("../../frontend/src/api"))["api"] = {
       );
     }
   },
-  music: (kind, id) =>
-    Promise.resolve({
-      id,
-      name: "",
-      kind:
-        kind === "artists" ? "Artist" : kind === "albums" ? "Album" : "Track",
-      cover_url: null,
-      album_id: null,
-      album: null,
-      artists: [],
-      totals: emptyTotals(),
-      rank: null,
-    }),
+  // Music pages (ticket #342): entity-scoped totals and the period rank
+  // badge come from ./curation.ts, which resolves name-group cards jointly.
+  music: (kind, id, musicParams) =>
+    analyticsCall(() =>
+      musicFor(
+        demoEngine().archive,
+        kind,
+        id,
+        musicParams,
+        demoEngine().overlay,
+        Date.now(),
+      ),
+    ),
   chart: (params) =>
     analyticsCall(() => chartFor(demoEngine().archive, params, Date.now())),
   discoveryRatio: (params) =>
     analyticsCall(() =>
       discoveryRatioFor(demoEngine().archive, params, Date.now()),
     ),
+  // Calendar and milestones are entity-scoped consultation endpoints (the
+  // Music pages pass artist/album/track or kind/id scope): with a scope the
+  // engine narrows the archive view to the name-group card via
+  // ./curation.ts; without one the global analytics path is unchanged.
   calendar: (params) =>
-    analyticsCall(() => calendarFor(demoEngine().archive, params, Date.now())),
+    analyticsCall(() => {
+      const session = demoEngine();
+      const scope = consultationScope(session.overlay, params);
+      return scope
+        ? entityCalendarFor(
+            session.archive,
+            scope,
+            params,
+            session.overlay,
+            Date.now(),
+          )
+        : calendarFor(session.archive, params, Date.now());
+    }),
   milestones: (params) =>
-    analyticsCall(() =>
-      milestonesFor(demoEngine().archive, params, Date.now()),
-    ),
+    analyticsCall(() => {
+      const session = demoEngine();
+      const scope = consultationScope(session.overlay, params);
+      return scope
+        ? entityMilestonesFor(session.archive, scope, session.overlay, Date.now())
+        : milestonesFor(session.archive, params, Date.now());
+    }),
   periodComparison: (params) =>
     analyticsCall(() =>
       periodComparisonFor(demoEngine().archive, params, Date.now()),
