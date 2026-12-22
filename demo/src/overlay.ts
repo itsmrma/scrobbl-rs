@@ -79,6 +79,14 @@ export interface DemoOverlay {
   ratings: Record<string, number>;
   /** User local name corrections layered over the catalog names. */
   localNames: Record<string, string>;
+  /**
+   * Name-group overrides (ticket #342): "kind:entityId" -> manual group id
+   * for source entries separated from their default name group. An absent
+   * entry means the entity stays in its default group, so Rejoin simply
+   * deletes the entry. Overlays persisted before the slice fall back to an
+   * empty record.
+   */
+  nameGroups: Record<string, string>;
   /** Sandboxed MCP server settings and simulated token summaries. */
   mcp: DemoOverlayMcp;
   /**
@@ -145,6 +153,7 @@ export function freshOverlay(nowMs?: number): DemoOverlay {
     preferences: null,
     ratings: {},
     localNames: {},
+    nameGroups: {},
     mcp: { enabled: false, privacy_accepted_at_ms: null, tokens: [] },
     layouts: {},
   };
@@ -276,6 +285,8 @@ function sanitizeOverlay(parsed: unknown): DemoOverlay | null {
     preferences,
     ratings,
     localNames,
+    // Pre-#342 overlays carry no name-group slice: empty record instead.
+    nameGroups: stringRecord(parsed.nameGroups) ?? {},
     mcp: sanitizeMcp(parsed.mcp),
     layouts: isRecord(parsed.layouts) ? parsed.layouts : {},
   };
