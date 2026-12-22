@@ -81,6 +81,12 @@ export interface DemoOverlay {
   localNames: Record<string, string>;
   /** Sandboxed MCP server settings and simulated token summaries. */
   mcp: DemoOverlayMcp;
+  /**
+   * Saved dashboard layouts keyed by template (ticket #339). Entries are raw
+   * JSON: ./layout-store.ts owns the schema and validates them at read time.
+   * Overlays persisted before the slice fall back to an empty record.
+   */
+  layouts: Record<string, unknown>;
 }
 
 /** Minimal storage surface so tests can inject failing/quota-limited stubs. */
@@ -140,6 +146,7 @@ export function freshOverlay(nowMs?: number): DemoOverlay {
     ratings: {},
     localNames: {},
     mcp: { enabled: false, privacy_accepted_at_ms: null, tokens: [] },
+    layouts: {},
   };
 }
 
@@ -270,6 +277,7 @@ function sanitizeOverlay(parsed: unknown): DemoOverlay | null {
     ratings,
     localNames,
     mcp: sanitizeMcp(parsed.mcp),
+    layouts: isRecord(parsed.layouts) ? parsed.layouts : {},
   };
 }
 
