@@ -50,6 +50,23 @@ import {
 } from "./artwork-store.ts";
 import { CATALOG } from "./catalog.ts";
 import { generateArchive, type DemoArchive } from "./archive.ts";
+import {
+  analyticsCall,
+  calendarFor,
+  chartFor,
+  dashboardFor,
+  discoveryRatioFor,
+  milestonesFor,
+  onThisDayFor,
+  periodComparisonFor,
+  patternsFor,
+  topRatedFor,
+} from "./analytics.ts";
+import {
+  parseLayoutTemplate,
+  readDashboardLayout,
+  saveDashboardLayout as saveDashboardLayoutToOverlay,
+} from "./layout-store.ts";
 import { createMcpDemoServer, type McpDemoServer } from "./mcp.ts";
 import {
   clearOverlay,
@@ -606,19 +623,21 @@ export const api: (typeof import("../../frontend/src/api"))["api"] = {
       repository: "https://github.com/itsmrma/scrobbl-rs",
     });
   },
+  // Overview consultation & analytics (ticket #339): the deterministic
+  // archive answers through ./analytics.ts behind a mutation-invalidated
+  // read cache; contract errors reject exactly like the HTTP boundary.
   onThisDay: () =>
-    Promise.resolve({
-      month_day: new Date().toISOString().slice(5, 10),
-      today: new Date().toISOString().slice(0, 10),
-      timezone: DEMO_TIMEZONE,
-      years: [],
+    analyticsCall(() => onThisDayFor(demoEngine().archive, Date.now())),
+  topRated: () =>
+    analyticsCall(() => {
+      const session = demoEngine();
+      return topRatedFor(session.archive, session.overlay.ratings);
     }),
-  topRated: () => Promise.resolve({ artists: [], albums: [], tracks: [] }),
   updateStatus: () => Promise.resolve(demoUpdateStatus()),
   checkUpdate: () => Promise.resolve(demoUpdateStatus()),
   controlApplication: () => Promise.resolve(undefined),
-  listeningPatterns: () =>
-    Promise.resolve({ total: 0, series: {}, coverage: {} }),
+  listeningPatterns: (params) =>
+    analyticsCall(() => patternsFor(demoEngine().archive, params, Date.now())),
   reviewTrash: () => Promise.resolve({ total: 0, items: [] }),
   automaticReview: () =>
     Promise.resolve({
@@ -819,27 +838,29 @@ export const api: (typeof import("../../frontend/src/api"))["api"] = {
     saveOverlay(session.overlay, session.storage);
     return Promise.resolve(demoPreferencesFor(session));
   },
-  dashboardLayout: () =>
-    Promise.resolve({
-      version: 1,
-      widgets: [
-        { id: "totals", type: "totals", colSpan: 6 },
-        { id: "top_artists", type: "top_artists", colSpan: 2 },
-        { id: "top_albums", type: "top_albums", colSpan: 2 },
-        { id: "top_tracks", type: "top_tracks", colSpan: 2 },
-        { id: "activity_chart", type: "activity_chart", colSpan: 6 },
-        { id: "listening_patterns", type: "listening_patterns", colSpan: 3 },
-        { id: "recent_listens", type: "recent_listens", colSpan: 3 },
-      ],
+  // The 6-column Overview layout persists in the demo overlay with the same
+  // factory defaults, validation, and optimistic concurrency as the server
+  // (ADR-0002/ADR-0006, ./layout-store.ts).
+  dashboardLayout: (template) =>
+    analyticsCall(() => {
+      const session = demoEngine();
+      return readDashboardLayout(
+        session.overlay,
+        parseLayoutTemplate(template),
+      );
     }),
-  saveDashboardLayout: (layout) => Promise.resolve(layout),
-  dashboard: () =>
-    Promise.resolve({
-      totals: emptyTotals(),
-      rankings: { artists: [], albums: [], tracks: [] },
-      recent: [],
-      timezone: DEMO_TIMEZONE,
+  saveDashboardLayout: (layout, template) =>
+    analyticsCall(() => {
+      const session = demoEngine();
+      return saveDashboardLayoutToOverlay(
+        session.overlay,
+        session.storage,
+        layout,
+        parseLayoutTemplate(template),
+      );
     }),
+  dashboard: (params) =>
+    analyticsCall(() => dashboardFor(demoEngine().archive, params, Date.now())),
   history: () =>
     Promise.resolve({
       items: [],
@@ -865,49 +886,22 @@ export const api: (typeof import("../../frontend/src/api"))["api"] = {
       totals: emptyTotals(),
       rank: null,
     }),
-  chart: () =>
-    Promise.resolve({
-      grain: "day",
-      buckets: [],
-      mixed_week_starts: false,
-      partial: false,
-    }),
-  discoveryRatio: () =>
-    Promise.resolve({
-      discoveries: 0,
-      repeats: 0,
-      total: 0,
-      discovery_percent: 0,
-    }),
-  calendar: () =>
-    Promise.resolve({
-      days: [],
-      min_date: null,
-      max_date: null,
-      total_listens: 0,
-      years: [],
-    }),
-  milestones: () =>
-    Promise.resolve({
-      total_listens: 0,
-      first_listen: null,
-      last_listen: null,
-      thresholds: [],
-      longest_streak: { days: 0, start_date: null, end_date: null },
-      current_streak: { days: 0, start_date: null, end_date: null },
-    }),
-  periodComparison: () =>
-    Promise.resolve({
-      comparable: false,
-      reason: null,
-      current_from: null,
-      current_to: null,
-      previous_from: null,
-      previous_to: null,
-      current: null,
-      previous: null,
-      deltas: null,
-    }),
+  chart: (params) =>
+    analyticsCall(() => chartFor(demoEngine().archive, params, Date.now())),
+  discoveryRatio: (params) =>
+    analyticsCall(() =>
+      discoveryRatioFor(demoEngine().archive, params, Date.now()),
+    ),
+  calendar: (params) =>
+    analyticsCall(() => calendarFor(demoEngine().archive, params, Date.now())),
+  milestones: (params) =>
+    analyticsCall(() =>
+      milestonesFor(demoEngine().archive, params, Date.now()),
+    ),
+  periodComparison: (params) =>
+    analyticsCall(() =>
+      periodComparisonFor(demoEngine().archive, params, Date.now()),
+    ),
   // The demo archive is already open: no boot status to wait for.
   bootStatus: () => Promise.resolve(null),
   spotify: () => Promise.resolve(demoSpotifyStatus()),
