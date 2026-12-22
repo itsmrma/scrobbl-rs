@@ -44,6 +44,12 @@ Done once by the owner in the Cloudflare dashboard (Workers & Pages >
 Pushes to `main` that touch `site/*` deploy to production. Other branches
 get a preview version via `versions upload`.
 
+When `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are configured as
+GitHub Actions repository secrets, the `Site preview` job in
+`.github/workflows/checks.yml` also uploads a Cloudflare preview version for
+pull requests touching the site or demo (`pr-<number>` alias). Without those
+secrets, the job logs a notice and skips cleanly.
+
 ## Custom domain
 
 The site is served at `https://scrobblrs.benassimatteo.dev`, declared as a
