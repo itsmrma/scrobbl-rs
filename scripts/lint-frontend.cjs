@@ -7,7 +7,7 @@ const path = require("node:path");
 const ROOTS = [
   path.resolve(__dirname, "..", "frontend", "src"),
   path.resolve(__dirname, "..", "demo", "src"),
-];
+].filter((dir, index) => index === 0 || fs.existsSync(dir));
 
 function listTsFiles(dir) {
   const results = [];

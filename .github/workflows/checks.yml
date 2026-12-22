@@ -215,9 +215,11 @@ jobs:
         working-directory: .
         run: |
           npm ci
+          before=$(find site/public/demo -type f | LC_ALL=C sort | xargs sha256sum)
           npm run build:demo
           npm run test:web
-          git diff --exit-code site/public/demo
+          after=$(find site/public/demo -type f | LC_ALL=C sort | xargs sha256sum)
+          diff -u <(printf '%s\n' "$before") <(printf '%s\n' "$after")
       - run: npm ci
       - run: npm test
         env:
