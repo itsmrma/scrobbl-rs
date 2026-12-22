@@ -50,6 +50,25 @@ function demoHtml(): Plugin {
 }
 
 /**
+ * The demo build compiles the shared frontend shell, so the demo-only topbar
+ * Demo control (ticket #349) gets its own entry module: prepending its import
+ * to frontend/src/main.tsx keeps a single Rollup entry and a deterministic
+ * evaluation order — the control registers with the compile-time-gated slot
+ * before the app mounts. The self-hosted production build never loads this
+ * plugin, so demo/src/entry.tsx stays out of the production bundle.
+ */
+function demoEntry(): Plugin {
+  return {
+    name: "demo-entry",
+    enforce: "pre",
+    transform(code, id) {
+      if (!toPosix(id).endsWith("/frontend/src/main.tsx")) return null;
+      return `import "../../demo/src/entry.tsx";\n${code}`;
+    },
+  };
+}
+
+/**
  * The demo HTML entry resolves its favicons relative to /demo/
  * (%BASE_URL%favicon.svg and friends), so the app icons ship next to the
  * demo bundle instead of living on the Rust server.
@@ -96,5 +115,5 @@ export default defineConfig({
       },
     },
   },
-  plugins: [demoApiAlias(), demoHtml(), demoIcons()],
+  plugins: [demoApiAlias(), demoEntry(), demoHtml(), demoIcons()],
 });
