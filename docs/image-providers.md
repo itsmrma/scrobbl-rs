@@ -23,15 +23,35 @@ such as `狂言` that Deezer and Apple publish in romaji.
 
 - Names are the library's own, after local corrections and name grouping.
 - Album searches use the **album artists** (primary credits, see the glossary),
-  never a guest on one song, so `MAP OF THE SOUL : 7` is searched as BTS.
+  never a guest on one song, so `MAP OF THE SOUL : 7` is searched as BTS. For
+  collaborative albums with multiple primary album artists, providers fall back
+  across additional album artists when earlier queries return no match.
+- Titles and credits normalize fullwidth ASCII characters (`U+FF01`–`U+FF5E`),
+  fullwidth spaces (`U+3000`), and fullwidth CJK brackets (`（...）`, `【...】`)
+  during comparison without altering stored or displayed names.
 - Titles are compared ignoring case, accents, spacing and punctuation, and
-  common edition suffixes such as `(Deluxe Edition)` or `[Remastered]`.
+  common edition or parenthetical featuring suffixes (for example
+  `(Deluxe Edition)`, `[Remastered]`, `(Reissue)`, `(Repackage)`, `(Complete)`,
+  `(Collector's Edition)`, `(Platinum)`, `(Mini Album)`, `(ver. 2)`, or
+  `(feat. ...)`). Distinct release types such as `live`, `acoustic`, `remix`,
+  and `instrumental` are preserved.
+- Artist credits match case-insensitively across collaboration/featuring
+  separators and trailing parenthetical or bracketed featuring clauses while
+  keeping exact-match precedence for embedded-punctuation names such as `AC/DC`
+  or `Florence + The Machine`.
 - A compilation by "Various Artists" matches any album artist.
+- Apple iTunes album matching accepts a title-matching album either when
+  `artistName` matches a target album artist (or compilation sentinel) or when
+  a valid Apple Music `artistViewUrl` contains a matching `/artist/<slug>/`
+  segment (for example romanized `hachioji-p` matching `八王子P`).
 - Deezer homonym artists resolve to the most followed one; placeholder
   silhouettes are skipped.
 - MusicBrainz release groups need a search score of at least 90 and matching
-  title and artist; MusicBrainz artists need a unique exact name or a clear
-  winner. Otherwise the next source is asked.
+  title and artist, matching against each `artist-credit` entry's credited name
+  plus the artist's canonical `name`, `sort-name`, and aliases (`name` and
+  `sort-name`). MusicBrainz artists likewise check `name`, `sort-name`, and
+  aliases while requiring a unique match or a clear winner. Otherwise the next
+  source is asked.
 - Commons files without author and licence are skipped.
 
 ## Engine
@@ -85,7 +105,7 @@ choices: a disabled legacy source disables its successor.
 
 A manual public-service smoke test is available for maintainers:
 `cargo test --locked --lib public_artwork_smoke -- --ignored --nocapture`.
-It creates a temporary archive with Abbey Road, `狂言` by Ado and a BTS album
-with a featured guest, downloads every album and artist image and prints the
-time each took. It never opens the personal archive and is excluded from
-routine CI because public services can change.
+It creates a temporary archive with Abbey Road, `狂言` by Ado, a BTS album
+with a featured guest, and *GRAPHIX* by *Hachioji P*, downloads every album
+and artist image and prints the time each took. It never opens the personal
+archive and is excluded from routine CI because public services can change.
