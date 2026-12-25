@@ -377,11 +377,22 @@ pub async fn image_url(
         };
         save_image(&state, &kind, &id, "custom", &bytes, provenance.as_deref()).await?;
     } else {
+        let mut tx = state.db.begin().await?;
+        sqlx::query("UPDATE archive_state SET revision=revision WHERE singleton=1 AND maintenance=0 RETURNING revision")
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| AppError::Conflict("Archive is in maintenance.".into()))?;
         sqlx::query("DELETE FROM artwork WHERE kind=? AND entity_id=? AND source='custom'")
             .bind(&kind)
             .bind(&id)
-            .execute(&state.db)
+            .execute(&mut *tx)
             .await?;
+        sqlx::query("DELETE FROM artwork_misses WHERE kind=? AND entity_id=?")
+            .bind(&kind)
+            .bind(&id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
     }
     state.clear_consultation_cache().await;
     Ok(Json(serde_json::json!({"saved":true})))

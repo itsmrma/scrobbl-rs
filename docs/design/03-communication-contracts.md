@@ -117,7 +117,7 @@ Requests pass through strict ordered checks before any handler executes (`QR-07`
 | `C-37` | `GET` | `/api/v1/artwork-preview` | Owner SPA; Session cookie | Proxied candidate preview via `PublicResolver` (`library.rs`) | `400`, `401`, `403`, `502` | `FR-24`, `QR-10` |
 | `C-38` | `GET, POST` | `/api/v1/artwork-providers` | Owner SPA; Session cookie (+ CSRF on `POST`) | `ArtworkProviderSettings` (`artwork_settings.rs`) | `400`, `401`, `403`, `500` | `FR-24` |
 | `C-39` | `POST` | `/api/v1/artwork/backfill` | Owner SPA; Session cookie + CSRF | Backfill job trigger (`artwork.rs`) | `401`, `403`, `409`, `500` | `FR-24`, `FR-05` |
-| `C-40` | `GET` | `/api/v1/artwork/unavailable` | Owner SPA; Session cookie | Unavailable artwork list (`artwork.rs`) | `401`, `403`, `500` | `FR-24` |
+| `C-40` | `GET` | `/api/v1/artwork/unavailable` | Owner SPA; Session cookie | Unavailable artwork list (`artwork.rs`); reports `last_checked_at_ms` aligned with the 7-day miss TTL | `401`, `403`, `500` | `FR-24` |
 
 ### 2.5 Duplicate Review & Trash
 
