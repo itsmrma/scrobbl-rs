@@ -15,9 +15,9 @@ Retaining full raw JSON/CSV source row payloads in SQLite or indefinitely on dis
 
 ## Decision
 
-Adopt *compact retention* (*conservazione compatta*) for archived *listens* (*ascolti*):
+Adopt *compact retention* for archived *listens*:
 
-1. Store normalized listens, canonical SHA-256 fingerprints, *original variants* (*variante originale*), *original observations* (*osservazione originale*), and *source occurrences* (*occorrenza sorgente*), forgoing exact reconstruction of unmodeled raw row payloads.
+1. Store normalized listens, canonical SHA-256 fingerprints, *original variants*, *original observations*, and *source occurrences*, forgoing exact reconstruction of unmodeled raw row payloads.
 2. Retain received source files in content-addressed `spool/<sha256>` while any job is pending, failed, or partial; release them after successful completion only when no other active job or backup snapshot needs them.
 3. Schema upgrades create a verified pre-upgrade backup. New technical and portable `scrobbl-backup` copies retain their own required files autonomously so live spool cleanup does not invalidate recovery, while older copies that depend on live spool continue to protect it. Saved backups and prior restore states are never deleted automatically.
 4. JSON exports (`scrobbl-export` v2) explicitly declare `original_retention: "compact"` and the absence of raw payloads; re-importing raw fields not modeled by the application requires re-uploading the original source file.

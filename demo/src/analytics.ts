@@ -5,9 +5,8 @@
  *
  * Computes the Overview and analytics endpoints (dashboard totals and top
  * rankings preview, recent listens, activity charts, listening patterns,
- * discovery ratio, listening calendar *calendario degli ascolti*, listening
- * milestones *traguardo di ascolto* with the non-zero current streak
- * *serie di giorni di ascolto*, On This Day, Top Rated, and period
+ * discovery ratio, listening calendar, listening milestones with the non-zero
+ * current listening streak, On This Day, Top Rated, and period
  * comparison) against the in-memory synthetic archive (ticket #337), honoring
  * every built-in relative/calendar period, custom date ranges, the session
  * anchor, and the assigned-calendar timezone.

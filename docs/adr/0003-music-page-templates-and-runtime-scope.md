@@ -15,11 +15,11 @@ Extending the modular grid from Overview (`ADR-0002`) to artist, album, and trac
 
 ## Decision
 
-Extend the single modular grid and configuration engine from `ADR-0002` to artist, album, and track pages using shared *music page templates* (*template di pagina musicale*):
+Extend the single modular grid and configuration engine from `ADR-0002` to artist, album, and track pages using shared *music page templates*:
 
 1. Each music page type (artist, album, track) has one shared template stored independently in SQLite with its own revision and optimistic conflict control, preserving the existing Home layout.
 2. Widget arrangement and options belong to the template; the displayed entity identity belongs strictly to the runtime context (`Global`, `Artist(id)`, `Album(id)`, `Track(id)`) and is never persisted into the template.
-3. A widget registry declares compatible scopes, period support, and required data, reusing shared archive selection rules (groupings, *local corrections* (*correzione locale*), and consultation rules).
+3. A widget registry declares compatible scopes, period support, and required data, reusing shared archive selection rules (groupings, *local corrections*, and consultation rules).
 4. The entity header remains outside the customizable grid, while analytical widgets live inside the grid, preserving identity, navigation, and actions even when widgets are hidden or reordered.
 5. Configuration uses one contextual editor (accessible from any music page or Settings) using the currently open entity as preview, clarifying that saving updates all pages of that type, preserving unsaved drafts on conflict, and keeping temporary consultation filters separate from the template.
 

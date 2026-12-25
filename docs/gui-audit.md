@@ -412,7 +412,7 @@ Run 40101444186 passed both backends, Firefox, WebKit and Docker. Chromium passe
 
 ### Mobile layout and complete Now Playing disclosure
 
-Follow-up for [Correggere overflow e leggibilità mobile e rendere comprimibile Now Playing](https://github.com/itsmrma/scrobbl-rs/issues/66), checked against all six original screenshots. Hourly patterns use two rows of twelve on phones, with unbroken labels, the same scale, keyboard inspection and the existing filters. Ranking search stays on one row; view buttons and form actions fill their available mobile width. Page controls share two equal columns below the page count. Native date controls, labels, fieldsets and form tracks can shrink within their panels.
+Follow-up for [Fix mobile overflow and readability and make Now Playing collapsible](https://github.com/itsmrma/scrobbl-rs/issues/66), checked against all six original screenshots. Hourly patterns use two rows of twelve on phones, with unbroken labels, the same scale, keyboard inspection and the existing filters. Ranking search stays on one row; view buttons and form actions fill their available mobile width. Page controls share two equal columns below the page count. Native date controls, labels, fieldsets and form tracks can shrink within their panels.
 
 Embedded music history stacks its date and duration below the title on phones, reserves the disclosure target, and bounds its separator to the row. A 320 px regression caught a title column only 28 px wide; document-level scrollbar checks had missed this unreadable layout. Tests also check populated dates, long history metadata and separator geometry, along with the release routes at 320, 375, 390, 430, 768, 844, 1024 and 1440 px.
 

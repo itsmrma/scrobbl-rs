@@ -99,7 +99,7 @@ calendar-preference changes invalidate the browser's derived projections.
 The product contract remains in the [consultation decision](https://github.com/itsmrma/scrobbl-rs/issues/9#issuecomment-6299002083),
 with its [assigned-calendar amendment](https://github.com/itsmrma/scrobbl-rs/issues/11#issuecomment-6299753100).
 Execution and remaining acceptance checks are recorded in
-[Implementare consultazione, pagine musicali e grafici dell’attività](https://github.com/itsmrma/scrobbl-rs/issues/22).
+[Implement consultation, music pages, and activity charts](https://github.com/itsmrma/scrobbl-rs/issues/22).
 
 ### Synthetic resource measurements — 22 October 2026
 
