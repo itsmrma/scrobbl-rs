@@ -6,9 +6,7 @@ This directory holds the versioned, deterministically verified **living project 
 
 All documentation, GitHub issues, pull requests, and specifications in this repository **must be written in English**, matching the application UI and source code.
 
-Because the domain vocabulary in [`GLOSSARY.md`](../../GLOSSARY.md) is written in Italian, English documents preserve precision by:
-1. Using the clear English equivalent in prose (e.g., *compact retention*, *listen reconciliation*, *assigned calendar*, *MCP server*, *MCP token*).
-2. Citing the exact `GLOSSARY.md` term in parentheses on first mention in a document or section (e.g., *compact retention* (*conservazione compatta*)), while strictly respecting every `_Avoid_` distinction defined in the glossary.
+The domain vocabulary in [`GLOSSARY.md`](../../GLOSSARY.md) is authored natively in English. Use its defined terms consistently (for example, *compact retention*, *listen reconciliation*, *assigned calendar*, *MCP server*, *MCP access token*) and strictly respect every `_Avoid_` distinction defined in the glossary.
 
 ## Reading Order (4 Core Project Documents)
 

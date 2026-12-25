@@ -560,7 +560,7 @@ export function MusicTemplatesSettings() {
 }
 export function HttpsGuideModal({ close }: { close: () => void }) {
   return (
-    <Modal title="Guida configurazione HTTPS e dominio" close={close}>
+    <Modal title="HTTPS and domain setup guide" close={close}>
       <div className="guide https-guide-dialog">
         <p>
           Use a trusted HTTPS name reachable over LAN or VPN. Keep scrobbl.rs
