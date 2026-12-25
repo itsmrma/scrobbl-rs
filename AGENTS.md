@@ -30,12 +30,9 @@ Before triaging, read `docs/agents/triage-labels.md`.
 Write **all** documentation, GitHub issues, pull requests, and specifications in
 **English**, matching the UI and code.
 
-- `GLOSSARY.md` at the repo root remains the authoritative domain vocabulary
-  (currently written in Italian). When referencing a glossary concept in English
-  prose, use its clear English equivalent and cite the exact `GLOSSARY.md` term
-  in parentheses or italics on first mention (for example, *compact retention*
-  (*conservazione compatta*) or *listen reconciliation* (*riconciliazione di
-  ascolti*)), following the glossary's `_Avoid_` rules.
+- `GLOSSARY.md` at the repo root is the authoritative domain vocabulary
+  (authored natively in English). Use its defined terms consistently and follow
+  every `_Avoid_` rule.
 - Treat `docs/design/` (starting at [`docs/design/README.md`](docs/design/README.md)) as binding project
   context alongside [`GLOSSARY.md`](GLOSSARY.md) and [`docs/adr/`](docs/adr/).
 

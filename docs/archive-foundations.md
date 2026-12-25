@@ -1,6 +1,6 @@
 # Archive foundations
 
-Implementation handoff for [Implementare fondamenta dell’archivio, lavori persistenti e calendario assegnato](https://github.com/itsmrma/scrobbl-rs/issues/28).
+Implementation handoff for [Implement archive foundations, persistent jobs, and assigned calendar](https://github.com/itsmrma/scrobbl-rs/issues/28).
 Product decisions remain in the issue's linked contracts; this document describes the code and operational limits.
 
 ## Storage and startup

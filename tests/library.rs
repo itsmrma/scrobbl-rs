@@ -1935,3 +1935,210 @@ async fn uploading_custom_artwork_removes_entity_from_unavailable_and_clears_mis
     assert_eq!(after_album["counts"]["artists"], 0);
     assert_eq!(after_album["counts"]["albums"], 0);
 }
+
+#[tokio::test]
+async fn unavailable_artwork_reports_last_checked_at_aligned_with_seven_day_ttl() {
+    const WEEK_MS: i64 = 7 * 86_400_000;
+    let (_dir, state, token) = setup().await;
+    let artist_id: String =
+        sqlx::query_scalar("SELECT id FROM name_groups WHERE kind='artists' LIMIT 1")
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+    let checked_at_ms = auth::now_ms() - 60_000;
+    sqlx::query(
+        "INSERT INTO artwork_misses(kind,entity_id,settings_version,expires_at_ms) VALUES('artists',?,0,?)",
+    )
+    .bind(&artist_id)
+    .bind(checked_at_ms + WEEK_MS)
+    .execute(&state.db)
+    .await
+    .unwrap();
+
+    let res = get(&state, &token, "/api/v1/artwork/unavailable?kind=artists").await;
+    assert_eq!(res["total"], 1);
+    assert_eq!(res["items"][0]["last_checked_at_ms"], checked_at_ms);
+}
+
+#[tokio::test]
+async fn resetting_custom_artwork_and_updating_providers_clear_misses() {
+    const WEEK_MS: i64 = 7 * 86_400_000;
+    let (_dir, state, token) = setup().await;
+    let artist_id: String =
+        sqlx::query_scalar("SELECT id FROM name_groups WHERE kind='artists' LIMIT 1")
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+    let album_id: String =
+        sqlx::query_scalar("SELECT id FROM name_groups WHERE kind='albums' LIMIT 1")
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+    let expires_at_ms = auth::now_ms() + WEEK_MS;
+    sqlx::query(
+        "INSERT INTO artwork_misses(kind,entity_id,settings_version,expires_at_ms) VALUES('artists',?,0,?),('albums',?,0,?)",
+    )
+    .bind(&artist_id)
+    .bind(expires_at_ms)
+    .bind(&album_id)
+    .bind(expires_at_ms)
+    .execute(&state.db)
+    .await
+    .unwrap();
+
+    // Resetting custom artwork ({"url": null}) immediately clears that entity's miss.
+    let (status, body) = call(
+        &state,
+        &token,
+        "POST",
+        &format!("/api/v1/artwork/artists/{artist_id}"),
+        br#"{"url":null}"#.to_vec(),
+        true,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let remaining: Vec<String> = sqlx::query_scalar("SELECT kind FROM artwork_misses")
+        .fetch_all(&state.db)
+        .await
+        .unwrap();
+    assert_eq!(remaining, vec!["albums".to_string()]);
+
+    // Updating image provider settings immediately clears remaining misses.
+    let settings = get(&state, &token, "/api/v1/artwork-providers").await;
+    let (status, body) = call(
+        &state,
+        &token,
+        "POST",
+        "/api/v1/artwork-providers",
+        serde_json::to_vec(&settings).unwrap(),
+        true,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let remaining_after_settings: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM artwork_misses")
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+    assert_eq!(remaining_after_settings, 0);
+}
+
+#[tokio::test]
+async fn weekly_miss_reset_migration_clears_misses_and_resets_active_jobs_only() {
+    let (dir, state, _token) = setup().await;
+    let now = auth::now_ms();
+    let custom_bytes = b"\x89PNG\r\n\x1a\ncustom-art".to_vec();
+    let provider_bytes = b"\x89PNG\r\n\x1a\ndeezer-art".to_vec();
+
+    // Simulate an archive still at migration 0023 before reopening through storage::open.
+    sqlx::query("DELETE FROM _sqlx_migrations WHERE version >= 24")
+        .execute(&state.db)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM artwork_misses")
+        .execute(&state.db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO artwork_misses(kind,entity_id,settings_version,expires_at_ms) VALUES('artists','stale-artist',1,?)",
+    )
+    .bind(now + 3 * 86_400_000)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO artwork(kind,entity_id,source,bytes,mime,checked_at_ms) VALUES('artists','saved-custom','custom',?,'image/png',?),('albums','saved-deezer','deezer',?,'image/png',?)",
+    )
+    .bind(&custom_bytes)
+    .bind(now)
+    .bind(&provider_bytes)
+    .bind(now)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO jobs(id,kind,filename,state,created_at_ms,updated_at_ms,inventory_complete,phase,retry_at_ms,error_code) \
+         VALUES('active-art','artwork','Download library artwork','waiting',?,?,1,'artwork',?,'artwork_provider_wait'),\
+               ('paused-art','artwork','Download library artwork','waiting',?,?,1,'artwork',?,'artwork_paused')",
+    )
+    .bind(now)
+    .bind(now)
+    .bind(now + 60_000)
+    .bind(now)
+    .bind(now)
+    .bind(now + 60_000)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO job_members(job_id,member,kind,state,expected_rows,artwork_retry_at_ms,artwork_attempts,error_code,current_provider) \
+         VALUES('active-art','artists:a1','artists','pending',1,?,3,'artwork_provider_wait','deezer'),\
+               ('paused-art','artists:a2','artists','pending',1,?,2,'artwork_paused','itunes')",
+    )
+    .bind(now + 60_000)
+    .bind(now + 60_000)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    state.storage.close().await;
+    drop(state);
+
+    let reopened = storage::open(dir.path()).await.unwrap();
+    let misses_left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM artwork_misses")
+        .fetch_one(&reopened.writer)
+        .await
+        .unwrap();
+    assert_eq!(misses_left, 0);
+
+    let saved: Vec<(String, String, Vec<u8>)> =
+        sqlx::query_as("SELECT entity_id, source, bytes FROM artwork ORDER BY entity_id")
+            .fetch_all(&reopened.writer)
+            .await
+            .unwrap();
+    assert_eq!(
+        saved,
+        vec![
+            ("saved-custom".into(), "custom".into(), custom_bytes),
+            ("saved-deezer".into(), "deezer".into(), provider_bytes),
+        ]
+    );
+
+    let (active_retry, active_error): (i64, Option<String>) =
+        sqlx::query_as("SELECT retry_at_ms, error_code FROM jobs WHERE id='active-art'")
+            .fetch_one(&reopened.writer)
+            .await
+            .unwrap();
+    assert_eq!((active_retry, active_error), (0, None));
+
+    let (paused_retry, paused_error): (i64, Option<String>) =
+        sqlx::query_as("SELECT retry_at_ms, error_code FROM jobs WHERE id='paused-art'")
+            .fetch_one(&reopened.writer)
+            .await
+            .unwrap();
+    assert_eq!(paused_retry, now + 60_000);
+    assert_eq!(paused_error.as_deref(), Some("artwork_paused"));
+
+    let (m_retry, m_attempts, m_error, m_provider): (i64, i64, Option<String>, Option<String>) =
+        sqlx::query_as(
+            "SELECT artwork_retry_at_ms, artwork_attempts, error_code, current_provider FROM job_members WHERE job_id='active-art'",
+        )
+        .fetch_one(&reopened.writer)
+        .await
+        .unwrap();
+    assert_eq!(
+        (m_retry, m_attempts, m_error, m_provider),
+        (0, 0, None, None)
+    );
+
+    let (pm_retry, pm_attempts, pm_error, pm_provider): (i64, i64, Option<String>, Option<String>) =
+        sqlx::query_as(
+            "SELECT artwork_retry_at_ms, artwork_attempts, error_code, current_provider FROM job_members WHERE job_id='paused-art'",
+        )
+        .fetch_one(&reopened.writer)
+        .await
+        .unwrap();
+    assert_eq!(pm_retry, now + 60_000);
+    assert_eq!(pm_attempts, 2);
+    assert_eq!(pm_error.as_deref(), Some("artwork_paused"));
+    assert_eq!(pm_provider.as_deref(), Some("itunes"));
+    reopened.close().await;
+}

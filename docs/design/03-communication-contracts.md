@@ -5,7 +5,7 @@ This document defines the shared HTTP protocol rules, the exhaustive catalog of 
 - Contract identifiers (`C-xx`) are permanent and never reused.
 - Every `/api/...` and `/auth/...` route registered in [`src/boot.rs`](../../src/boot.rs) and [`src/web.rs`](../../src/web.rs) is mapped to a `C-xx` contract and verified deterministically by [`tests/doc_consistency.rs`](../../tests/doc_consistency.rs).
 - Browser DTO schemas are owned by Rust ([`src/dto.rs`](../../src/dto.rs) and domain modules) and verified against [`frontend/src/generated.ts`](../../frontend/src/generated.ts). This catalog references those sources without duplicating their schemas.
-- Domain terms follow [`GLOSSARY.md`](../../GLOSSARY.md), with exact glossary terms cited in parentheses on first mention.
+- Domain terms follow [`GLOSSARY.md`](../../GLOSSARY.md) using native English terminology throughout.
 
 ---
 
@@ -21,7 +21,7 @@ This document defines the shared HTTP protocol rules, the exhaustive catalog of 
 
 Requests pass through strict ordered checks before any handler executes (`QR-07`):
 
-1. **Pre-boot Gate (`src/boot.rs`):** While `BootManager::ready_router()` is `None`, `/api/boot-status` returns `200 OK` (`BootStatus`), `/healthz`, `/api/*`, and `/mcp` return `503 Service Unavailable` with `Retry-After: 1`, and all other paths return `200 OK` *startup loading screen* (*schermata di caricamento di avvio*) HTML (`FR-34`, `QR-06`).
+1. **Pre-boot Gate (`src/boot.rs`):** While `BootManager::ready_router()` is `None`, `/api/boot-status` returns `200 OK` (`BootStatus`), `/healthz`, `/api/*`, and `/mcp` return `503 Service Unavailable` with `Retry-After: 1`, and all other paths return `200 OK` *startup loading screen* HTML (`FR-34`, `QR-06`).
 2. **MCP Endpoint Isolation (`/mcp` ONLY):** On `/mcp`, `Host` must match `Config::host()`, an optional `Origin` header must match `Config::origin()`, and `recovery.pending` returns `409 Conflict`. Authentication uses `Authorization: Bearer <token>` exclusively (never owner cookies), enforced inside `src/mcp/protocol.rs` alongside privacy consent verification and rate limits (`FR-35`, `FR-36`, `QR-21`, `QR-22`).
 3. **Authorization Header Isolation (all non-`/mcp` routes):** Any request carrying an `Authorization` header on `/api/*`, `/auth/*`, or SPA routes is immediately rejected with `403 Forbidden`, even if a valid owner cookie is present (`QR-07`).
 4. **Host Validation:** The `Host` header must match `Config::host()` exactly; otherwise the server returns `403 Forbidden` (`QR-07`).
@@ -52,7 +52,7 @@ Requests pass through strict ordered checks before any handler executes (`QR-07`
 
 - **Owner / Internal Error Envelope (`src/error.rs::AppError`):** `{"error": "<message>"}` with status `400`, `401`, `403`, `404`, `409`, `429`, `500`, or `502`.
 - **Pre-Boot Error Envelope (`src/boot.rs`):** `{"error": "Server is starting up", "ready": false, "stage": "<stage>", "details": <nullable>}` with `503` and `Retry-After: 1`.
-- **Time & Duration Conventions:** Instants are signed `i64` UTC Unix milliseconds (`unix_ms_utc`); durations are `i64` milliseconds (`ms`). Listen (*ascolto*) durations preserve `duration_kind` (`actual` / *tempo ascoltato effettivo*, `estimated` / *tempo ascoltato stimato*, `unknown` / *tempo ascoltato sconosciuto* with `listened_ms: null`) (`FR-07`, `QR-12`).
+- **Time & Duration Conventions:** Instants are signed `i64` UTC Unix milliseconds (`unix_ms_utc`); durations are `i64` milliseconds (`ms`). Listen durations preserve `duration_kind` (`actual` / *actual listened time*, `estimated` / *estimated listened time*, `unknown` / *unknown listened time* with `listened_ms: null`) (`FR-07`, `QR-12`).
 - **Optimistic Concurrency (`version`):** `Preferences` (`src/preferences.rs`) and `DashboardLayout` (`src/dashboard_layout.rs`) carry a monotonic `version: i64`; stale writes fail with `409 Conflict`.
 
 ---
@@ -97,8 +97,8 @@ Requests pass through strict ordered checks before any handler executes (`QR-07`
 | `C-22` | `GET` | `/api/v1/consultation/music/{kind}/{id}` | Owner SPA; Session cookie | `Filters` -> `MusicPage` (`browse.rs`, `dto.rs`) | `400`, `401`, `403`, `404`, `500` | `FR-17`, `FR-21` |
 | `C-23` | `GET` | `/api/v1/consultation/activity` | Owner SPA; Session cookie | `Filters` -> `ActivityChart` (`browse.rs`, `dto.rs`) | `400`, `401`, `403`, `500` | `FR-13`, `FR-14` |
 | `C-24` | `GET` | `/api/v1/consultation/discovery-ratio` | Owner SPA; Session cookie | `Filters` -> `DiscoveryRatio` (`browse.rs`, `dto.rs`) | `400`, `401`, `403`, `500` | `FR-13`, `FR-14` |
-| `C-25` | `GET` | `/api/v1/consultation/calendar` | Owner SPA; Session cookie | Listening calendar (*calendario degli ascolti*) DTO (`browse.rs`, `dto.rs`) | `400`, `401`, `403`, `500` | `FR-17`, `FR-09` |
-| `C-26` | `GET` | `/api/v1/consultation/milestones` | Owner SPA; Session cookie | Listening milestones (*traguardo di ascolto*) DTO (`browse.rs`, `dto.rs`) | `400`, `401`, `403`, `500` | `FR-17`, `FR-08` |
+| `C-25` | `GET` | `/api/v1/consultation/calendar` | Owner SPA; Session cookie | Listening calendar DTO (`browse.rs`, `dto.rs`) | `400`, `401`, `403`, `500` | `FR-17`, `FR-09` |
+| `C-26` | `GET` | `/api/v1/consultation/milestones` | Owner SPA; Session cookie | Listening milestones DTO (`browse.rs`, `dto.rs`) | `400`, `401`, `403`, `500` | `FR-17`, `FR-08` |
 | `C-27` | `GET` | `/api/v1/consultation/patterns` | Owner SPA; Session cookie | `Filters` -> `ListeningPatterns` (`listening_patterns.rs`, `dto.rs`) | `400`, `401`, `403`, `500` | `FR-18`, `FR-09` |
 | `C-28` | `GET` | `/api/v1/on-this-day` | Owner SPA; Session cookie | `OnThisDay` (`browse.rs`, `dto.rs`) | `400`, `401`, `403`, `500` | `FR-13`, `FR-09` |
 | `C-29` | `GET` | `/api/v1/top-rated` | Owner SPA; Session cookie | `TopRated` (`browse.rs`, `dto.rs`) | `400`, `401`, `403`, `500` | `FR-21`, `FR-13` |
@@ -108,8 +108,8 @@ Requests pass through strict ordered checks before any handler executes (`QR-07`
 
 | ID | Method(s) | Path | Caller & Auth / CSRF | Request / Response DTO | Error Codes | Requirements |
 | --- | --- | --- | --- | --- | --- | --- |
-| `C-31` | `GET, POST` | `/api/v1/library/{kind}/{id}` | Owner SPA; Session cookie (+ CSRF on `POST`) | Local corrections (*correzione locale*), personal ratings (*voto personale*), edition grouping (*raggruppamento di brani* / *raggruppamento di album*), identity merge (*unione di identità*), provisional identity (*identità provvisoria*), cleaning rules (*regola di pulizia*) (`library.rs`) | `400`, `401`, `403`, `404`, `409`, `500` | `FR-20`, `FR-21`, `FR-22` |
-| `C-32` | `GET, POST` | `/api/v1/library/{kind}/{id}/group` | Owner SPA; Session cookie (+ CSRF on `POST`) | Name grouping (*raggruppamento per nome*) & separation from group (*separazione dal gruppo*) (`name_groups.rs`) | `400`, `401`, `403`, `404`, `409`, `500` | `FR-23` |
+| `C-31` | `GET, POST` | `/api/v1/library/{kind}/{id}` | Owner SPA; Session cookie (+ CSRF on `POST`) | Local corrections, personal ratings, edition grouping (track/album grouping), identity merge, provisional identity, cleanup rules (`library.rs`) | `400`, `401`, `403`, `404`, `409`, `500` | `FR-20`, `FR-21`, `FR-22` |
+| `C-32` | `GET, POST` | `/api/v1/library/{kind}/{id}/group` | Owner SPA; Session cookie (+ CSRF on `POST`) | Name grouping & group separation (`name_groups.rs`) | `400`, `401`, `403`, `404`, `409`, `500` | `FR-23` |
 | `C-33` | `GET, POST` | `/api/v1/artwork/{kind}/{id}` | Owner SPA; Session cookie (+ CSRF on `POST`) | Binary image (`GET`) / Remote URL selection (`POST`, `library.rs`) | `400`, `401`, `403`, `404`, `500`, `502` | `FR-24`, `QR-10` |
 | `C-34` | `POST` | `/api/v1/artwork/{kind}/{id}/upload` | Owner SPA; Session cookie + CSRF (5 MiB limit) | Multipart image upload (`library.rs`) | `400`, `401`, `403`, `404`, `413`, `500` | `FR-24`, `QR-03` |
 | `C-35` | `GET` | `/api/v1/artwork/{kind}/{id}/credit` | Owner SPA; Session cookie | `ImageCredit` (`artwork_sources.rs`) | `400`, `401`, `403`, `404`, `500` | `FR-24` |
@@ -117,14 +117,14 @@ Requests pass through strict ordered checks before any handler executes (`QR-07`
 | `C-37` | `GET` | `/api/v1/artwork-preview` | Owner SPA; Session cookie | Proxied candidate preview via `PublicResolver` (`library.rs`) | `400`, `401`, `403`, `502` | `FR-24`, `QR-10` |
 | `C-38` | `GET, POST` | `/api/v1/artwork-providers` | Owner SPA; Session cookie (+ CSRF on `POST`) | `ArtworkProviderSettings` (`artwork_settings.rs`) | `400`, `401`, `403`, `500` | `FR-24` |
 | `C-39` | `POST` | `/api/v1/artwork/backfill` | Owner SPA; Session cookie + CSRF | Backfill job trigger (`artwork.rs`) | `401`, `403`, `409`, `500` | `FR-24`, `FR-05` |
-| `C-40` | `GET` | `/api/v1/artwork/unavailable` | Owner SPA; Session cookie | Unavailable artwork list (`artwork.rs`) | `401`, `403`, `500` | `FR-24` |
+| `C-40` | `GET` | `/api/v1/artwork/unavailable` | Owner SPA; Session cookie | Unavailable artwork list (`artwork.rs`); reports `last_checked_at_ms` aligned with the 7-day miss TTL | `401`, `403`, `500` | `FR-24` |
 
 ### 2.5 Duplicate Review & Trash
 
 | ID | Method(s) | Path | Caller & Auth / CSRF | Request / Response DTO | Error Codes | Requirements |
 | --- | --- | --- | --- | --- | --- | --- |
-| `C-41` | `GET, POST` | `/api/v1/review` | Owner SPA; Session cookie (+ CSRF on `POST`) | Possible duplicate listen (*possibile duplicato di ascolto*) queue & decision (`review.rs`) | `400`, `401`, `403`, `404`, `409`, `500` | `FR-10`, `FR-11`, `FR-12` |
-| `C-42` | `POST` | `/api/v1/review/{id}/undo` | Owner SPA; Session cookie + CSRF | Restore from trash (*cestino*) (`review.rs`) | `400`, `401`, `403`, `404`, `409`, `500` | `FR-12` |
+| `C-41` | `GET, POST` | `/api/v1/review` | Owner SPA; Session cookie (+ CSRF on `POST`) | Possible duplicate listen queue & decision (`review.rs`) | `400`, `401`, `403`, `404`, `409`, `500` | `FR-10`, `FR-11`, `FR-12` |
+| `C-42` | `POST` | `/api/v1/review/{id}/undo` | Owner SPA; Session cookie + CSRF | Restore from trash (`review.rs`) | `400`, `401`, `403`, `404`, `409`, `500` | `FR-12` |
 | `C-43` | `GET` | `/api/v1/review/trash` | Owner SPA; Session cookie | Trashed listens list (`review.rs`) | `401`, `403`, `500` | `FR-12` |
 | `C-44` | `GET, POST` | `/api/v1/review/automatic` | Owner SPA; Session cookie (+ CSRF on `POST`) | Conservative automatic review preview (`GET`) & execute (`POST`, `review.rs`) | `400`, `401`, `403`, `409`, `500` | `FR-11` |
 
@@ -139,20 +139,20 @@ Requests pass through strict ordered checks before any handler executes (`QR-07`
 | `C-49` | `POST` | `/api/v1/activities/{id}/cancel` | Owner SPA; Session cookie + CSRF (bypasses `requests` gate) | Cancel active job (`activities.rs`) | `401`, `403`, `404`, `409`, `500` | `FR-05` |
 | `C-50` | `GET` | `/api/v1/import/limits` | Owner SPA; Session cookie | `ImportLimits` (`imports.rs`) | `401`, `403`, `500` | `FR-03`, `QR-03` |
 | `C-51` | `POST` | `/api/import/spotify` | Owner SPA; Session cookie + CSRF (configured upload limit) | Multipart Spotify ZIP/JSON upload -> job (`imports.rs`) | `400`, `401`, `403`, `409`, `413`, `500` | `FR-03`, `FR-06`, `QR-03` |
-| `C-52` | `GET` | `/api/v1/imports` | Owner SPA; Session cookie | Imported files & source occurrences (*occorrenza sorgente*, `imports_admin.rs`) | `401`, `403`, `500` | `FR-03`, `FR-06` |
+| `C-52` | `GET` | `/api/v1/imports` | Owner SPA; Session cookie | Imported files & source occurrences (`imports_admin.rs`) | `401`, `403`, `500` | `FR-03`, `FR-06` |
 | `C-53` | `POST` | `/api/v1/imports/delete-all` | Owner SPA; Session cookie + CSRF | Delete all imported source records (`imports_admin.rs`) | `401`, `403`, `409`, `500` | `FR-06`, `FR-12` |
 | `C-54` | `POST` | `/api/v1/imports/{file_id}/delete` | Owner SPA; Session cookie + CSRF | Delete single imported file (`imports_admin.rs`) | `401`, `403`, `404`, `409`, `500` | `FR-06`, `FR-12` |
 | `C-55` | `GET` | `/api/v1/listenbrainz/limits` | Owner SPA; Session cookie | ListenBrainz upload/fetch limits (`listenbrainz.rs`) | `401`, `403`, `500` | `FR-04`, `QR-03` |
 | `C-56` | `POST` | `/api/v1/listenbrainz/fetch` | Owner SPA; Session cookie + CSRF | Start remote ListenBrainz fetch job (`listenbrainz.rs`) | `400`, `401`, `403`, `409`, `500` | `FR-04`, `FR-05` |
 | `C-57` | `POST` | `/api/v1/listenbrainz/upload` | Owner SPA; Session cookie + CSRF (streaming, body limit disabled) | Multipart JSON/JSONL/ZIP upload -> job (`listenbrainz.rs`) | `400`, `401`, `403`, `409`, `413`, `500` | `FR-04`, `FR-06` |
-| `C-58` | `GET` | `/api/v1/listenbrainz/jobs/{id}/originals` | Owner SPA; Session cookie | Job original observations (*osservazione originale*) summary (`listenbrainz.rs`) | `401`, `403`, `404`, `500` | `FR-04`, `FR-06` |
+| `C-58` | `GET` | `/api/v1/listenbrainz/jobs/{id}/originals` | Owner SPA; Session cookie | Job original observations summary (`listenbrainz.rs`) | `401`, `403`, `404`, `500` | `FR-04`, `FR-06` |
 | `C-59` | `GET` | `/api/v1/listenbrainz/jobs/{id}/files/{file_id}` | Owner SPA; Session cookie | Download retained spool file for active job (`listenbrainz.rs`) | `401`, `403`, `404`, `500` | `FR-04`, `FR-06` |
 
 ### 2.7 Spotify Integration
 
 | ID | Method(s) | Path | Caller & Auth / CSRF | Request / Response DTO | Error Codes | Requirements |
 | --- | --- | --- | --- | --- | --- | --- |
-| `C-60` | `GET` | `/api/spotify/status` | Owner SPA (connection status card / *scheda di stato del collegamento*); Session cookie | `SpotifyStatus` (`spotify.rs`) | `401`, `403`, `500` | `FR-01`, `FR-02` |
+| `C-60` | `GET` | `/api/spotify/status` | Owner SPA (connection status card); Session cookie | `SpotifyStatus` (`spotify.rs`) | `401`, `403`, `500` | `FR-01`, `FR-02` |
 | `C-61` | `POST` | `/api/spotify/intervals` | Owner SPA; Session cookie + CSRF | Polling interval config (`spotify.rs`) | `400`, `401`, `403`, `500` | `FR-01`, `CON-03` |
 | `C-62` | `POST` | `/api/spotify/credentials` | Owner SPA; Session cookie + CSRF | Spotify Client ID/Secret saved to `private/auth.db` (`spotify.rs`) | `400`, `401`, `403`, `500` | `FR-01`, `QR-08` |
 | `C-63` | `POST` | `/api/spotify/connect` | Owner SPA; Session cookie + CSRF | Initiates OAuth PKCE/state attempt -> authorize URL (`spotify.rs`) | `400`, `401`, `403`, `409`, `500` | `FR-01`, `CON-03` |
@@ -191,7 +191,7 @@ All outbound HTTP integrations use explicit `reqwest::Client::builder()` configu
 
 | ID | External System & Module | Endpoint(s) & Auth | Transport, Anti-SSRF & Timeouts | Retry / Backoff & Rate-Limit | Invalid Payload & Failure Handling | Requirements |
 | --- | --- | --- | --- | --- | --- | --- |
-| `C-93` | **Spotify Web API** (`src/spotify.rs`) | `https://accounts.spotify.com/authorize`, `/api/token`, `https://api.spotify.com/v1/*`; OAuth 2.0 Authorization Code + Bearer token from `private/auth.db` | `timeout = 20s`, `redirect = Policy::none()` | Respects `Retry-After` on `429` without shortening; exponential backoff on transient failures; background worker + manual `retry-now` | Refreshes expired access tokens; revocations/invalid responses surface on connection status card (*scheda di stato del collegamento*) without losing archived listens | `FR-01`, `FR-02`, `CON-03`, `ASM-06` |
+| `C-93` | **Spotify Web API** (`src/spotify.rs`) | `https://accounts.spotify.com/authorize`, `/api/token`, `https://api.spotify.com/v1/*`; OAuth 2.0 Authorization Code + Bearer token from `private/auth.db` | `timeout = 20s`, `redirect = Policy::none()` | Respects `Retry-After` on `429` without shortening; exponential backoff on transient failures; background worker + manual `retry-now` | Refreshes expired access tokens; revocations/invalid responses surface on connection status card without losing archived listens | `FR-01`, `FR-02`, `CON-03`, `ASM-06` |
 | `C-94` | **ListenBrainz API** (`src/listenbrainz.rs`) | `https://api.listenbrainz.org/1/user/{user}/listens`; public HTTPS GET with `scrobbl.rs/<version>` User-Agent | `connect_timeout = 10s`, `timeout = 30s`, `pool_idle_timeout = 60s`, `redirect = Policy::none()` | Honors `X-RateLimit-*` / `429` via `listenbrainz_rate_wait` durable job pause | Malformed JSON/lines recorded in job diagnostics without aborting valid listens; partial/failed state visible in Activities | `FR-04`, `FR-05`, `QR-12`, `ASM-06` |
-| `C-95` | **Artwork Providers** (`src/artwork_http.rs`, `src/artwork_sources.rs`) | MusicBrainz, Cover Art Archive, Deezer, iTunes, Wikidata, Wikimedia Commons, and owner-selected image URLs | Pooled `https_only(true)`, `.no_proxy()`, `PublicResolver` (blocks private, loopback, link-local, CGNAT, and non-public IPv4/IPv6), `connect_timeout = 5s`, `timeout = 12s`, max `5` HTTPS redirects (upgrades `archive.org` HTTP redirects), `5 MiB` image / `2 MiB` JSON cap | Per-host in-memory pacing (`1.1s` MusicBrainz, `3s` iTunes, `120ms` Deezer, `200ms` CAA/Wikidata/Wikimedia); per-host cooldown `5s * 2^n` capped at `10m` (`Retry-After` capped at `1h`) | `404`/`410` treated as `Missing`; HTML/credits sanitized via `strip_html_tags` + `plainCredit`; provider errors surface `ArtworkWait` (`502`) without crashing backfill | `FR-24`, `QR-10`, `ASM-06` |
+| `C-95` | **Artwork Providers** (`src/artwork_http.rs`, `src/artwork_sources.rs`) | MusicBrainz, Cover Art Archive, Deezer, iTunes, Wikidata, Wikimedia Commons, and owner-selected image URLs | Pooled `https_only(true)`, `.no_proxy()`, `PublicResolver` (blocks private, loopback, link-local, CGNAT, and non-public IPv4/IPv6), `connect_timeout = 5s`, `timeout = 12s`, max `5` HTTPS redirects (upgrades `archive.org` HTTP redirects), `5 MiB` image / `2 MiB` JSON cap; cross-script/alias matching (Unicode folding, edition/featuring stripping, iTunes artist-slug match, MusicBrainz `sort-name`/aliases, bounded multi-album-artist fallback) | Per-host in-memory pacing (`1.1s` MusicBrainz, `3s` iTunes, `120ms` Deezer, `200ms` CAA/Wikidata/Wikimedia); per-host cooldown `5s * 2^n` capped at `10m` (`Retry-After` capped at `1h`); confirmed absences retried after 7 days | `404`/`410` treated as `Missing` (7-day miss TTL); HTML/credits sanitized via `strip_html_tags` + `plainCredit`; provider errors surface `ArtworkWait` (`502`) without crashing backfill | `FR-24`, `QR-10`, `ASM-06` |
 | `C-98` | **GitHub Releases Update Check** (`src/update_check.rs`) | `https://api.github.com/repos/itsmrma/scrobbl-rs/releases/latest` | Explicit `reqwest::Client::builder()` with timeouts and `scrobbl.rs` User-Agent | Periodic `24h` (`86,400,000 ms`) background check + manual `POST /api/v1/application/update/check` | Validates `release_url` prefix (`https://github.com/itsmrma/scrobbl-rs/`) and SemVer parsing; network/parse errors stored in `UpdateStatus::error` without affecting core operation | `FR-05`, `QR-10`, `OUT-06` |

@@ -33,8 +33,8 @@ use std::time::Duration;
 /// Entities resolved at once by the background queue. Providers keep their
 /// own per-host pace, so this only overlaps waiting on different hosts.
 const PARALLEL: usize = 4;
-/// A confirmed "no provider has it" is retried after three days.
-const MISS_TTL_MS: i64 = 3 * 86_400_000;
+/// A confirmed "no provider has it" is retried after seven days.
+const MISS_TTL_MS: i64 = 7 * 86_400_000;
 /// How long a page waits for a cold image before asking the browser to retry.
 const BROWSER_WAIT: Duration = Duration::from_secs(8);
 
@@ -1123,6 +1123,12 @@ mod tests {
                     ("00000000000000000000f5", "Halsey"),
                 ],
             ),
+            event(
+                4,
+                "GRAPHIX",
+                ("00000000000000000000f6", "GRAPHIX"),
+                &[("00000000000000000000f7", "Hachioji P")],
+            ),
         ])
         .await;
         let groups: Vec<(String, String)> =
@@ -1198,5 +1204,74 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn confirmed_absence_uses_seven_day_ttl_and_suppresses_resolve_and_enqueue() {
+        const WEEK_MS: i64 = 7 * 86_400_000;
+        let (_dir, state) = setup().await;
+        let album = group(&state, "albums").await;
+        let artist = group(&state, "artists").await;
+
+        let before = auth::now_ms();
+        let miss_script = Script::default();
+        assert_eq!(
+            resolve_with(&state, "albums", &album, &miss_script, None)
+                .await
+                .unwrap(),
+            ArtworkFetch::Missing
+        );
+        let after = auth::now_ms();
+        let expires_at_ms: i64 = sqlx::query_scalar(
+            "SELECT expires_at_ms FROM artwork_misses WHERE kind='albums' AND entity_id=?",
+        )
+        .bind(&album)
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+        assert!(
+            expires_at_ms >= before + WEEK_MS && expires_at_ms <= after + WEEK_MS,
+            "expected 7-day expiry in [{}..={}], got {}",
+            before + WEEK_MS,
+            after + WEEK_MS,
+            expires_at_ms
+        );
+
+        // Valid 7-day miss suppresses resolve_with without contacting providers.
+        let found_script = Script::new(&[(ImageProvider::Deezer, "albums", "found")]);
+        assert_eq!(
+            resolve_with(&state, "albums", &album, &found_script, None)
+                .await
+                .unwrap(),
+            ArtworkFetch::Missing
+        );
+        assert!(
+            found_script.calls.lock().unwrap().is_empty(),
+            "valid 7-day miss must not query providers"
+        );
+
+        // Valid 7-day miss suppresses enqueue_missing for albums.
+        enqueue(&state).await;
+        let queued: Vec<String> =
+            sqlx::query_scalar("SELECT member FROM job_members ORDER BY member")
+                .fetch_all(&state.db)
+                .await
+                .unwrap();
+        assert_eq!(queued, vec![format!("artists:{artist}")]);
+
+        // Transient ArtworkWait is never stored in artwork_misses.
+        let wait_script = Script::new(&[(ImageProvider::Deezer, "artists", "wait")]);
+        assert!(matches!(
+            resolve_with(&state, "artists", &artist, &wait_script, None).await,
+            Err(AppError::ArtworkWait { .. })
+        ));
+        let artist_misses: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM artwork_misses WHERE kind='artists' AND entity_id=?",
+        )
+        .bind(&artist)
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+        assert_eq!(artist_misses, 0);
     }
 }

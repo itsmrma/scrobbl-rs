@@ -336,6 +336,9 @@ test("global activities, connection states, timed toasts, sidebar and direct rou
   const guideModal = page.getByRole("dialog");
   await expect(guideModal).toBeVisible();
   await expect(
+    guideModal.getByRole("heading", { name: "HTTPS and domain setup guide." }),
+  ).toBeVisible();
+  await expect(
     guideModal.getByText("Use a free DuckDNS name", { exact: true }),
   ).toBeVisible();
   await guideModal.getByRole("button", { name: "Close" }).click();
@@ -443,7 +446,7 @@ test("restart application triggers full-screen transition, polls boot-status and
 
   isReady = true;
   await expect(lifecycle).toContainText(
-    /restarted|pronto|Riavvio completato/i,
+    "Restart complete. scrobbl.rs has restarted.",
     { timeout: 10000 },
   );
 });
@@ -490,7 +493,8 @@ test("stop application triggers full-screen transition with safe shutdown messag
   await expect(lifecycle.locator(".lifecycle-brand")).toBeVisible();
 
   const reconnectBtn = lifecycle.getByRole("button", {
-    name: /Check availability|Reconnect|Verifica disponibilità|Riconnetti/i,
+    name: "Check availability / Reconnect",
+    exact: true,
   });
   await expect(reconnectBtn).toBeVisible();
   await reconnectBtn.click();

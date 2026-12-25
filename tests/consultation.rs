@@ -3287,7 +3287,7 @@ async fn on_this_day_requires_auth_and_returns_prior_years_in_assigned_calendar(
         assert_eq!(years[0]["top_artists"][0]["name"], "Memory Artist One");
     }
 
-    // Verify Calendario assegnato boundary via browse::on_this_day_at
+    // Verify assigned calendar boundary via browse::on_this_day_at
     let mut view = state.storage.read_view().await.unwrap();
     let tz_now = at("2026-06-15T22:30:00Z");
     let res = browse::on_this_day_at(&mut view.transaction, tz_now)

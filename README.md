@@ -82,7 +82,7 @@ Install a stable [Rust toolchain](https://rustup.rs/) (1.94 or later) and your s
 ./scripts/run-local.sh      # or: cargo run --locked
 ```
 
-Open **http://127.0.0.1:3210**, create the owner account, and connect Spotify or import your history from **Import history**. The service binds only to `127.0.0.1`; use that exact address instead of `localhost`. An [Italian local setup guide](docs/local-setup.it.md) is also available.
+Open **http://127.0.0.1:3210**, create the owner account, and connect Spotify or import your history from **Import history**. The service binds only to `127.0.0.1`; use that exact address instead of `localhost`. A [local setup guide](docs/local-setup.md) is also available.
 
 The process must keep running to collect listens. Closing the browser does not stop collection. Restart with the same data directory to resume.
 

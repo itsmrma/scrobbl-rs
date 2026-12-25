@@ -4,9 +4,9 @@
  * Music page & curation contract tests (ticket #342): the entity-scoped
  * music page engine (./curation.ts) against the deterministic synthetic
  * archive (ticket #337) with a fixed seed + anchor, the shared music page
- * templates (ticket #339 layout store), local name corrections (*correzione
- * locale*), personal ratings (*voto personale*), and reversible name groups
- * (*raggruppamento per nome*) including the distinct namesakes LiSA vs. LISA.
+ * templates (ticket #339 layout store), local name corrections, personal
+ * ratings, and reversible name groups including the distinct namesakes LiSA
+ * vs. LISA.
  *
  * Fixed anchor + seed make every assertion reproducible (same fixtures as
  * rankings.test.mjs). Node has no localStorage here, so the api-level tests

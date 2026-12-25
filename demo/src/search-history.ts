@@ -12,7 +12,7 @@
  *   counted play count first. Tracks published in several editions share a
  *   search key (normalized title + credited artists), so one result surfaces
  *   the most-listened edition first with the full listened-edition breakdown
- *   (*edizione ascoltata*) attached.
+ *   attached.
  * - `choicesFor` backs the history filter typeahead: artists and albums with
  *   at least one listen, ordered by name and capped at 50.
  * - `historyFor` paginates the archive behind the full filter set: text
@@ -22,7 +22,7 @@
  *   stay `null` — never coerced to zero — and estimated/actual kinds pass
  *   through untouched.
  *
- * Local name corrections (*correzione locale*) from the demo overlay rename
+ * Local name corrections from the demo overlay rename
  * entities everywhere here, exactly like the server's metadata CTE overlays
  * `local_corrections` onto every consultation read.
  */

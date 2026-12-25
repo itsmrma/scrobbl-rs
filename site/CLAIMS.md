@@ -25,10 +25,10 @@ no software behaviour beyond the claim listed next to them.
 | Explore | Artist, album and track pages, complete rankings | `README.md` What you can do |
 | Explore | Activity by day, week, month or year | `README.md` What you can do ("day/week/month/year activity charts") |
 | Explore | Pattern bars (Mornings, Afternoons...) | Demo data; `DESIGN.md` "Listening Patterns & Horizontal Progress Bars" for the component |
-| Curate | Correct names and titles | `README.md` What you can do ("correct names and titles"); `GLOSSARY.md` Correzione locale |
+| Curate | Correct names and titles | `README.md` What you can do ("correct names and titles"); `GLOSSARY.md` Local correction |
 | Curate | Pick artwork | `README.md` What you can do ("Personalize artist and album images") |
-| Curate | Rate from half a star to five | `README.md` What you can do; `GLOSSARY.md` Voto personale |
-| Curate | Reversibly group namesakes, originals kept | `README.md` What you can do ("reversibly group namesakes"); `GLOSSARY.md` Raggruppamento per nome / Separazione dal gruppo ("non cancella ascolti o informazioni originali") |
+| Curate | Rate from half a star to five | `README.md` What you can do; `GLOSSARY.md` Personal rating |
+| Curate | Reversibly group namesakes, originals kept | `README.md` What you can do ("reversibly group namesakes"); `GLOSSARY.md` Name grouping / Group separation ("does not delete listens or original source information") |
 | MCP server | Optional and off by default | `docs/mcp.md` Privacy & Cloud AI Data Flow ("Off by default") |
 | MCP server | Requires explicit privacy consent before enabling or creating tokens | `docs/mcp.md`, `README.md` |
 | MCP server | Streamable HTTP with scoped Bearer tokens, 23 tools, resources and prompts | `docs/mcp.md`, `README.md` |
@@ -44,11 +44,11 @@ no software behaviour beyond the claim listed next to them.
 | --- | --- | --- |
 | Success | Imported plays of 30 seconds or longer count in statistics (notice title: "Imported plays count from 30 seconds"; the threshold applies to imported music plays, so the title does not generalise to collected listens) | `README.md` Data and privacy ("Imported music plays count in statistics at 30,000 ms or longer") |
 | Success | Shorter records stay searchable in history | `README.md` Data and privacy ("Shorter records remain searchable in history") |
-| Warning | A missing listening time is never shown as zero | `README.md` Data and privacy ("A missing duration stays unknown, not zero"); `GLOSSARY.md` Tempo ascoltato sconosciuto |
-| Warning | Estimated time is labelled as an estimate | `README.md` Data and privacy ("API recent-history duration is an estimate, never presented as measured listening time"); `GLOSSARY.md` Tempo ascoltato stimato |
-| Info | Uncertain matches stay separate until a review | `README.md` Data and privacy ("uncertain matches remain separate and reviewable"); `GLOSSARY.md` Possibile duplicato di ascolto |
-| Info | Removed listens go to a recoverable trash | `GLOSSARY.md` Possibile duplicato di ascolto, Cestino; `docs/gui-audit.md` (review "Comparisons and Trash views") |
-| Info | A decision can be undone | `GLOSSARY.md` Possibile duplicato di ascolto ("con possibilità di annullamento"); `docs/gui-audit.md` ("persistent paginated decisions expose Undo") |
+| Warning | A missing listening time is never shown as zero | `README.md` Data and privacy ("A missing duration stays unknown, not zero"); `GLOSSARY.md` Unknown listened time |
+| Warning | Estimated time is labelled as an estimate | `README.md` Data and privacy ("API recent-history duration is an estimate, never presented as measured listening time"); `GLOSSARY.md` Estimated listened time |
+| Info | Uncertain matches stay separate until a review | `README.md` Data and privacy ("uncertain matches remain separate and reviewable"); `GLOSSARY.md` Possible duplicate listen |
+| Info | Removed listens go to a recoverable trash | `GLOSSARY.md` Possible duplicate listen, Trash; `docs/gui-audit.md` (review "Comparisons and Trash views") |
+| Info | A decision can be undone | `GLOSSARY.md` Possible duplicate listen ("with undo support"); `docs/gui-audit.md` ("persistent paginated decisions expose Undo") |
 
 ## Interactive demo (`/demo/`)
 

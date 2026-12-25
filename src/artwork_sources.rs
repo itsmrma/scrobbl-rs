@@ -22,7 +22,12 @@ use std::time::Duration;
 /// the values shown to the user are never rewritten.
 fn fold(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
-    for character in input.chars() {
+    for raw in input.chars() {
+        let character = match raw {
+            '\u{3000}' => ' ',
+            '\u{ff01}'..='\u{ff5e}' => char::from_u32(raw as u32 - 0xfee0).unwrap_or(raw),
+            other => other,
+        };
         if ('\u{0300}'..='\u{036f}').contains(&character) {
             continue;
         }
@@ -97,40 +102,76 @@ const COPYRIGHT_NOTICE: &str = "Artwork may be copyrighted by its rights holders
 // Matching
 // ---------------------------------------------------------------------------
 
+const BRACKET_PAIRS: [(char, char); 4] = [('(', ')'), ('[', ']'), ('（', '）'), ('【', '】')];
+
+fn is_distinct_release_type(lower: &str) -> bool {
+    ["live", "acoustic", "remix", "instrumental"]
+        .iter()
+        .any(|word| lower.contains(word))
+}
+fn is_featuring_clause(lower: &str) -> bool {
+    ["feat.", "feat ", "ft.", "ft ", "featuring ", "with "]
+        .iter()
+        .any(|prefix| lower.starts_with(prefix))
+}
 fn is_edition_keyword(content: &str) -> bool {
-    let lower = content.trim().to_lowercase();
-    if lower == "single" || lower == "ep" {
+    let lower = fold(content);
+    if is_distinct_release_type(&lower) {
+        return false;
+    }
+    if lower == "single" || lower == "ep" || is_featuring_clause(&lower) {
         return true;
     }
-    [
-        "deluxe",
-        "remaster",
-        "expanded",
-        "edition",
-        "anniversary",
-        "bonus",
-        "version",
-        "special",
-        "soundtrack",
-        "ost",
-        "score",
-        "explicit",
-        "clean",
-    ]
-    .iter()
-    .any(|keyword| lower.contains(keyword))
+    let has_ver = lower == "ver"
+        || lower.starts_with("ver.")
+        || lower.contains(" ver.")
+        || lower.ends_with(" ver");
+    has_ver
+        || [
+            "deluxe",
+            "remaster",
+            "expanded",
+            "edition",
+            "anniversary",
+            "bonus",
+            "version",
+            "special",
+            "soundtrack",
+            "ost",
+            "score",
+            "explicit",
+            "clean",
+            "reissue",
+            "repackage",
+            "complete",
+            "collector",
+            "platinum",
+            "mini album",
+            "mini-album",
+            "初回限定盤",
+            "限定盤",
+            "通常盤",
+        ]
+        .iter()
+        .any(|keyword| lower.contains(keyword))
+}
+fn strip_trailing_bracket(s: &str, pred: impl Fn(&str) -> bool) -> Option<&str> {
+    for (open, close) in BRACKET_PAIRS {
+        if let Some(without_close) = s.strip_suffix(close)
+            && let Some((base, inner)) = without_close.rsplit_once(open)
+            && pred(inner)
+        {
+            return Some(base.trim_end());
+        }
+    }
+    None
 }
 fn strip_edition_suffix(s: &str) -> &str {
     let trimmed = s.trim();
-    for (open, close) in [('(', ')'), ('[', ']')] {
-        if trimmed.ends_with(close)
-            && let Some(start) = trimmed.rfind(open)
-            && is_edition_keyword(&trimmed[start + 1..trimmed.len() - 1])
-        {
-            return trimmed[..start].trim_end();
-        }
+    if let Some(base) = strip_trailing_bracket(trimmed, is_edition_keyword) {
+        return base;
     }
-    for sep in [" - ", " – ", " — "] {
+    for sep in [" - ", " – ", " — ", " － "] {
         if let Some((base, suffix)) = trimmed.rsplit_once(sep)
             && is_edition_keyword(suffix)
         {
@@ -138,6 +179,15 @@ fn strip_edition_suffix(s: &str) -> &str {
         }
     }
     trimmed
+}
+fn strip_trailing_featuring(s: &str) -> &str {
+    let mut current = s.trim();
+    while let Some(base) =
+        strip_trailing_bracket(current, |inner| is_featuring_clause(&fold(inner)))
+    {
+        current = base;
+    }
+    current
 }
 /// `Map of the Soul : 7 (Deluxe Edition) [Remastered]` → `Map of the Soul : 7`.
 pub(crate) fn normalize_album_title(title: &str) -> String {
@@ -176,11 +226,25 @@ pub(crate) fn artist_matches(candidate: &str, target: &str) -> bool {
     if key(candidate) == t {
         return true;
     }
-    candidate
-        .split([',', '&', '、', '×'])
-        .flat_map(|part| part.split(" feat. "))
-        .flat_map(|part| part.split(" and "))
-        .any(|part| key(part) == t)
+    let base = strip_trailing_featuring(candidate);
+    if key(base) == t {
+        return true;
+    }
+    let folded = fold(base);
+    let mut parts: Vec<&str> = folded.split([',', '&', '、', '×']).collect();
+    for sep in [
+        " feat. ",
+        " feat ",
+        " ft. ",
+        " ft ",
+        " featuring ",
+        " and ",
+        " with ",
+        " x ",
+    ] {
+        parts = parts.into_iter().flat_map(|part| part.split(sep)).collect();
+    }
+    parts.into_iter().any(|part| key(part) == t)
 }
 fn various(name: &str) -> bool {
     matches!(
@@ -257,6 +321,40 @@ pub(crate) fn pick_deezer_artist<'a>(data: &'a Value, name: &str) -> Option<&'a 
         })
         .max_by_key(|item| item["nb_fan"].as_u64().unwrap_or(0))
 }
+fn apple_artist_slug_matches(item: &Value, artists: &[String]) -> bool {
+    let Some(raw) = item["artistViewUrl"].as_str() else {
+        return false;
+    };
+    let Ok(url) = url::Url::parse(raw) else {
+        return false;
+    };
+    if url.scheme() != "https"
+        || !matches!(url.host_str(), Some("music.apple.com" | "itunes.apple.com"))
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return false;
+    }
+    let Some(mut segments) = url.path_segments() else {
+        return false;
+    };
+    if !segments.any(|segment| segment == "artist") {
+        return false;
+    }
+    let Some(slug_raw) = segments.next().filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    let decoded =
+        url::form_urlencoded::parse(format!("v={}", slug_raw.replace('+', "%2B")).as_bytes())
+            .next()
+            .map(|(_, v)| v.into_owned())
+            .unwrap_or_default();
+    if decoded.is_empty() || decoded.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let slug_key = key(&decoded);
+    !slug_key.is_empty() && artists.iter().any(|artist| key(artist) == slug_key)
+}
 pub(crate) fn pick_itunes_album<'a>(data: &'a Value, target: &Target) -> Option<&'a Value> {
     data["results"].as_array()?.iter().find(|item| {
         let title_ok = item["collectionName"]
@@ -265,13 +363,30 @@ pub(crate) fn pick_itunes_album<'a>(data: &'a Value, target: &Target) -> Option<
         let artist = item["artistName"].as_str().unwrap_or_default();
         let artist_ok = target.artists.is_empty()
             || various(artist)
-            || target.artists.iter().any(|a| artist_matches(artist, a));
+            || target.artists.iter().any(|a| artist_matches(artist, a))
+            || apple_artist_slug_matches(item, &target.artists);
         title_ok && artist_ok && item["artworkUrl100"].as_str().is_some()
     })
 }
 pub(crate) fn upgrade_itunes_artwork_url(url: &str) -> String {
     url.replace("/100x100bb.", "/1000x1000bb.")
         .replace("/100x100.", "/1000x1000.")
+}
+fn mb_artist_names(artist: &Value) -> Vec<&str> {
+    let mut names: Vec<&str> = [artist["name"].as_str(), artist["sort-name"].as_str()]
+        .into_iter()
+        .flatten()
+        .collect();
+    if let Some(aliases) = artist["aliases"].as_array() {
+        for alias in aliases {
+            names.extend(
+                [alias["name"].as_str(), alias["sort-name"].as_str()]
+                    .into_iter()
+                    .flatten(),
+            );
+        }
+    }
+    names
 }
 /// The best MusicBrainz release group: score ≥ 90, matching title and artist.
 pub(crate) fn pick_release_group<'a>(data: &'a Value, target: &Target) -> Option<&'a str> {
@@ -286,11 +401,14 @@ pub(crate) fn pick_release_group<'a>(data: &'a Value, target: &Target) -> Option
             let artist_ok = target.artists.is_empty()
                 || group["artist-credit"].as_array().is_some_and(|credits| {
                     credits.iter().any(|credit| {
-                        let name = credit["name"]
-                            .as_str()
-                            .or_else(|| credit["artist"]["name"].as_str())
-                            .unwrap_or_default();
-                        various(name) || target.artists.iter().any(|a| artist_matches(name, a))
+                        let mut names = Vec::new();
+                        if let Some(credited) = credit["name"].as_str() {
+                            names.push(credited);
+                        }
+                        names.extend(mb_artist_names(&credit["artist"]));
+                        names.into_iter().any(|name| {
+                            various(name) || target.artists.iter().any(|a| artist_matches(name, a))
+                        })
                     })
                 });
             title_ok && artist_ok
@@ -300,10 +418,16 @@ pub(crate) fn pick_release_group<'a>(data: &'a Value, target: &Target) -> Option
 }
 /// A unique exact-name MusicBrainz artist with score 100, or nothing.
 pub(crate) fn pick_mb_artist<'a>(data: &'a Value, name: &str) -> Option<&'a str> {
+    let target_key = key(name);
     let exact: Vec<_> = data["artists"]
         .as_array()?
         .iter()
-        .filter(|artist| artist["name"].as_str().is_some_and(|n| key(n) == key(name)))
+        .filter(|artist| {
+            !target_key.is_empty()
+                && mb_artist_names(artist)
+                    .into_iter()
+                    .any(|n| key(n) == target_key)
+        })
         .collect();
     match exact.as_slice() {
         [only] => only["id"].as_str().filter(|id| mbid(id)),
@@ -315,6 +439,62 @@ pub(crate) fn pick_mb_artist<'a>(data: &'a Value, name: &str) -> Option<&'a str>
         }
         _ => None,
     }
+}
+
+const MAX_FALLBACK_ARTISTS: usize = 3;
+
+fn distinct_album_artists(artists: &[String]) -> Vec<&str> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for artist in artists {
+        let k = key(artist);
+        if !k.is_empty() && seen.insert(k) {
+            out.push(artist.as_str());
+            if out.len() >= MAX_FALLBACK_ARTISTS {
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn deezer_album_queries(target: &Target) -> Vec<String> {
+    let title = normalize_album_title(&target.name);
+    let mut queries = Vec::new();
+    for artist in distinct_album_artists(&target.artists) {
+        queries.push(format!("artist:\"{artist}\" album:\"{title}\""));
+        queries.push(format!("{title} {artist}"));
+    }
+    queries.push(title);
+    queries
+}
+fn itunes_album_terms(target: &Target) -> Vec<String> {
+    let title = normalize_album_title(&target.name);
+    let artists = distinct_album_artists(&target.artists);
+    if artists.is_empty() {
+        return vec![title];
+    }
+    artists
+        .into_iter()
+        .map(|artist| format!("{title} {artist}"))
+        .collect()
+}
+fn mb_release_group_queries(target: &Target) -> Vec<String> {
+    let title = normalize_album_title(&target.name);
+    let artists = distinct_album_artists(&target.artists);
+    if artists.is_empty() {
+        return vec![format!("releasegroup:{}", quoted(&title))];
+    }
+    artists
+        .into_iter()
+        .map(|artist| {
+            format!(
+                "releasegroup:{} AND artist:{}",
+                quoted(&title),
+                quoted(artist)
+            )
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -374,15 +554,7 @@ async fn deezer(target: &Target) -> Result<Lookup> {
         )
         .await;
     }
-    let title = normalize_album_title(&target.name);
-    let mut queries = Vec::new();
-    if let Some(artist) = target.artists.first() {
-        // Deezer's advanced search is precise when the names are exact.
-        queries.push(format!("artist:\"{artist}\" album:\"{title}\""));
-        queries.push(format!("{title} {artist}"));
-    }
-    queries.push(title.clone());
-    for query in queries {
+    for query in deezer_album_queries(target) {
         let Some(data) = deezer_json(&build_url(
             "https://api.deezer.com/search/album",
             &[("q", &query), ("limit", "25")],
@@ -419,87 +591,79 @@ async fn deezer(target: &Target) -> Result<Lookup> {
 }
 
 async fn itunes(target: &Target) -> Result<Lookup> {
-    let title = normalize_album_title(&target.name);
-    let term = match target.artists.first() {
-        Some(artist) => format!("{title} {artist}"),
-        None => title,
-    };
-    let Some(data) = artwork_http::json(&build_url(
-        "https://itunes.apple.com/search",
-        &[("term", &term), ("entity", "album"), ("limit", "25")],
-    ))
-    .await?
-    else {
-        return Ok(Lookup::Missing);
-    };
-    let Some(item) = pick_itunes_album(&data, target) else {
-        return Ok(Lookup::Missing);
-    };
-    let Some(image_url) = item["artworkUrl100"]
-        .as_str()
-        .map(upgrade_itunes_artwork_url)
-        .and_then(|url| secure_url(&url))
-    else {
-        return Ok(Lookup::Missing);
-    };
-    let source_url = item["collectionViewUrl"]
-        .as_str()
-        .and_then(secure_url)
-        .unwrap_or_else(|| image_url.clone());
-    found(
-        image_url.clone(),
-        ImageCredit {
-            provider: ImageProvider::Itunes.key().into(),
-            source_url,
-            image_url,
-            author: None,
-            license: Some(COPYRIGHT_NOTICE.into()),
-            license_url: None,
-            credit: Some("Apple iTunes".into()),
-        },
-    )
-    .await
+    for term in itunes_album_terms(target) {
+        let Some(data) = artwork_http::json(&build_url(
+            "https://itunes.apple.com/search",
+            &[("term", &term), ("entity", "album"), ("limit", "25")],
+        ))
+        .await?
+        else {
+            continue;
+        };
+        let Some(item) = pick_itunes_album(&data, target) else {
+            continue;
+        };
+        let Some(image_url) = item["artworkUrl100"]
+            .as_str()
+            .map(upgrade_itunes_artwork_url)
+            .and_then(|url| secure_url(&url))
+        else {
+            continue;
+        };
+        let source_url = item["collectionViewUrl"]
+            .as_str()
+            .and_then(secure_url)
+            .unwrap_or_else(|| image_url.clone());
+        return found(
+            image_url.clone(),
+            ImageCredit {
+                provider: ImageProvider::Itunes.key().into(),
+                source_url,
+                image_url,
+                author: None,
+                license: Some(COPYRIGHT_NOTICE.into()),
+                license_url: None,
+                credit: Some("Apple iTunes".into()),
+            },
+        )
+        .await;
+    }
+    Ok(Lookup::Missing)
 }
 
 async fn cover_art_archive(target: &Target) -> Result<Lookup> {
-    let title = normalize_album_title(&target.name);
-    let query = match target.artists.first() {
-        Some(artist) => format!(
-            "releasegroup:{} AND artist:{}",
-            quoted(&title),
-            quoted(artist)
-        ),
-        None => format!("releasegroup:{}", quoted(&title)),
-    };
-    let Some(data) = artwork_http::json(&build_url(
-        "https://musicbrainz.org/ws/2/release-group/",
-        &[("query", &query), ("limit", "10"), ("fmt", "json")],
-    ))
-    .await?
-    else {
-        return Ok(Lookup::Missing);
-    };
-    let Some(group) = pick_release_group(&data, target) else {
-        return Ok(Lookup::Missing);
-    };
-    // The front-500 shortcut redirects straight to the image: one request.
-    let image_url = format!("https://coverartarchive.org/release-group/{group}/front-500");
-    found(
-        image_url.clone(),
-        ImageCredit {
-            provider: ImageProvider::CoverArtArchive.key().into(),
-            source_url: format!("https://musicbrainz.org/release-group/{group}"),
-            image_url,
-            author: None,
-            license: Some(
-                "Cover artwork may be copyrighted; metadata licensing does not license the image."
-                    .into(),
-            ),
-            license_url: Some("https://musicbrainz.org/doc/Copyright_and_DMCA_Compliance".into()),
-            credit: Some("Cover Art Archive / MusicBrainz".into()),
-        },
-    )
-    .await
+    for query in mb_release_group_queries(target) {
+        let Some(data) = artwork_http::json(&build_url(
+            "https://musicbrainz.org/ws/2/release-group/",
+            &[("query", &query), ("limit", "10"), ("fmt", "json")],
+        ))
+        .await?
+        else {
+            continue;
+        };
+        let Some(group) = pick_release_group(&data, target) else {
+            continue;
+        };
+        // The front-500 shortcut redirects straight to the image: one request.
+        let image_url = format!("https://coverartarchive.org/release-group/{group}/front-500");
+        return found(
+            image_url.clone(),
+            ImageCredit {
+                provider: ImageProvider::CoverArtArchive.key().into(),
+                source_url: format!("https://musicbrainz.org/release-group/{group}"),
+                image_url,
+                author: None,
+                license: Some(
+                    "Cover artwork may be copyrighted; metadata licensing does not license the image."
+                        .into(),
+                ),
+                license_url: Some("https://musicbrainz.org/doc/Copyright_and_DMCA_Compliance".into()),
+                credit: Some("Cover Art Archive / MusicBrainz".into()),
+            },
+        )
+        .await;
+    }
+    Ok(Lookup::Missing)
 }
 
 fn commons_file(value: &str) -> Option<String> {
@@ -1236,6 +1400,260 @@ mod tests {
         assert_eq!(
             strip_html_tags("CC&#039;s &apos;test&apos;&nbsp;&copy;"),
             "CC's 'test' ©"
+        );
+    }
+
+    #[test]
+    fn fullwidth_ascii_spaces_and_cjk_brackets_normalize_for_matching() {
+        assert!(album_title_matches("ＧＲＡＰＨＩＸ", "GRAPHIX"));
+        assert!(album_title_matches(
+            "ＧＲＡＰＨＩＸ（Deluxe　Edition）",
+            "GRAPHIX"
+        ));
+        assert!(album_title_matches("狂言【初回限定盤】", "狂言"));
+        assert_eq!(
+            normalize_album_title("GRAPHIX（Deluxe Edition）【Bonus Track】"),
+            "GRAPHIX"
+        );
+        assert_eq!(
+            normalize_album_title("GRAPHIX (feat. Hatsune Miku)"),
+            "GRAPHIX"
+        );
+        assert_eq!(normalize_album_title("EP Title (Reissue)"), "EP Title");
+        assert_eq!(normalize_album_title("Album (Repackage)"), "Album");
+        assert_eq!(normalize_album_title("Album (Complete Edition)"), "Album");
+        assert_eq!(
+            normalize_album_title("Album (Collector's Edition)"),
+            "Album"
+        );
+        assert_eq!(normalize_album_title("Album (Platinum Edition)"), "Album");
+        assert_eq!(normalize_album_title("Title (Mini Album)"), "Title");
+        assert_eq!(normalize_album_title("Title [Mini-Album]"), "Title");
+        assert_eq!(normalize_album_title("Title (ver. 2)"), "Title");
+        assert!(artist_matches("八王子Ｐ", "八王子P"));
+        assert!(artist_matches("Ｈａｃｈｉｏｊｉ　Ｐ", "Hachioji P"));
+    }
+
+    #[test]
+    fn album_title_normalization_preserves_distinct_release_types() {
+        for title in [
+            "Abbey Road (Live)",
+            "Abbey Road (Live Version)",
+            "MTV Unplugged (Acoustic Edition)",
+            "Album (Remix)",
+            "Album (Instrumental Version)",
+        ] {
+            assert_eq!(normalize_album_title(title), title);
+        }
+        assert!(!album_title_matches("Abbey Road (Live)", "Abbey Road"));
+        assert!(!album_title_matches("Album (Acoustic)", "Album"));
+        assert!(!album_title_matches("Album (Remix)", "Album"));
+        assert!(!album_title_matches("Album (Instrumental)", "Album"));
+    }
+
+    #[test]
+    fn artist_credits_handle_case_insensitive_featuring_and_preserve_punctuation_names() {
+        assert!(artist_matches("AC/DC", "AC/DC"));
+        assert!(artist_matches(
+            "Florence + The Machine",
+            "Florence + The Machine"
+        ));
+        assert!(!artist_matches("AC", "AC/DC"));
+        assert!(!artist_matches("Florence", "Florence + The Machine"));
+        assert!(artist_matches("BTS Feat. Halsey", "BTS"));
+        assert!(artist_matches("BTS FEAT. Halsey", "BTS"));
+        assert!(artist_matches("BTS ft. Halsey", "BTS"));
+        assert!(artist_matches("BTS featuring Halsey", "BTS"));
+        assert!(artist_matches("BTS with Halsey", "BTS"));
+        assert!(artist_matches("BTS AND Halsey", "BTS"));
+        assert!(artist_matches("Ado x Vaundy", "Ado"));
+        assert!(artist_matches("Ado (feat. Vaundy)", "Ado"));
+        assert!(artist_matches("Ado [ft. Vaundy]", "Ado"));
+        assert!(artist_matches("Ado（feat. Vaundy）", "Ado"));
+        assert!(artist_matches("Ado【featuring Vaundy】", "Ado"));
+        assert!(!artist_matches("Ado", "Adore"));
+    }
+
+    #[test]
+    fn itunes_matches_cross_script_artist_slug_and_rejects_mismatches() {
+        let data = json!({"results":[
+            {
+                "collectionName": "Graphix",
+                "artistName": "八王子P",
+                "artistViewUrl": "https://music.apple.com/us/artist/hachioji-p/366756589?uo=4",
+                "artworkUrl100": "https://is1-ssl.mzstatic.com/x/100x100bb.jpg"
+            }
+        ]});
+        assert!(pick_itunes_album(&data, &album("GRAPHIX", &["Hachioji P"])).is_some());
+        assert!(pick_itunes_album(&data, &album("GRAPHIX", &["Wrong Artist"])).is_none());
+        assert!(pick_itunes_album(&data, &album("Other Album", &["Hachioji P"])).is_none());
+
+        let untrusted_host = json!({"results":[
+            {
+                "collectionName": "Graphix",
+                "artistName": "八王子P",
+                "artistViewUrl": "https://evil.example/us/artist/hachioji-p/366756589",
+                "artworkUrl100": "https://is1-ssl.mzstatic.com/x/100x100bb.jpg"
+            }
+        ]});
+        assert!(pick_itunes_album(&untrusted_host, &album("GRAPHIX", &["Hachioji P"])).is_none());
+
+        let non_artist_url = json!({"results":[
+            {
+                "collectionName": "Graphix",
+                "artistName": "八王子P",
+                "artistViewUrl": "https://music.apple.com/us/album/hachioji-p/366756589",
+                "artworkUrl100": "https://is1-ssl.mzstatic.com/x/100x100bb.jpg"
+            }
+        ]});
+        assert!(pick_itunes_album(&non_artist_url, &album("GRAPHIX", &["Hachioji P"])).is_none());
+    }
+
+    #[test]
+    fn musicbrainz_matches_sort_name_and_aliases_while_rejecting_homonyms() {
+        let groups = json!({"release-groups":[
+            {
+                "id": "b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d",
+                "score": 100,
+                "title": "GRAPHIX",
+                "artist-credit": [{
+                    "name": "八王子P",
+                    "artist": {
+                        "name": "八王子P",
+                        "sort-name": "Hachioji P",
+                        "aliases": [{"name": "Hachioji-P", "sort-name": "Hachioji-P"}]
+                    }
+                }]
+            }
+        ]});
+        assert!(pick_release_group(&groups, &album("GRAPHIX", &["Hachioji P"])).is_some());
+        assert!(pick_release_group(&groups, &album("GRAPHIX", &["Hachioji-P"])).is_some());
+        assert!(pick_release_group(&groups, &album("GRAPHIX", &["Unrelated"])).is_none());
+
+        let low_score = json!({"release-groups":[
+            {
+                "id": "b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d",
+                "score": 89,
+                "title": "GRAPHIX",
+                "artist-credit": [{
+                    "name": "八王子P",
+                    "artist": {"name": "八王子P", "sort-name": "Hachioji P"}
+                }]
+            }
+        ]});
+        assert!(pick_release_group(&low_score, &album("GRAPHIX", &["Hachioji P"])).is_none());
+
+        let artist_by_alias = json!({"artists":[
+            {
+                "id": "b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d",
+                "score": 100,
+                "name": "八王子P",
+                "sort-name": "Hachioji P",
+                "aliases": [{"name": "Hachioji-P", "sort-name": "Hachioji-P"}]
+            }
+        ]});
+        assert_eq!(
+            pick_mb_artist(&artist_by_alias, "Hachioji P"),
+            Some("b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d")
+        );
+        assert_eq!(
+            pick_mb_artist(&artist_by_alias, "Hachioji-P"),
+            Some("b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d")
+        );
+
+        let ambiguous_alias = json!({"artists":[
+            {
+                "id": "b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d",
+                "score": 100,
+                "name": "八王子P",
+                "aliases": [{"name": "Hachioji P"}]
+            },
+            {
+                "id": "c10bbbfc-cf9e-42e0-be17-e2c3e1d2600d",
+                "score": 95,
+                "name": "Hachioji P"
+            }
+        ]});
+        assert!(pick_mb_artist(&ambiguous_alias, "Hachioji P").is_none());
+    }
+
+    #[test]
+    fn multi_album_artist_queries_fall_back_across_primary_artists() {
+        let collab = album("Watch the Throne", &["JAY-Z", "Kanye West"]);
+        assert_eq!(
+            deezer_album_queries(&collab),
+            vec![
+                "artist:\"JAY-Z\" album:\"Watch the Throne\"",
+                "Watch the Throne JAY-Z",
+                "artist:\"Kanye West\" album:\"Watch the Throne\"",
+                "Watch the Throne Kanye West",
+                "Watch the Throne",
+            ]
+        );
+        assert_eq!(
+            itunes_album_terms(&collab),
+            vec!["Watch the Throne JAY-Z", "Watch the Throne Kanye West"]
+        );
+        assert_eq!(
+            mb_release_group_queries(&collab),
+            vec![
+                "releasegroup:\"Watch the Throne\" AND artist:\"JAY\\-Z\"",
+                "releasegroup:\"Watch the Throne\" AND artist:\"Kanye West\"",
+            ]
+        );
+    }
+
+    #[test]
+    fn with_featuring_clauses_and_fullwidth_dash_editions_are_stripped() {
+        assert_eq!(normalize_album_title("Album (with Guest)"), "Album");
+        assert_eq!(normalize_album_title("Album [with Guest]"), "Album");
+        assert_eq!(normalize_album_title("Album（with Guest）"), "Album");
+        assert_eq!(normalize_album_title("Album【with Guest】"), "Album");
+        assert!(artist_matches("Primary (with Guest)", "Primary"));
+        assert!(artist_matches("Primary [with Guest]", "Primary"));
+        assert!(artist_matches("Primary（with Guest）", "Primary"));
+        assert!(artist_matches("Primary【with Guest】", "Primary"));
+        assert_eq!(normalize_album_title("Album － Deluxe Edition"), "Album");
+        assert_eq!(normalize_album_title("Album － 初回限定盤"), "Album");
+        assert!(album_title_matches("Album － Remastered", "Album"));
+    }
+
+    #[test]
+    fn multi_album_artist_fallback_queries_deduplicate_and_cap() {
+        let many = album(
+            "Collab LP",
+            &[
+                "Ado",
+                "ado",
+                "BTS",
+                "Vaundy",
+                "Fourth Artist",
+                "Fifth Artist",
+            ],
+        );
+        assert_eq!(
+            itunes_album_terms(&many),
+            vec!["Collab LP Ado", "Collab LP BTS", "Collab LP Vaundy"]
+        );
+        assert_eq!(
+            deezer_album_queries(&many),
+            vec![
+                "artist:\"Ado\" album:\"Collab LP\"",
+                "Collab LP Ado",
+                "artist:\"BTS\" album:\"Collab LP\"",
+                "Collab LP BTS",
+                "artist:\"Vaundy\" album:\"Collab LP\"",
+                "Collab LP Vaundy",
+                "Collab LP",
+            ]
+        );
+        assert_eq!(
+            mb_release_group_queries(&many),
+            vec![
+                "releasegroup:\"Collab LP\" AND artist:\"Ado\"",
+                "releasegroup:\"Collab LP\" AND artist:\"BTS\"",
+                "releasegroup:\"Collab LP\" AND artist:\"Vaundy\"",
+            ]
         );
     }
 }

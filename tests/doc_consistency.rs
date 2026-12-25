@@ -1546,3 +1546,248 @@ fn readme_and_agent_docs_enforce_navigation_and_two_way_loop() {
         );
     }
 }
+
+fn collect_files_with_extensions(dir: &Path, extensions: &[&str], out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
+    paths.sort();
+    for path in paths {
+        if path.is_dir() {
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if matches!(name, "node_modules" | "dist" | "target" | ".git") {
+                continue;
+            }
+            collect_files_with_extensions(&path, extensions, out);
+        } else if path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|ext| extensions.contains(&ext))
+        {
+            out.push(path);
+        }
+    }
+}
+
+fn strip_urls(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(pos) = rest.find("http://").or_else(|| rest.find("https://")) {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos..];
+        let end = after
+            .find(|ch: char| ch.is_whitespace() || ch == ')' || ch == ']' || ch == '"' || ch == '`')
+            .unwrap_or(after.len());
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn contains_ascii_word(haystack_lower: &str, word: &str) -> bool {
+    let mut search_from = 0;
+    while let Some(rel) = haystack_lower[search_from..].find(word) {
+        let start = search_from + rel;
+        let end = start + word.len();
+        let before_ok = start == 0
+            || !haystack_lower[..start]
+                .chars()
+                .next_back()
+                .is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_');
+        let after_ok = end == haystack_lower.len()
+            || !haystack_lower[end..]
+                .chars()
+                .next()
+                .is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_');
+        if before_ok && after_ok {
+            return true;
+        }
+        search_from = start + word.len();
+    }
+    false
+}
+
+#[test]
+fn english_only_policy_has_no_italian_prose_regressions() {
+    let root = repo_root();
+
+    // Narrow, explicit exemptions for synthetic multilingual music metadata
+    // fixtures (Japanese/Korean/accented titles) and compiled assets.
+    let exempted_rel_paths: BTreeSet<&'static str> = [
+        "demo/src/catalog.ts",
+        "site/public/demo/app.js",
+        // Self-reference inside this guard test itself.
+        "tests/doc_consistency.rs",
+    ]
+    .into_iter()
+    .collect();
+
+    let mut files = Vec::new();
+    for rel in [
+        "README.md",
+        "AGENTS.md",
+        "PRODUCT.md",
+        "DESIGN.md",
+        "GLOSSARY.md",
+        "site/CLAIMS.md",
+        "site/README.md",
+    ] {
+        let path = root.join(rel);
+        if path.exists() {
+            files.push(path);
+        }
+    }
+    collect_files_with_extensions(&root.join("docs"), &["md"], &mut files);
+    collect_files_with_extensions(
+        &root.join("frontend").join("src"),
+        &["ts", "tsx"],
+        &mut files,
+    );
+    collect_files_with_extensions(&root.join("src"), &["rs"], &mut files);
+    if let Ok(entries) = fs::read_dir(root.join("tests")) {
+        let mut test_paths: Vec<PathBuf> = entries
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| {
+                let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                p.is_file() && (name.ends_with(".spec.cjs") || name.ends_with(".rs"))
+            })
+            .collect();
+        test_paths.sort();
+        files.extend(test_paths);
+    }
+    collect_files_with_extensions(&root.join("demo").join("src"), &["ts", "tsx"], &mut files);
+    collect_files_with_extensions(
+        &root.join("demo").join("tests"),
+        &["cjs", "mjs", "js", "ts"],
+        &mut files,
+    );
+    collect_files_with_extensions(
+        &root.join("site").join("tests"),
+        &["cjs", "mjs", "js", "ts"],
+        &mut files,
+    );
+
+    // Distinct Italian glossary phrases and prose tokens that should never
+    // appear in English-only documentation, glossary, UI source, or tests.
+    let forbidden_phrases: &[&str] = &[
+        "conservazione compatta",
+        "variante originale",
+        "osservazione originale",
+        "occorrenza sorgente",
+        "calendario assegnato",
+        "calendario degli ascolti",
+        "traguardo di ascolto",
+        "serie di giorni di ascolto",
+        "riconciliazione di ascolti",
+        "possibile duplicato di ascolto",
+        "tempo ascoltato effettivo",
+        "tempo ascoltato stimato",
+        "tempo ascoltato sconosciuto",
+        "edizione ascoltata",
+        "correzione locale",
+        "voto personale",
+        "regola di pulizia",
+        "unione di identità",
+        "identità provvisoria",
+        "raggruppamento di brani",
+        "raggruppamento di album",
+        "raggruppamento per nome",
+        "separazione dal gruppo",
+        "template di pagina musicale",
+        "artista dell'album",
+        "baseline mobile",
+        "isolamento a container del widget",
+        "schermata di caricamento di avvio",
+        "schermata di transizione dell'applicazione",
+        "scheda di stato del collegamento",
+        "controllo a segmenti",
+        "token di accesso mcp",
+        "server mcp",
+        "con possibilità di annullamento",
+        "non cancella ascolti",
+    ];
+
+    let forbidden_words: &[&str] = &[
+        "ascolto",
+        "ascolti",
+        "ascoltato",
+        "ascoltata",
+        "cestino",
+        "fondamenta",
+        "consultazione",
+        "leggibilità",
+        "comprimibile",
+        "riconciliazione",
+        "impostazioni",
+        "configurazione",
+        "cronologia",
+        "ripristino",
+        "schermata",
+        "collegamento",
+        "raggruppamento",
+        "implementare",
+        "verificare",
+        "correggere",
+        "affidabile",
+        "dell'archivio",
+        "dell’archivio",
+        "dell'attività",
+        "dell’attività",
+    ];
+
+    let mut violations = Vec::new();
+    for path in files {
+        let rel = path
+            .strip_prefix(&root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if exempted_rel_paths.contains(rel.as_str()) {
+            continue;
+        }
+        let content = read_doc(&path);
+        for (idx, line) in content.lines().enumerate() {
+            let line_no = idx + 1;
+            let cleaned = strip_urls(line);
+            let lower = cleaned.to_lowercase();
+
+            for phrase in forbidden_phrases {
+                if lower.contains(phrase) {
+                    // Allow "server mcp" only if it is actually Italian; here
+                    // English writes "mcp server", so "server mcp" is always Italian.
+                    violations.push(format!(
+                        "{rel}:{line_no}: forbidden Italian phrase `{phrase}`"
+                    ));
+                }
+            }
+            for word in forbidden_words {
+                if contains_ascii_word(&lower, word) {
+                    violations.push(format!("{rel}:{line_no}: forbidden Italian token `{word}`"));
+                }
+            }
+            // Catch residual single-line parenthetical italic citations like (*term*)
+            // in docs and comments (excluding SQL wildcards or markdown syntax).
+            for (start, _) in cleaned.match_indices("(*") {
+                if let Some(rel_end) = cleaned[start + 2..].find("*)")
+                    && rel_end >= 2
+                    && !cleaned[start + 2..start + 2 + rel_end].contains('*')
+                    && !cleaned[..start].ends_with("COUNT")
+                {
+                    let snippet = &cleaned[start..start + 2 + rel_end + 2];
+                    violations.push(format!(
+                        "{rel}:{line_no}: residual parenthetical italic citation `{snippet}`"
+                    ));
+                }
+            }
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "English-only policy violations found ({}):\n{}",
+        violations.len(),
+        violations.join("\n")
+    );
+}

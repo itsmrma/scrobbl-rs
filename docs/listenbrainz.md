@@ -4,7 +4,7 @@ This feature was implemented in `6a25581` but its feature-branch merge did not r
 
 # ListenBrainz implementation and verification
 
-Implementation of [Implementare import e recupero manuale ListenBrainz](https://github.com/itsmrma/scrobbl-rs/issues/23).
+Implementation of [Implement ListenBrainz import and manual fetch](https://github.com/itsmrma/scrobbl-rs/issues/23).
 The product contract remains in the [import decision](https://github.com/itsmrma/scrobbl-rs/issues/10#issuecomment-6299360191)
 and [architecture decision](https://github.com/itsmrma/scrobbl-rs/issues/14#issuecomment-6300948589).
 
@@ -97,7 +97,7 @@ Source-submitted Spotify track URLs/URIs can link track identity. Similarity, IS
 MBID mappings do not link playbacks. This adapter conservatively flags plausible overlaps and
 does not automatically reconcile ListenBrainz with Spotify while Spotify timestamp semantics
 remain unverified. The required real API/export overlap verification stays in
-[Verificare riconciliazione e timestamp con il prossimo export esteso Spotify](https://github.com/itsmrma/scrobbl-rs/issues/18).
+[Verify reconciliation and timestamps with the next extended Spotify export](https://github.com/itsmrma/scrobbl-rs/issues/18).
 The existing provisional Spotify API/export policy is preserved.
 
 ## Limits and storage
