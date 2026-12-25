@@ -1,59 +1,59 @@
-# Guida alla Sicurezza e Architettura Anti-Slop per Agenti
+# Agent Security and Anti-Slop Guardrails
 
-Questo documento definisce le garanzie di sicurezza di **scrobbl.rs** e i vincoli architetturali deterministici che ogni agente e sviluppatore **deve** rispettare prima di modificare o aggiungere funzionalità.
+This document defines the security guarantees of **scrobbl.rs** and the deterministic architectural constraints that every agent and developer **must** follow before modifying or adding functionality.
 
-Nessuna modifica può aggirare questi confini (nessun `#[allow(...)]` ingiustificato, nessun accesso diretto ai file DB al di fuori dei moduli preposti, nessuna chiamata HTTP o SQL non filtrata).
-
----
-
-## 1. Superficie di attacco e invarianti di sicurezza
-
-### 1.1 Server MCP (`/mcp`) e Consenso Privacy
-- **Disabilitato di default con consenso esplicito:** Il server MCP Streamable HTTP (`2025-03-26`, JSON-RPC 2.0) su `/mcp` rifiuta ogni richiesta finché il proprietario non accetta esplicitamente l'informativa sulla privacy (`MCP_PRIVACY_VERSION = "2026-12"`) in **Settings → MCP server**. Sia `POST /api/v1/mcp/settings` (con `enabled: true`) sia `POST /api/v1/mcp/tokens` rifiutano con `400 Bad Request` in assenza di consenso.
-- **Separazione autenticazione e scope:** `/mcp` accetta **solo** `Authorization: Bearer <token>` (mai i cookie di sessione web). I token (`scrobbl_mcp_<64-hex>`) sono mostrati una sola volta e salvati esclusivamente come digest SHA-256 in `data/private/auth.db` (`mcp_tokens`). I token `read` vedono ed eseguono solo i 20 tool di sola lettura; i token `read_write` aggiungono i 3 tool reversibili di cura/sync (`set_entity_rating`, `set_local_name`, `trigger_spotify_sync`).
-- **Superficie ristretta e rate limit:** Body limit `64 KiB`, batch massimo `20`, max `32` token, max `128` sessioni in memoria (`24h` TTL), rate limit `20/min` sui fallimenti di autenticazione e `120/min` per token. Nessun SQL arbitrario, nessun accesso a `private/auth.db` e nessuna azione distruttiva/amministrativa.
-
-### 1.2 Isolamento HTTP non-MCP
-- Su tutte le route diverse da `/mcp` (`/api/*`, `/auth/*`, SPA), la presenza dell'header `Authorization` resta rifiutata incondizionatamente con `403 Forbidden`.
-- Durante il pre-boot (`src/boot.rs`), `/mcp` restituisce `503 Service Unavailable` con `Retry-After: 1`.
-
-### 1.3 HTTP, Autenticazione, CSRF e Ordinamento dei Lock (`src/web.rs`, `src/auth.rs`, `src/account.rs`, `src/boot.rs`)
-- **Ordine dei controlli nel middleware `security` (`src/web.rs`)**:
-  1. Per `/mcp`: valida `Host`, valida `Origin` se presente, blocca se `recovery.pending`, poi delega Bearer auth, consenso privacy, rate limit e `storage.requests.read()` a `src/mcp/protocol.rs`.
-  2. Per tutte le altre route: blocca `Authorization` (`403 Forbidden`), verifica rigorosa di header `Host` (e `Origin` sulle mutazioni), poi verifica sessione + CSRF (`auth::require_write`) **prima** di acquisire il lock globale delle richieste (`storage.requests`).
-- **Sessioni e password**:
-  - Tentativi di login/setup e cambi password usano secchielli di rate-limiting indipendenti (`auth_attempts` e `password_attempts` in `AppState`).
-  - Lookup sessione su **tutti** gli header `Cookie` della richiesta (`session_cookies`), confronto CSRF constant-time, cap a 64 sessioni attive per utente.
-- **Intestazioni di sicurezza**:
-  - Ogni risposta HTTP — incluse quelle di errore e le pagine di avvio pre-boot in `src/boot.rs` — applica `Content-Security-Policy` (con `object-src 'none'`, `frame-ancestors 'none'`, `base-uri 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin-allow-popups` (`unsafe-none` sulle sole route di rientro popup OAuth `/auth/spotify/callback` e `/spotify/connect-result/*`), `Cross-Origin-Resource-Policy: same-origin`, `Permissions-Policy` restrittiva (`camera=(), microphone=(), geolocation=()`) e `Strict-Transport-Security` quando in HTTPS (`secure_cookies`).
-  - Nessun inline handler HTML (`onclick="..."`) né messaggi di errore raw con dettagli interni di sistema all'avvio (`src/main.rs`).
-
-### 1.4 Rete in uscita & Anti-SSRF (`src/artwork_http.rs`, `src/artwork_sources.rs`)
-- Nessuna chiamata HTTP esterna usa la risoluzione DNS di sistema non filtrata o redirect illimitati: `PublicResolver` valida gli indirizzi IP pubblici, limita i redirect, impone timeout espliciti e applica rate limit **prima** di risolvere il DNS su host remoti.
-- Testi/crediti raccolti da fonti terze vengono normalizzati lato server (`strip_html_tags` + decodifica entità in `src/artwork_sources.rs`) e lato client (`plainCredit` in `frontend/src/image-credit.tsx`).
-
-### 1.5 Backup e Restore (`src/recovery.rs`)
-- I token MCP (`mcp_tokens` in `private/auth.db`) non vengono inclusi nei backup portatili né negli export.
-- Durante la preparazione e validazione del restore (`sanitized_manifest`, `prepare_restore_job`), sia le chiavi legacy AI (`ai_*`) sia le impostazioni MCP (`mcp_enabled`, `mcp_privacy_accepted_version`, `mcp_privacy_accepted_at_ms`) vengono azzerate (`SCRUBBED_INTEGRATION_SETTINGS_SQL`) così che un'istanza ripristinata parta sempre con MCP disabilitato e richieda un nuovo consenso privacy.
+No change may bypass these boundaries (no unjustified `#[allow(...)]`, no direct database file access outside designated modules, no unfiltered HTTP or SQL calls).
 
 ---
 
-## 2. Punti Critici Anti-Slop e Blocchi Deterministici
+## 1. Attack Surface and Security Invariants
 
-Questa sezione documenta le 5 aree della codebase in cui un'ambiguità architetturale indurrebbe facilmente un agente AI a introdurre bug, workaround o codice fragile ("slop"), e mostra la regola deterministica che lo vieta in locale e in CI.
+### 1.1 MCP Server (`/mcp`) and Privacy Consent
+- **Disabled by default with explicit consent:** The Streamable HTTP MCP server (`2025-03-26`, JSON-RPC 2.0) at `/mcp` rejects every request until the owner explicitly accepts the privacy notice (`MCP_PRIVACY_VERSION = "2026-12"`) in **Settings → MCP server**. Both `POST /api/v1/mcp/settings` (with `enabled: true`) and `POST /api/v1/mcp/tokens` reject with `400 Bad Request` when consent is missing.
+- **Authentication separation and scopes:** `/mcp` accepts **only** `Authorization: Bearer <token>` (never web session cookies). Tokens (`scrobbl_mcp_<64-hex>`) are displayed once and stored exclusively as SHA-256 digests in `data/private/auth.db` (`mcp_tokens`). `read` tokens see and execute only the 20 read-only tools; `read_write` tokens add the 3 reversible curation/sync tools (`set_entity_rating`, `set_local_name`, `trigger_spotify_sync`).
+- **Narrow surface and rate limits:** Body limit `64 KiB`, maximum batch size `20`, max `32` tokens, max `128` in-memory sessions (`24h` TTL), rate limits of `20/min` on auth failures and `120/min` per token. No arbitrary SQL, no access to `private/auth.db`, and no destructive/administrative actions.
 
-### 2.1 Uso di `.unwrap()` in produzione e slicing diretto dei byte su UTF-8
+### 1.2 Non-MCP HTTP Isolation
+- On every route other than `/mcp` (`/api/*`, `/auth/*`, SPA), the presence of an `Authorization` header remains unconditionally rejected with `403 Forbidden`.
+- During pre-boot (`src/boot.rs`), `/mcp` returns `503 Service Unavailable` with `Retry-After: 1`.
 
-- **La Nuance / Il Rischio:**
-  In diverse aree di test del repository (`src/activities.rs`, `src/artwork.rs`, `tests/*.rs`) gli agenti vedono un uso intenso di `.unwrap()`. Questo porta facilmente l'agente a copiare `.unwrap()` o slicing diretto `&s[a..b]` anche nel codice di produzione (es. parsing HTTP, mutex lock, parsing header UTF-8 in `src/auth.rs`, analisi lessicale di query). Su nomi di brani o artisti con caratteri multi-byte UTF-8 (es. `Björk`, giapponese, emoji) o input HTTP anomali, `.unwrap()` o un indice byte non allineato provoca un **panic istantaneo del thread/server (DoS)**.
+### 1.3 HTTP, Authentication, CSRF, and Lock Ordering (`src/web.rs`, `src/auth.rs`, `src/account.rs`, `src/boot.rs`)
+- **Check order in the `security` middleware (`src/web.rs`):**
+  1. For `/mcp`: validate `Host`, validate `Origin` if present, block while `recovery.pending`, then delegate Bearer auth, privacy consent, rate limiting, and `storage.requests.read()` to `src/mcp/protocol.rs`.
+  2. For all other routes: reject `Authorization` (`403 Forbidden`), strictly validate the `Host` header (and `Origin` on mutations), then verify session + CSRF (`auth::require_write`) **before** acquiring the global request lock (`storage.requests`).
+- **Sessions and passwords:**
+  - Login/setup attempts and password changes use independent rate-limiting buckets (`auth_attempts` and `password_attempts` in `AppState`).
+  - Session lookup checks **all** `Cookie` headers on the request (`session_cookies`), uses constant-time CSRF comparison, and caps active sessions at 64 per user.
+- **Security headers:**
+  - Every HTTP response—including errors and pre-boot pages in `src/boot.rs`—applies `Content-Security-Policy` (with `object-src 'none'`, `frame-ancestors 'none'`, `base-uri 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin-allow-popups` (`unsafe-none` only on the OAuth popup return routes `/auth/spotify/callback` and `/spotify/connect-result/*`), `Cross-Origin-Resource-Policy: same-origin`, a restrictive `Permissions-Policy` (`camera=(), microphone=(), geolocation=()`), and `Strict-Transport-Security` when serving over HTTPS (`secure_cookies`).
+  - No inline HTML event handlers (`onclick="..."`) and no raw error messages leaking internal system details at startup (`src/main.rs`).
 
-- **La Soluzione Architetturale (API / Astrazione):**
-  - Usare sempre propagazione strutturata con `?` / `AppError`, `.ok_or_else(...)` o `.unwrap_or_default()`.
-  - Per i `std::sync::Mutex` in memoria, usare `.unwrap_or_else(|e| e.into_inner())` o gestire il `LockResult`.
-  - Per scansioni lessicali o troncamenti su testo (parser/nomi), operare esclusivamente tramite `char_indices()`, `.chars()`, `.starts_with(...)` o `.floor_char_boundary(...)`, mai con indici byte calcolati manualmente.
+### 1.4 Outbound Networking & Anti-SSRF (`src/artwork_http.rs`, `src/artwork_sources.rs`)
+- No external HTTP call uses unfiltered system DNS resolution or unbounded redirects: `PublicResolver` validates public IP addresses, caps redirects, enforces explicit timeouts, and applies rate limits **before** resolving DNS for remote hosts.
+- Text and credits fetched from third-party sources are normalized server-side (`strip_html_tags` + entity decoding in `src/artwork_sources.rs`) and client-side (`plainCredit` in `frontend/src/image-credit.tsx`).
 
-- **Blocco Deterministico (Regola Linter):**
-  In `Cargo.toml` e `clippy.toml`:
+### 1.5 Backup and Restore (`src/recovery.rs`)
+- MCP tokens (`mcp_tokens` in `private/auth.db`) are excluded from portable backups and exports.
+- During restore preparation and validation (`sanitized_manifest`, `prepare_restore_job`), both legacy AI keys (`ai_*`) and MCP settings (`mcp_enabled`, `mcp_privacy_accepted_version`, `mcp_privacy_accepted_at_ms`) are cleared (`SCRUBBED_INTEGRATION_SETTINGS_SQL`) so that a restored instance always starts with MCP disabled and requires fresh privacy consent.
+
+---
+
+## 2. Anti-Slop Hotspots and Deterministic Guardrails
+
+This section documents the 5 areas of the codebase where architectural ambiguity could easily lead an AI agent to introduce bugs, workarounds, or brittle code ("slop"), together with the deterministic rule that blocks it locally and in CI.
+
+### 2.1 `.unwrap()` in production code and direct byte slicing on UTF-8
+
+- **The nuance / risk:**
+  Several test areas in the repository (`src/activities.rs`, `src/artwork.rs`, `tests/*.rs`) use `.unwrap()` heavily. Agents can easily copy `.unwrap()` or direct byte slicing `&s[a..b]` into production code (for example, HTTP parsing, mutex locks, UTF-8 header parsing in `src/auth.rs`, or query lexing). On track or artist names containing multi-byte UTF-8 characters (for example, `Björk`, Japanese, emoji) or malformed HTTP inputs, `.unwrap()` or an unaligned byte index causes an **instant thread/server panic (DoS)**.
+
+- **Architectural solution (API / abstraction):**
+  - Always propagate errors structurally with `?` / `AppError`, `.ok_or_else(...)`, or `.unwrap_or_default()`.
+  - For in-memory `std::sync::Mutex` values, use `.unwrap_or_else(|e| e.into_inner())` or handle `LockResult`.
+  - For lexical scanning or text truncation (parsers/names), operate exclusively via `char_indices()`, `.chars()`, `.starts_with(...)`, or `.floor_char_boundary(...)`, never via manually computed byte indices.
+
+- **Deterministic block (linter rule):**
+  In `Cargo.toml` and `clippy.toml`:
   ```toml
   # Cargo.toml
   [lints.clippy]
@@ -63,41 +63,41 @@ Questa sezione documenta le 5 aree della codebase in cui un'ambiguità architett
   # clippy.toml
   allow-unwrap-in-tests = true
   ```
-  Il check CI esegue `cargo clippy --locked --all-targets -- -D warnings`. Qualsiasi `.unwrap()` in codice di produzione fallisce deterministicamente la build segnalando `clippy::unwrap_used`.
+  CI runs `cargo clippy --locked --all-targets -- -D warnings`. Any `.unwrap()` in production code deterministically fails the build with `clippy::unwrap_used`.
 
 ---
 
-### 2.2 Aperture SQLite ad-hoc (`Connection::open*`) fuori dai boundary di Storage
+### 2.2 Ad-hoc SQLite opens (`Connection::open*`) outside storage boundaries
 
-- **La Nuance / Il Rischio:**
-  La dipendenza `rusqlite` è esposta nel crate perché i moduli di ingestion e manutenzione (`src/ingest.rs`, `src/imports_admin.rs`, `src/name_groups.rs`) ne hanno bisogno a basso livello. Un agente che deve leggere un'informazione veloce potrebbe essere tentato di chiamare `rusqlite::Connection::open(path)` o `Connection::open_with_flags(...)` direttamente in un handler web o in un helper, creando connessioni prive dei flag di difesa (`SQLITE_OPEN_READ_ONLY`, `query_only = ON`, `trusted_schema = OFF`, `DEFENSIVE`, disabilitazione `load_extension`) o accedendo al DB sbagliato senza passare per il pool principale.
+- **The nuance / risk:**
+  `rusqlite` is exposed in the crate because ingestion and maintenance modules (`src/ingest.rs`, `src/imports_admin.rs`, `src/name_groups.rs`) need low-level access. An agent needing a quick read might be tempted to call `rusqlite::Connection::open(path)` or `Connection::open_with_flags(...)` directly inside a web handler or helper, creating connections without defense-in-depth flags (`SQLITE_OPEN_READ_ONLY`, `query_only = ON`, `trusted_schema = OFF`, `DEFENSIVE`, disabled `load_extension`) or opening the wrong database outside the primary pool.
 
-- **La Soluzione Architetturale (API / Astrazione):**
-  - Per il database principale dell'archivio (`archive.db`) e dell'autenticazione (`auth.db`), usare **sempre** il layer asincrono e i pool gestiti da `src/storage.rs` / `AppState`.
-  - Non aprire mai connessioni `rusqlite` ad-hoc fuori dai seam approvati.
+- **Architectural solution (API / abstraction):**
+  - For the primary archive database (`archive.db`) and authentication database (`auth.db`), **always** use the async layer and pools managed by `src/storage.rs` / `AppState`.
+  - Never open ad-hoc `rusqlite` connections outside approved seams.
 
-- **Blocco Deterministico (Regola Linter):**
-  In `Cargo.toml` (`disallowed_methods = "deny"`) e `clippy.toml`:
+- **Deterministic block (linter rule):**
+  In `Cargo.toml` (`disallowed_methods = "deny"`) and `clippy.toml`:
   ```toml
   disallowed-methods = [
     { path = "rusqlite::Connection::open", reason = "Use crate::storage::open(...) or annotate the approved seam directly; never open ad-hoc SQLite connections without security PRAGMAs." },
     { path = "rusqlite::Connection::open_with_flags", reason = "Use crate::storage::open(...) or annotate the approved seam directly; never open ad-hoc SQLite connections without security PRAGMAs." },
   ]
   ```
-  Solo gli ingressi infrastrutturali verificati possono annotare esplicitamente `#[expect(clippy::disallowed_methods)]`.
+  Only verified infrastructure entry points may explicitly annotate `#[expect(clippy::disallowed_methods)]`.
 
 ---
 
-### 2.3 Client HTTP in uscita non configurati (`reqwest::Client::new` / `reqwest::get`)
+### 2.3 Unconfigured outbound HTTP clients (`reqwest::Client::new` / `reqwest::get`)
 
-- **La Nuance / Il Rischio:**
-  Aggiungere una chiamata HTTP esterna con `reqwest::get(url)` o `reqwest::Client::new()` (come accadeva nell'healthcheck CLI o in nuovi fetcher) è un pattern rapidissimo per un agente, ma disabilita silenziosamente la protezione da SSRF (`PublicResolver`), lascia attivi eventuali proxy di sistema imprevisti, segue redirect verso `file://` o reti private (`127.0.0.1`, `169.254.169.254`, RFC 1918) e non imposta timeout su connessione e lettura bloccando i worker Tokio.
+- **The nuance / risk:**
+  Adding an external HTTP call with `reqwest::get(url)` or `reqwest::Client::new()` (as previously happened in the CLI healthcheck or new fetchers) is a tempting shortcut for an agent, but it silently disables SSRF protection (`PublicResolver`), leaves unexpected system proxies enabled, follows redirects toward `file://` or private networks (`127.0.0.1`, `169.254.169.254`, RFC 1918), and omits connection/read timeouts, stalling Tokio workers.
 
-- **La Soluzione Architetturale (API / Astrazione):**
-  - Per fetch verso servizi/URL terzi, passare attraverso il client condiviso e protetto da DNS pinning in `src/artwork_http.rs` (o estenderne il builder con `PublicResolver`).
-  - Per client locali strettamente necessari (es. loopback `--healthcheck` in `src/main.rs`), usare sempre `reqwest::Client::builder()` impostando esplicitamente `.no_proxy()`, `.timeout(...)`, `.connect_timeout(...)` e `.redirect(reqwest::redirect::Policy::none())` (o policy custom validata).
+- **Architectural solution (API / abstraction):**
+  - For fetches to third-party services/URLs, go through the shared DNS-pinned client in `src/artwork_http.rs` (or extend its builder with `PublicResolver`).
+  - For strictly local clients (for example, loopback `--healthcheck` in `src/main.rs`), always use `reqwest::Client::builder()` with explicit `.no_proxy()`, `.timeout(...)`, `.connect_timeout(...)`, and `.redirect(reqwest::redirect::Policy::none())` (or a validated custom policy).
 
-- **Blocco Deterministico (Regola Linter):**
+- **Deterministic block (linter rule):**
   In `clippy.toml`:
   ```toml
   disallowed-methods = [
@@ -108,43 +108,43 @@ Questa sezione documenta le 5 aree della codebase in cui un'ambiguità architett
 
 ---
 
-### 2.4 Chiamate `fetch()` sparse e sink DOM non sicuri nei componenti React (`frontend/src/*`)
+### 2.4 Scattered `fetch()` calls and unsafe DOM sinks in React components (`frontend/src/*`)
 
-- **La Nuance / Il Rischio:**
-  Nei componenti React/TS (`frontend/src/lifecycle-screen.tsx`, `frontend/src/main.tsx`, `frontend/src/image-credit.tsx`), in passato erano presenti chiamate `fetch("/api/boot-status")` dirette e manipolazioni DOM tramite `template.innerHTML = value`. Quando un agente crea una nuova schermata o un widget, tende a replicare `fetch(...)` dentro `useEffect` (saltando l'invio automatico dell'header `X-CSRF-Token`, la gestione uniforme di sessione scaduta `SessionExpired` e l'abort su smontaggio) oppure a usare `.innerHTML` / `dangerouslySetInnerHTML` per "riulire" stringhe provenienti da terze parti, esponendo la UI a XSS e DOM clobbering.
+- **The nuance / risk:**
+  In React/TS components (`frontend/src/lifecycle-screen.tsx`, `frontend/src/main.tsx`, `frontend/src/image-credit.tsx`), direct `fetch("/api/boot-status")` calls and DOM manipulation via `template.innerHTML = value` previously existed. When creating a new screen or widget, an agent tends to copy `fetch(...)` into `useEffect` (bypassing automatic `X-CSRF-Token` headers, uniform `SessionExpired` handling, and unmount aborting) or use `.innerHTML` / `dangerouslySetInnerHTML` to "clean" third-party strings, exposing the UI to XSS and DOM clobbering.
 
-- **La Soluzione Architetturale (API / Astrazione):**
-  - Ogni richiesta HTTP verso il backend deve passare attraverso una funzione tipizzata in [`frontend/src/api.ts`](../../frontend/src/api.ts) (`api.bootStatus()`, `request`, `post`).
-  - Il testo proveniente da metadati esterni va sanificato con helper puri su stringa come `plainCredit()` in [`frontend/src/image-credit.tsx`](../../frontend/src/image-credit.tsx) e gli `<a href>` esterni vanno sempre filtrati tramite `safeExternalUrl()` in [`frontend/src/ui.tsx`](../../frontend/src/ui.tsx) (ammessi solo `http:` e `https:`).
-  - Upload e link interni devono validare rispettivamente MIME/dimensione (`frontend/src/music-edit.tsx`) e path relativo sicuro senza protocolli/`//` (`frontend/src/navigation.tsx`).
+- **Architectural solution (API / abstraction):**
+  - Every HTTP request to the backend must go through a typed function in [`frontend/src/api.ts`](../../frontend/src/api.ts) (`api.bootStatus()`, `request`, `post`).
+  - Text from external metadata must be sanitized with pure string helpers such as `plainCredit()` in [`frontend/src/image-credit.tsx`](../../frontend/src/image-credit.tsx), and external `<a href>` links must always pass through `safeExternalUrl()` in [`frontend/src/ui.tsx`](../../frontend/src/ui.tsx) (allowing only `http:` and `https:`).
+  - Uploads and internal links must validate MIME/size (`frontend/src/music-edit.tsx`) and safe relative paths without protocols or `//` (`frontend/src/navigation.tsx`), respectively.
 
-- **Blocco Deterministico (Regola Linter):**
-  In [`scripts/lint-frontend.cjs`](../../scripts/lint-frontend.cjs) (invocato da `npm run lint:web`, `npm run build` e dalla job Browser in `.github/workflows/checks.yml`):
-  - `[no-raw-fetch]` blocca ogni `\bfetch\s*\(` al di fuori di `frontend/src/api.ts`.
-  - `[no-unsafe-dom-sink]` blocca `.innerHTML`, `.outerHTML`, `insertAdjacentHTML(`, `dangerouslySetInnerHTML` ed `eval(`.
-
----
-
-### 2.5 Indicizzazione diretta `MAP[key]` su lookup costanti in TypeScript (`Object.prototype` pollution / leak)
-
-- **La Nuance / Il Rischio:**
-  In TypeScript è naturale definire mappe costanti `const DEVICES: Record<string, string> = { ... }` (`frontend/src/ui.tsx`, `review.tsx`, `startup-screen.tsx`, `image-credit.tsx`, `mcp-settings.tsx`) e leggerle con `DEVICES[key] || fallback`. Ma se `key` arriva da un provider esterno, dal backend o da un campo DB (es. `provider = "constructor"` o `error_code = "toString"`), `DEVICES[key]` non è `undefined`: restituisce la funzione nativa di `Object.prototype`, che in JSX fa fallire il rendering o aggira i branch di fallback. Un problema analogo si verifica accedendo per indice a tuple/array come `WEEKDAYS[n]` senza bounds check.
-
-- **La Soluzione Architetturale (API / Astrazione):**
-  - Usare sempre `lookupRecord(MAP, key)` esportato da [`frontend/src/ui.tsx`](../../frontend/src/ui.tsx), che verifica `Object.hasOwn(map, key)` prima di leggere il valore.
-  - Per array indicizzati da numeri (es. `WEEKDAYS` in [`frontend/src/activities.tsx`](../../frontend/src/activities.tsx)), usare `.at(index) ?? fallback`.
-
-- **Blocco Deterministico (Regola Linter):**
-  In [`scripts/lint-frontend.cjs`](../../scripts/lint-frontend.cjs), la regola `[no-unchecked-uppercase-map-index]` rifiuta qualsiasi accesso diretto `UPPER_CASE_NAME[...]` su tutti i file `frontend/src/**/*.{ts,tsx}`, istruendo l'agente a sostituirlo con `lookupRecord(NAME, key)` o `.at(index)`.
+- **Deterministic block (linter rule):**
+  In [`scripts/lint-frontend.cjs`](../../scripts/lint-frontend.cjs) (invoked by `npm run lint:web`, `npm run build`, and the Browser job in `.github/workflows/checks.yml`):
+  - `[no-raw-fetch]` blocks any `\bfetch\s*\(` outside `frontend/src/api.ts`.
+  - `[no-unsafe-dom-sink]` blocks `.innerHTML`, `.outerHTML`, `insertAdjacentHTML(`, `dangerouslySetInnerHTML`, and `eval(`.
 
 ---
 
-## 3. Checklist prima di ogni PR
+### 2.5 Direct `MAP[key]` indexing on constant lookups in TypeScript (`Object.prototype` pollution / leak)
 
-1. **Server MCP & consenso privacy:** nessuna abilitazione MCP senza consenso esplicito, nessun fallback a cookie su `/mcp`, nessun header `Authorization` accettato fuori da `/mcp`, token salvati solo come SHA-256 in `private/auth.db` e scope verificato su ogni chiamata tool.
-2. **Database & Rete:** zero `rusqlite::Connection::open*` fuori da Storage, zero `reqwest::Client::new`/`get`, zero accessi filesystem non validati (no symlink, path relativi confinati).
-3. **Frontend & Validazioni:** zero `fetch()` fuori da `frontend/src/api.ts`, zero `.innerHTML`/`dangerouslySetInnerHTML`/`eval()`, tutti gli URL esterni passati da `safeExternalUrl()`, tutte le mappe `Record` lette con `lookupRecord()`.
-4. **Verifiche locali obbligatorie prima del push:**
+- **The nuance / risk:**
+  In TypeScript it is natural to define constant maps `const DEVICES: Record<string, string> = { ... }` (`frontend/src/ui.tsx`, `review.tsx`, `startup-screen.tsx`, `image-credit.tsx`, `mcp-settings.tsx`) and read them with `DEVICES[key] || fallback`. However, if `key` comes from an external provider, the backend, or a DB field (for example, `provider = "constructor"` or `error_code = "toString"`), `DEVICES[key]` is not `undefined`: it returns the native `Object.prototype` function, breaking JSX rendering or bypassing fallback branches. A similar issue occurs when indexing tuples/arrays like `WEEKDAYS[n]` without bounds checking.
+
+- **Architectural solution (API / abstraction):**
+  - Always use `lookupRecord(MAP, key)` exported from [`frontend/src/ui.tsx`](../../frontend/src/ui.tsx), which checks `Object.hasOwn(map, key)` before reading the value.
+  - For numerically indexed arrays (for example, `WEEKDAYS` in [`frontend/src/activities.tsx`](../../frontend/src/activities.tsx)), use `.at(index) ?? fallback`.
+
+- **Deterministic block (linter rule):**
+  In [`scripts/lint-frontend.cjs`](../../scripts/lint-frontend.cjs), the `[no-unchecked-uppercase-map-index]` rule rejects any direct `UPPER_CASE_NAME[...]` access across all `frontend/src/**/*.{ts,tsx}` files, instructing the agent to replace it with `lookupRecord(NAME, key)` or `.at(index)`.
+
+---
+
+## 3. Pre-PR Checklist
+
+1. **MCP server & privacy consent:** no enabling MCP without explicit consent, no cookie fallback on `/mcp`, no `Authorization` header accepted outside `/mcp`, tokens stored only as SHA-256 in `private/auth.db`, and scope verified on every tool call.
+2. **Database & networking:** zero `rusqlite::Connection::open*` outside Storage, zero `reqwest::Client::new`/`get`, zero unvalidated filesystem access (no symlinks, confined relative paths).
+3. **Frontend & validation:** zero `fetch()` outside `frontend/src/api.ts`, zero `.innerHTML`/`dangerouslySetInnerHTML`/`eval()`, all external URLs passed through `safeExternalUrl()`, all `Record` maps read with `lookupRecord()`.
+4. **Mandatory local checks before push:**
    ```sh
    npm run build
    cargo fmt --check

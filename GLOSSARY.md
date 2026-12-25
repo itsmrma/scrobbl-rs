@@ -1,124 +1,121 @@
 # scrobbl.rs
 
-Vocabolario dell'archivio personale di ascolti e della pulizia della libreria.
+Domain vocabulary for the personal listening archive and library cleanup.
 
 ## Language
 
-**Ascolto**:
-Un evento in cui è stata ascoltata musica. Ripetere lo stesso brano produce ascolti distinti.
+**Listen**:
+An event in which music was played. Replaying the same track produces distinct listens.
 
-**Tempo ascoltato effettivo**:
-Il tempo che una fonte riporta come effettivamente riprodotto in un ascolto, distinto dalla durata totale del brano.
+**Actual listened time**:
+The time a source reports as actually played during a listen, distinct from the total duration of the track.
 
-**Tempo ascoltato stimato**:
-Una valutazione del tempo riprodotto ricavata dalle informazioni disponibili, anziché da un tempo effettivo riportato dalla fonte. Non dimostra che il brano sia stato ascoltato per intero.
+**Estimated listened time**:
+An estimate of the time played derived from available information rather than an actual duration reported by the source. It does not prove the track was played in full.
 
-**Tempo ascoltato sconosciuto**:
-Il tempo riprodotto di un ascolto per il quale non sono disponibili né un valore effettivo né una stima. L'assenza di questa informazione non equivale a un tempo di zero secondi.
+**Unknown listened time**:
+The time played for a listen when neither an actual value nor an estimate is available. Missing duration information is not equivalent to zero seconds.
 
-**Osservazione originale**:
-Il resoconto di un ascolto ricevuto da una fonte, con i metadati e i tempi forniti da quella fonte. È distinto dal file e dai dati grezzi che lo contengono.
+**Original observation**:
+The record of a listen received from a source, with the metadata and timing provided by that source. It is distinct from the file and raw row data that contain it.
 
-**Conservazione compatta**:
-La conservazione dei dati normalizzati degli ascolti, delle impronte e della provenienza, senza i dati grezzi delle righe. I file sorgente restano disponibili finché servono a completare o riprendere un import.
+**Compact retention**:
+Keeping normalized listen data, fingerprints, and provenance without retaining raw row payloads. Source files remain available only as long as they are needed to complete or resume an import.
 
-**Riconciliazione di ascolti**:
-L'associazione delle osservazioni originali che descrivono lo stesso ascolto, rappresentato una sola volta nell'archivio. È distinta dall'unione di identità musicali e dal raggruppamento di edizioni.
+**Listen reconciliation**:
+Associating original observations that describe the same listen so that it is represented once in the archive. This is distinct from merging musical identities and from grouping editions.
 
-**Possibile duplicato di ascolto**:
-Un record per cui le informazioni disponibili non bastano a stabilire se descriva un ascolto già presente. I record restano separati fino a una revisione esplicita, individuale o automatica su richiesta dell'utente, che può mantenerli distinti oppure conservarne uno e spostare gli altri nel cestino con possibilità di annullamento.
+**Possible duplicate listen**:
+A record for which the available information is insufficient to determine whether it describes an already-archived listen. Records remain separate until an explicit review—performed individually or automatically on user request—either keeps them distinct or keeps one and moves the others to the trash with undo support.
 
-**Variante originale**:
-Una versione dell'osservazione originale che differisce nei dati ricevuti dalla fonte pur riferendosi allo stesso ascolto.
+**Original variant**:
+A version of an original observation that differs in the data received from the source while still referring to the same listen.
 
-**Occorrenza sorgente**:
-La presenza di una riga in una specifica posizione di un file importato. Più occorrenze possono riportare la stessa osservazione originale.
+**Source occurrence**:
+The presence of a row at a specific position within an imported file. Multiple occurrences may report the same original observation.
 
-**Edizione ascoltata**:
-La specifica pubblicazione del brano associata a un ascolto, per esempio sull'album normale o sulla deluxe.
+**Listened edition**:
+The specific release of a track associated with a listen—for example, on the standard album or the deluxe edition.
 
-**Raggruppamento di brani**:
-L'associazione di brani di edizioni diverse per consultarne insieme gli ascolti, conservando l'edizione ascoltata.
-_Avoid_: Duplicato di ascolto.
+**Track grouping**:
+Associating tracks from different editions so their listens can be consulted together while preserving the listened edition.
+_Avoid_: Listen duplicate.
 
-**Artista dell'album**:
-Un artista accreditato per primo su almeno un brano dell'album, oppure accreditato su tutti i brani di un album con più brani. Un ospite presente in un solo brano (come Halsey in "Boy With Luv" di BTS) non è artista dell'album. Usato per l'intestazione della pagina album, le classifiche e la ricerca delle copertine.
-_Avoid_: Tutti gli artisti dei brani.
+**Album artist**:
+An artist credited first on at least one track of an album, or credited on every track of a multi-track album. A guest appearing on only one track (such as Halsey on BTS's "Boy With Luv") is not an album artist. Used for the album page header, rankings, and cover-art lookup.
+_Avoid_: All track artists.
 
-**Edizioni dello stesso brano**:
-Brani con lo stesso titolo, normalizzato senza maiuscole e accenti, e gli stessi artisti accreditati, pubblicati in edizioni diverse (singolo, album, deluxe). Nelle domande in linguaggio naturale vengono contati insieme; nella consultazione restano separati salvo raggruppamento di brani.
+**Editions of the same track**:
+Tracks sharing the same title (normalized without case or accents) and the same credited artists, released on different editions (single, album, deluxe). Natural-language queries count them together; consultation views keep them separate unless grouped via track grouping.
 
-**Raggruppamento di album**:
-L'associazione di edizioni di un album per consultarne insieme gli ascolti. È una scelta distinta dal raggruppamento dei brani che contengono.
+**Album grouping**:
+Associating editions of an album so their listens can be consulted together. This is distinct from grouping the tracks they contain.
 
-**Unione di identità**:
-L'accorpamento di schede che rappresentano lo stesso artista, album o brano nella libreria.
-_Avoid_: Raggruppamento di edizioni, deduplicazione degli ascolti.
+**Identity merge**:
+Combining records that represent the same artist, album, or track in the library.
+_Avoid_: Edition grouping, listen deduplication.
 
-**Identità provvisoria**:
-Un artista, album o brano identificato con informazioni incomplete, in attesa di un collegamento certo o confermato a un'identità riconosciuta.
+**Provisional identity**:
+An artist, album, or track identified with incomplete information, awaiting a reliable or confirmed link to a recognized identity.
 
-**Correzione locale**:
-Una modifica dell'utente ai metadati della propria libreria, distinta dai valori ricevuti dalle fonti.
+**Local correction**:
+A user edit to library metadata, kept distinct from the values received from sources.
 
-**Voto personale**:
-La valutazione dell'utente per un artista, un album o un brano, da mezza a cinque stelle con passi di mezza stella. È distinta dal numero degli ascolti e dalla posizione in classifica; l'assenza di voto non equivale a zero stelle.
+**Personal rating**:
+The user's evaluation of an artist, album, or track on a half-star to five-star scale in half-star increments. It is distinct from listen count and ranking position; the absence of a rating is not equivalent to zero stars.
 
-**Regola di pulizia**:
-Un criterio scelto dall'utente per uniformare metadati o interpretare nomi e featuring nei dati importati.
+**Cleanup rule**:
+A user-chosen criterion for standardizing metadata or interpreting artist names and featuring credits in imported data.
 
-**Cestino**:
-L'insieme degli ascolti cancellati che possono ancora essere recuperati prima dello svuotamento esplicito.
+**Trash**:
+The set of deleted listens that can still be recovered before explicit emptying.
 
-**Calendario assegnato**:
-Il fuso orario e il giorno di inizio settimana usati per collocare un ascolto nei giorni e nelle settimane della consultazione. È distinto dall’istante originale dell’ascolto e può differire fra ascolti acquisiti con impostazioni diverse.
+**Assigned calendar**:
+The time zone and week-start day used to place a listen into consultation days and weeks. It is distinct from the listen's original UTC instant and may differ between listens captured under different settings.
 
-**Raggruppamento per nome**:
-La consultazione congiunta di schede artista con lo stesso nome, o album con lo stesso titolo e artista. Non dimostra che le identità originali coincidano e può essere modificata senza perdere le schede sorgente.
+**Name grouping**:
+Joint consultation of artist records sharing the same name, or album records sharing the same title and artist. It does not prove that the underlying source identities match and can be changed without losing the source records.
 
-**Separazione dal gruppo**:
-La scelta di consultare separatamente una o più schede prima raggruppate per nome, per distinguere per esempio degli omonimi. È reversibile e non cancella ascolti o informazioni originali.
-_Avoid_: Decoupling, cancellazione di duplicati.
+**Group separation**:
+Choosing to consult one or more previously name-grouped records separately—for example, to distinguish homonyms. It is reversible and does not delete listens or original source information.
+_Avoid_: Decoupling, duplicate deletion.
 
-**Template di pagina musicale**:
-La disposizione personalizzabile dei widget condivisa da tutte le pagine di uno stesso tipo: artista, album o brano. L'utente dispone di un template per ciascun tipo; modificarlo cambia la disposizione per tutte le pagine di quel tipo. La dimensione dell'intestazione dell'entità (piccola, media, grande, molto grande) è invece condivisa tra tutte le pagine musicali (artista, album e brano) e scala proporzionalmente l'artwork, i titoli e i controlli così che l'intestazione resti compatta a ogni dimensione, mantenendola esterna alla griglia dei widget.
-_Avoid_: Layout del singolo artista, layout del singolo album, layout del singolo brano.
+**Music page template**:
+The customizable widget layout shared by all pages of the same type: artist, album, or track. The user maintains one template per type; editing it updates the layout for every page of that type. The entity header size (small, medium, large, extra large) is instead shared across all music pages (artist, album, and track) and scales artwork, titles, and controls proportionally so the header stays compact at every size, remaining outside the widget grid.
+_Avoid_: Single-artist layout, single-album layout, single-track layout.
 
-**Calendario degli ascolti**:
-La rappresentazione giorno per giorno degli ascolti conteggiati di un artista, album o brano, secondo il calendario assegnato. L'intensità del colore esprime il numero degli ascolti.
+**Listening calendar**:
+The day-by-day view of counted listens for an artist, album, or track according to the assigned calendar. Color intensity reflects the number of listens.
 
-**Traguardo di ascolto**:
-Un evento significativo nello storico degli ascolti conteggiati di un artista, album o brano, come il primo ascolto o il raggiungimento di una soglia di ascolti. Il riferimento è l'intero storico dell'entità, indipendentemente dal periodo consultato.
+**Listening milestone**:
+A notable event in the counted listening history of an artist, album, or track, such as the first listen or reaching a play-count threshold. It covers the entity's entire history regardless of the currently selected period.
 
-**Serie di giorni di ascolto**:
-Una successione di giorni consecutivi, secondo il calendario assegnato, con almeno un ascolto conteggiato dello stesso artista, album o brano per giorno. La serie in corso termina oggi o ieri; la serie più lunga può appartenere a qualsiasi periodo dello storico.
-_Avoid_: Streak senza indicazione dell'entità ascoltata.
+**Listening streak**:
+A sequence of consecutive days, according to the assigned calendar, with at least one counted listen to the same artist, album, or track per day. The current streak ends today or yesterday; the longest streak may belong to any period in the entity's history.
+_Avoid_: Streak without specifying the listened entity.
 
-**Server MCP**:
-Il server Streamable HTTP (protocollo Model Context Protocol `2025-03-26`, JSON-RPC 2.0) esposto su `/mcp` per collegare agenti AI esterni all'archivio personale. È disabilitato di default e richiede l'accettazione esplicita dell'informativa sulla privacy prima dell'attivazione o della creazione dei token.
-_Avoid_: AI locale, Ask (SQL locale), SQL arbitrario.
+**MCP server**:
+The Streamable HTTP server (Model Context Protocol `2025-03-26`, JSON-RPC 2.0) exposed at `/mcp` to connect external AI agents to the personal archive. It is disabled by default and requires explicit acceptance of the privacy notice before enabling or creating tokens.
+_Avoid_: Local AI, Ask (local SQL), arbitrary SQL.
 
-**Token di accesso MCP**:
-Una credenziale Bearer (`scrobbl_mcp_<64-hex>`) creata dal proprietario con permesso `read` (sola lettura, default) oppure `read_write` (aggiunge valutazioni, nomi locali e sync manuale Spotify), mostrata una sola volta alla creazione e salvata solo come hash SHA-256 in `private/auth.db` (`mcp_tokens`), esclusa dai backup portatili.
-_Avoid_: Sessione web, API key pubblica.
+**MCP access token**:
+A Bearer credential (`scrobbl_mcp_<64-hex>`) created by the owner with either `read` scope (read-only, default) or `read_write` scope (adds ratings, local names, and manual Spotify sync). It is displayed once at creation, stored only as a SHA-256 hash in `private/auth.db` (`mcp_tokens`), and excluded from portable backups.
+_Avoid_: Web session, public API key.
 
+**Mobile baseline**:
+The minimum guaranteed usability level of the interface on narrow screens (`<= 600px`), characterized by single-column flow, no horizontal scrolling, natural left alignment of values, and minimum 44px touch targets.
 
-**Baseline mobile**:
-Il livello minimo garantito di fruibilità dell'interfaccia su schermi stretti (≤ 600px), caratterizzato da flusso a colonna singola, assenza di scroll orizzontale, allineamento naturale a sinistra dei valori e target touch minimi di 44px.
+**Widget container isolation**:
+Autonomous responsive adaptation of a widget to the width assigned by its layout via CSS container queries (`@container`), decoupled from global viewport media queries.
 
-**Isolamento a container del widget**:
-L'adattamento responsive autonomo del widget alla larghezza assegnata dal layout tramite container queries (`@container`), disaccoppiato dalle media queries globali della finestra.
+**Startup loading screen**:
+The immediate visual presentation shown at container startup or initial client load, reporting archive initialization progress (database migrations and integrity checks) before full consultation becomes available.
 
+**Segmented control**:
+A compact group of mutually exclusive options contained within a single neutral-contrast bar without glowing borders, used to switch views or modes without reloading the page.
 
-**Schermata di caricamento di avvio**:
-La presentazione visiva immediata all'avvio del container o al primo caricamento del client, che mostra l'avanzamento dell'inizializzazione dell'archivio (migrazioni database e verifiche di integrità) prima della disponibilità completa della consultazione.
+**Connection status card**:
+The flattened, non-nested presentation of a source's operational state (such as Spotify), separating frequent actions (pause, sync, verified status) from technical guides and initial app setup.
 
-**Controllo a segmenti**:
-Un gruppo compatto di opzioni mutuamente esclusive contenuto in una singola barra visiva a contrasto neutro, privo di bordi fluorescenti, usato per commutare viste o modalità senza ricaricare la pagina.
-
-**Scheda di stato del collegamento**:
-La rappresentazione appiattita e priva di sezioni annidate dello stato operativo di una fonte (come Spotify), che separa le azioni frequenti (pausa, sincronizzazione, stato verificato) dalle guide tecniche e dal primo setup dell'applicazione.
-
-
-**Schermata di transizione dell'applicazione**:
-La presentazione visiva a schermo intero durante il riavvio o lo spegnimento controllato di scrobbl.rs, che conferma la chiusura in sicurezza dell'archivio, effettua il polling di riconnessione in caso di riavvio o fornisce indicazioni chiare sulla ripresa manuale del container in caso di arresto.
+**Application transition screen**:
+The full-screen visual presentation displayed during a controlled restart or shutdown of scrobbl.rs, confirming safe archive closure and either polling for reconnection during a restart or providing clear manual container-resume instructions on shutdown.
