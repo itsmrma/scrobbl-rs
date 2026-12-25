@@ -28,11 +28,9 @@ them when terms or decisions are resolved.
 ## Use the glossary's vocabulary (English-only documents)
 
 Write all new documentation, issue titles, proposals, hypotheses, specs, PRs,
-and test names in **English**. Because `GLOSSARY.md` is currently authored in
-Italian, translate concepts consistently into English and cite the exact
-`GLOSSARY.md` term on first mention when precision matters (for example,
-*assigned calendar* (*calendario assegnato*)), while still respecting every
-`_Avoid_` distinction in `GLOSSARY.md`.
+and test names in **English**. `GLOSSARY.md` is authored natively in English;
+use its defined terms consistently and respect every `_Avoid_` distinction in
+`GLOSSARY.md`.
 
 When a needed concept is missing, reconsider whether it belongs to the
 project's domain; record real vocabulary gaps for `/domain-modeling`.
