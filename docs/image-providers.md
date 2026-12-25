@@ -73,7 +73,8 @@ background queue:
   startup, after imports and after Spotify collection adds listens.
 - A temporary provider failure is never cached as "no image". A confirmed
   absence (every enabled source answered without a match) is retried after
-  three days, or at once after **Retry missing images** or a settings change.
+  seven days, or at once after **Retry missing images**, a settings change, or
+  saving/resetting custom artwork.
 - Saved images are never replaced. A personal image always wins, including
   when it is saved while an automatic download is running. Changing settings
   during a download discards that download's result.
@@ -100,6 +101,12 @@ without bytes (they hid work), clears saved absences and the old persisted
 pacing keys, and wakes any waiting artwork activity. A user pause is kept.
 Saved settings from older versions move to the new order and keep their
 choices: a disabled legacy source disables its successor.
+
+Migration `0024_artwork_weekly_miss_reset` extends the confirmed missing-artwork
+retry interval to 7 days (168 hours), clears previously cached absences once so
+entities missed under older matching rules are reconsidered, and resets pending
+retry timers on active non-paused artwork jobs while preserving all saved
+personal/provider artwork and keeping user-paused artwork jobs paused.
 
 ## Smoke test
 
