@@ -15,7 +15,7 @@ Modular dashboards (`ADR-0002`) and music page templates (`ADR-0003`) introduced
 
 ## Decision
 
-Formalize *widget container isolation* (*isolamento a container del widget*) and the *mobile baseline* (*baseline mobile*):
+Formalize *widget container isolation* and the *mobile baseline*:
 
 1. **Container-query widget adaptation:** Adapt internal widget layouts exclusively via CSS container queries (`@container`) using `container-type: inline-size` on grid panels, removing conflicting global viewport media queries.
 2. **Mobile baseline (`<= 600px`):** Collapse grids to a single column (`grid-template-columns: 1fr;`) with zero horizontal overflow; align metric values naturally to the left directly under labels and above notes (`> strong` at `28px`, `> span`, `> small`); enforce `44px` minimum touch targets (`min-width: 44px; min-height: 44px;`), originally expanding header/filter buttons to `100%` width. *(Note: the `100%` width header button expansion and `28px` single-column Totals stacking were subsequently superseded by `ADR-0006`.)*

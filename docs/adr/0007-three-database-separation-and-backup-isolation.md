@@ -8,7 +8,7 @@
 
 **scrobbl.rs** persists three distinct categories of data with incompatible confidentiality, mutability, and portability requirements:
 
-1. **Musical archive (`archive.db`):** Canonical music entities, *listens* (*ascolti*), *original observations* (*osservazione originale*), fingerprints, groupings, *local corrections* (*correzione locale*), *assigned calendars* (*calendario assegnato*), durable jobs, and ordinary preferences.
+1. **Musical archive (`archive.db`):** Canonical music entities, *listens*, *original observations*, fingerprints, groupings, *local corrections*, *assigned calendars*, durable jobs, and ordinary preferences.
 2. **Private authentication & credentials (`private/auth.db`):** Owner Argon2 password verifier, HTTP session tokens, Spotify OAuth state and tokens, and MCP access token SHA-256 hashes (`mcp_tokens`, added in `ADR-0011`).
 3. **Derived AI query surface (`ask_projection.db`):** Formerly used by local Ask; retired by `ADR-0011`.
 
@@ -23,7 +23,7 @@ Storing all three in a single SQLite file would risk leaking secrets into portab
 
 Physically separate SQLite persistence under `SCROBBL_DATA_DIR` into three independent database files:
 
-1. **`archive.db`** (managed by `release-migrations/`): Stores listening history, music catalog, provenance under *compact retention* (*conservazione compatta*, `ADR-0001`), jobs, and ordinary settings (`0600` file mode on Unix).
+1. **`archive.db`** (managed by `release-migrations/`): Stores listening history, music catalog, provenance under *compact retention* (`ADR-0001`), jobs, and ordinary settings (`0600` file mode on Unix).
 2. **`private/auth.db`** (managed by `private-migrations/`): Stores all authentication verifiers, sessions, OAuth tokens, and sensitive credentials (`0700` directory, `0600` file mode on Unix). Missing `private/auth.db` on an existing instance blocks startup.
 3. **`ask_projection.db`:** Retired by `ADR-0011` (no longer created; legacy files are cleaned up on restore activation).
 

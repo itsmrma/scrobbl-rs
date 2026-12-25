@@ -9,12 +9,11 @@
  *   entity-scoped totals for the selected period, and the rank badge (same
  *   period, plays order, shared positions for ties, absent at zero counted
  *   plays).
- * - `src/library.rs` — `Details`/`Edit`: local corrections (*correzione
- *   locale*) that keep the original observation (*osservazione originale*)
- *   name, and personal ratings (*voto personale*) in 0.5–5.0 half-star steps
+ * - `src/library.rs` — `Details`/`Edit`: local corrections that keep the
+ *   original observation name, and personal ratings in 0.5–5.0 half-star steps
  *   with the server's exact validation messages.
- * - `src/name_groups.rs` — reversible name grouping (*raggruppamento per
- *   nome*): default groups keyed by lower-cased source name (artists) or
+ * - `src/name_groups.rs` — reversible name grouping: default groups keyed by
+ *   lower-cased source name (artists) or
  *   (title, artist) (albums), manual separation groups, and rejoin. The
  *   distinct namesakes LiSA vs. LISA share one default group; separation and
  *   rejoin never touch a listen or a catalog record.
