@@ -12,7 +12,7 @@ Primary user: A music lover and archivist running a private, single-tenant insta
 
 ## Product Purpose
 
-scrobbl.rs is a self-hosted personal music archive and library management system. It provides durable preservation of listening events ("ascolti"), clean separation between raw source evidence and user corrections, deduplication/reconciliation, personal ratings, and fast responsive consultation (rankings, listening history, activity charts, and temporal patterns).
+scrobbl.rs is a self-hosted personal music archive and library management system. It provides durable preservation of listening events, clean separation between raw source evidence and user corrections, deduplication/reconciliation, personal ratings, and fast responsive consultation (rankings, listening history, activity charts, and temporal patterns).
 
 ## Positioning
 
@@ -30,7 +30,7 @@ Unlike cloud-dependent scrobble aggregators (Last.fm) or raw SQLite viewers, scr
 - **Single binary distribution**: Rust web server embeds committed frontend assets from `static/dist/`.
 - **Local asset independence**: Zero third-party CDN fonts, scripts, or analytics at runtime. Material Icons Outlined is self-hosted and bundled locally.
 - **Compact retention model**: Normalized listens, fingerprints, and provenance are retained permanently; raw row payloads are ephemeral (ADR 0001).
-- **Domain vocabulary**: Follows `GLOSSARY.md` strictly (Ascolto, Tempo ascoltato effettivo/stimato, Osservazione originale, Correzione locale, Voto personale, etc.).
+- **Domain vocabulary**: Follows `GLOSSARY.md` strictly (Listen, Actual/Estimated listened time, Original observation, Local correction, Personal rating, etc.).
 - **Dynamic appearance**: User-configurable theme (`dark`, `light`, `auto`) and custom accent color tinting all background surfaces via OKLab color-mix.
 
 ## Brand Commitments

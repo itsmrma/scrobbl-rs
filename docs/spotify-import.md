@@ -1,7 +1,7 @@
 # Spotify import and now-playing timing
 
-This documents the implementation of [Implementare import Spotify affidabile e verificare
-raccolta e now playing](https://github.com/itsmrma/scrobbl-rs/issues/29). Product requirements
+This documents the implementation of [Implement reliable Spotify import and verify
+collection and now playing](https://github.com/itsmrma/scrobbl-rs/issues/29). Product requirements
 remain in that ticket's linked decisions.
 
 ## Receipt and processing

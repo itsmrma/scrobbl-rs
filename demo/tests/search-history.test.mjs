@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 itsmrma and scrobbl.rs contributors
 /**
  * Library Search and Listening History contract tests (ticket #341):
- * play-count-ordered search with listened-edition breakdowns (*edizione
- * ascoltata*), typeahead entity choices, paginated history filtering
+ * play-count-ordered search with listened-edition breakdowns, typeahead
+ * entity choices, paginated history filtering
  * (text, artist, album, source, period/date bounds, month, weekday,
  * newest/oldest order), the uncounted short-play toggle, duration
  * transparency (actual / estimated / unknown, never coerced to 0), local

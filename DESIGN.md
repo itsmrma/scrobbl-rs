@@ -246,7 +246,7 @@ The spacing scale is strictly arithmetic and predictable:
 - `36px`: Major section / page-level separation
 
 ### Breakpoints
-- **Mobile / Baseline Mobile (`max-width: 600px`):** Single-column flow (`grid-template-columns: 1fr;`), absolute prevention of horizontal scrolling (`overflow-x: hidden; min-width: 0;`), left-aligned stat values and numbers stacked directly below labels (`.stat > strong` directly below `.stat > span`), and vertical stacking of action toolbars, filters, and forms with 100% width and minimum 44px touch targets.
+- **Mobile baseline (`max-width: 600px`):** Single-column flow (`grid-template-columns: 1fr;`), absolute prevention of horizontal scrolling (`overflow-x: hidden; min-width: 0;`), left-aligned stat values and numbers stacked directly below labels (`.stat > strong` directly below `.stat > span`), and vertical stacking of action toolbars, filters, and forms with 100% width and minimum 44px touch targets.
 - **Tablet / Responsive Drawer (`max-width: 900px`):** Sidebar transitions from fixed column to modal drawer with hamburger toggle and continuous vertical scrolling.
 - **Wide Desktop (`min-width: 1100px`):** Expanded multi-column listening history and side-by-side rankings.
 
@@ -393,7 +393,7 @@ YouTube-style animated placeholders for zero-layout-shift loading:
 
 To ensure that the future customizable dashboard grid and new widgets look 100% native:
 
-1. **Widget Container Contract & Container Reflow (Isolamento a container del widget):**
+1. **Widget Container Contract & Container Reflow (widget container isolation):**
    - Every widget must be an `<article className="panel padded widget-[name]">`.
    - Grid cells should use CSS Grid or Subgrid with consistent `gap: 18px;`.
    - All internal widget responsiveness **must** be achieved via CSS Container Queries (`@container`) with `container-type: inline-size;`. Internal typographies, stat layouts, metrics, and secondary grids adapt strictly to the widget's allocated width, never relying on global viewport media queries (`@media`).
@@ -419,7 +419,7 @@ To ensure that the future customizable dashboard grid and new widgets look 100% 
 - **Do** wrap primary page headings with the signature accent dot: `<h1>Title<span className="accent">.</span></h1>`.
 - **Do** isolate widget responsiveness using CSS Container Queries (`@container`) on `container-type: inline-size;` instead of relying on global viewport media queries.
 - **Do** ensure interactive controls have at least `min-height: 44px;` and `min-width: 44px;` for comfortable touch ergonomics across mobile and desktop.
-- **Do** keep a single-column flow on viewports ≤ 600px (Baseline mobile), with values left-aligned directly below their labels. Compact groups of 2–3 peers (Period / Rank by, the stat strip, header actions) may share one row.
+- **Do** keep a single-column flow on viewports ≤ 600px (mobile baseline), with values left-aligned directly below their labels. Compact groups of 2–3 peers (Period / Rank by, the stat strip, header actions) may share one row.
 - **Do** ensure the mobile navigation drawer has continuous vertical scroll (`overflow-y: auto; -webkit-overflow-scrolling: touch;`) and accessible touch toggles for Now Playing expansion.
 - **Do** use `color-mix(in srgb, var(--accent) 9%, var(--surface))` for subtle interactive hover states on neutral items.
 - **Do** use `tabular-nums` for numeric counters, timestamps, durations, and rankings.
