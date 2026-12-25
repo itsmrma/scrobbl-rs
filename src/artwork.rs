@@ -1123,6 +1123,12 @@ mod tests {
                     ("00000000000000000000f5", "Halsey"),
                 ],
             ),
+            event(
+                4,
+                "GRAPHIX",
+                ("00000000000000000000f6", "GRAPHIX"),
+                &[("00000000000000000000f7", "Hachioji P")],
+            ),
         ])
         .await;
         let groups: Vec<(String, String)> =
