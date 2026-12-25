@@ -1594,12 +1594,12 @@ fn contains_ascii_word(haystack_lower: &str, word: &str) -> bool {
             || !haystack_lower[..start]
                 .chars()
                 .next_back()
-                .is_some_and(|ch| ch.is_alphanumeric() || ch == '_');
+                .is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_');
         let after_ok = end == haystack_lower.len()
             || !haystack_lower[end..]
                 .chars()
                 .next()
-                .is_some_and(|ch| ch.is_alphanumeric() || ch == '_');
+                .is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_');
         if before_ok && after_ok {
             return true;
         }
@@ -1644,11 +1644,19 @@ fn english_only_policy_has_no_italian_prose_regressions() {
         &["ts", "tsx"],
         &mut files,
     );
-    collect_files_with_extensions(
-        &root.join("frontend").join("tests"),
-        &["cjs", "mjs", "js", "ts"],
-        &mut files,
-    );
+    collect_files_with_extensions(&root.join("src"), &["rs"], &mut files);
+    if let Ok(entries) = fs::read_dir(root.join("tests")) {
+        let mut test_paths: Vec<PathBuf> = entries
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| {
+                let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                p.is_file() && (name.ends_with(".spec.cjs") || name.ends_with(".rs"))
+            })
+            .collect();
+        test_paths.sort();
+        files.extend(test_paths);
+    }
     collect_files_with_extensions(&root.join("demo").join("src"), &["ts", "tsx"], &mut files);
     collect_files_with_extensions(
         &root.join("demo").join("tests"),
@@ -1761,16 +1769,17 @@ fn english_only_policy_has_no_italian_prose_regressions() {
             }
             // Catch residual single-line parenthetical italic citations like (*term*)
             // in docs and comments (excluding SQL wildcards or markdown syntax).
-            if let Some(start) = cleaned.find("(*")
-                && let Some(rel_end) = cleaned[start + 2..].find("*)")
-                && rel_end >= 2
-                && !cleaned[start + 2..start + 2 + rel_end].contains('*')
-                && !cleaned[..start].ends_with("COUNT")
-            {
-                let snippet = &cleaned[start..start + 2 + rel_end + 2];
-                violations.push(format!(
-                    "{rel}:{line_no}: residual parenthetical italic citation `{snippet}`"
-                ));
+            for (start, _) in cleaned.match_indices("(*") {
+                if let Some(rel_end) = cleaned[start + 2..].find("*)")
+                    && rel_end >= 2
+                    && !cleaned[start + 2..start + 2 + rel_end].contains('*')
+                    && !cleaned[..start].ends_with("COUNT")
+                {
+                    let snippet = &cleaned[start..start + 2 + rel_end + 2];
+                    violations.push(format!(
+                        "{rel}:{line_no}: residual parenthetical italic citation `{snippet}`"
+                    ));
+                }
             }
         }
     }

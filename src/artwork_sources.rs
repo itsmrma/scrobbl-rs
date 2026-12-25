@@ -110,7 +110,7 @@ fn is_distinct_release_type(lower: &str) -> bool {
         .any(|word| lower.contains(word))
 }
 fn is_featuring_clause(lower: &str) -> bool {
-    ["feat.", "feat ", "ft.", "ft ", "featuring "]
+    ["feat.", "feat ", "ft.", "ft ", "featuring ", "with "]
         .iter()
         .any(|prefix| lower.starts_with(prefix))
 }
@@ -155,17 +155,23 @@ fn is_edition_keyword(content: &str) -> bool {
         .iter()
         .any(|keyword| lower.contains(keyword))
 }
-fn strip_edition_suffix(s: &str) -> &str {
-    let trimmed = s.trim();
+fn strip_trailing_bracket(s: &str, pred: impl Fn(&str) -> bool) -> Option<&str> {
     for (open, close) in BRACKET_PAIRS {
-        if let Some(without_close) = trimmed.strip_suffix(close)
-            && let Some(start) = without_close.rfind(open)
-            && is_edition_keyword(&without_close[start + open.len_utf8()..])
+        if let Some(without_close) = s.strip_suffix(close)
+            && let Some((base, inner)) = without_close.rsplit_once(open)
+            && pred(inner)
         {
-            return without_close[..start].trim_end();
+            return Some(base.trim_end());
         }
     }
-    for sep in [" - ", " – ", " — "] {
+    None
+}
+fn strip_edition_suffix(s: &str) -> &str {
+    let trimmed = s.trim();
+    if let Some(base) = strip_trailing_bracket(trimmed, is_edition_keyword) {
+        return base;
+    }
+    for sep in [" - ", " – ", " — ", " － "] {
         if let Some((base, suffix)) = trimmed.rsplit_once(sep)
             && is_edition_keyword(suffix)
         {
@@ -176,20 +182,10 @@ fn strip_edition_suffix(s: &str) -> &str {
 }
 fn strip_trailing_featuring(s: &str) -> &str {
     let mut current = s.trim();
-    loop {
-        let previous = current;
-        for (open, close) in BRACKET_PAIRS {
-            if let Some(without_close) = current.strip_suffix(close)
-                && let Some(start) = without_close.rfind(open)
-                && is_featuring_clause(&fold(&without_close[start + open.len_utf8()..]))
-            {
-                current = without_close[..start].trim_end();
-                break;
-            }
-        }
-        if current == previous {
-            break;
-        }
+    while let Some(base) =
+        strip_trailing_bracket(current, |inner| is_featuring_clause(&fold(inner)))
+    {
+        current = base;
     }
     current
 }
@@ -377,21 +373,17 @@ pub(crate) fn upgrade_itunes_artwork_url(url: &str) -> String {
         .replace("/100x100.", "/1000x1000.")
 }
 fn mb_artist_names(artist: &Value) -> Vec<&str> {
-    let mut names = Vec::new();
-    if let Some(name) = artist["name"].as_str() {
-        names.push(name);
-    }
-    if let Some(sort_name) = artist["sort-name"].as_str() {
-        names.push(sort_name);
-    }
+    let mut names: Vec<&str> = [artist["name"].as_str(), artist["sort-name"].as_str()]
+        .into_iter()
+        .flatten()
+        .collect();
     if let Some(aliases) = artist["aliases"].as_array() {
         for alias in aliases {
-            if let Some(name) = alias["name"].as_str() {
-                names.push(name);
-            }
-            if let Some(sort_name) = alias["sort-name"].as_str() {
-                names.push(sort_name);
-            }
+            names.extend(
+                [alias["name"].as_str(), alias["sort-name"].as_str()]
+                    .into_iter()
+                    .flatten(),
+            );
         }
     }
     names
@@ -449,10 +441,27 @@ pub(crate) fn pick_mb_artist<'a>(data: &'a Value, name: &str) -> Option<&'a str>
     }
 }
 
+const MAX_FALLBACK_ARTISTS: usize = 3;
+
+fn distinct_album_artists(artists: &[String]) -> Vec<&str> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for artist in artists {
+        let k = key(artist);
+        if !k.is_empty() && seen.insert(k) {
+            out.push(artist.as_str());
+            if out.len() >= MAX_FALLBACK_ARTISTS {
+                break;
+            }
+        }
+    }
+    out
+}
+
 fn deezer_album_queries(target: &Target) -> Vec<String> {
     let title = normalize_album_title(&target.name);
     let mut queries = Vec::new();
-    for artist in &target.artists {
+    for artist in distinct_album_artists(&target.artists) {
         queries.push(format!("artist:\"{artist}\" album:\"{title}\""));
         queries.push(format!("{title} {artist}"));
     }
@@ -461,23 +470,23 @@ fn deezer_album_queries(target: &Target) -> Vec<String> {
 }
 fn itunes_album_terms(target: &Target) -> Vec<String> {
     let title = normalize_album_title(&target.name);
-    if target.artists.is_empty() {
+    let artists = distinct_album_artists(&target.artists);
+    if artists.is_empty() {
         return vec![title];
     }
-    target
-        .artists
-        .iter()
+    artists
+        .into_iter()
         .map(|artist| format!("{title} {artist}"))
         .collect()
 }
 fn mb_release_group_queries(target: &Target) -> Vec<String> {
     let title = normalize_album_title(&target.name);
-    if target.artists.is_empty() {
+    let artists = distinct_album_artists(&target.artists);
+    if artists.is_empty() {
         return vec![format!("releasegroup:{}", quoted(&title))];
     }
-    target
-        .artists
-        .iter()
+    artists
+        .into_iter()
         .map(|artist| {
             format!(
                 "releasegroup:{} AND artist:{}",
@@ -1590,6 +1599,60 @@ mod tests {
             vec![
                 "releasegroup:\"Watch the Throne\" AND artist:\"JAY\\-Z\"",
                 "releasegroup:\"Watch the Throne\" AND artist:\"Kanye West\"",
+            ]
+        );
+    }
+
+    #[test]
+    fn with_featuring_clauses_and_fullwidth_dash_editions_are_stripped() {
+        assert_eq!(normalize_album_title("Album (with Guest)"), "Album");
+        assert_eq!(normalize_album_title("Album [with Guest]"), "Album");
+        assert_eq!(normalize_album_title("Album（with Guest）"), "Album");
+        assert_eq!(normalize_album_title("Album【with Guest】"), "Album");
+        assert!(artist_matches("Primary (with Guest)", "Primary"));
+        assert!(artist_matches("Primary [with Guest]", "Primary"));
+        assert!(artist_matches("Primary（with Guest）", "Primary"));
+        assert!(artist_matches("Primary【with Guest】", "Primary"));
+        assert_eq!(normalize_album_title("Album － Deluxe Edition"), "Album");
+        assert_eq!(normalize_album_title("Album － 初回限定盤"), "Album");
+        assert!(album_title_matches("Album － Remastered", "Album"));
+    }
+
+    #[test]
+    fn multi_album_artist_fallback_queries_deduplicate_and_cap() {
+        let many = album(
+            "Collab LP",
+            &[
+                "Ado",
+                "ado",
+                "BTS",
+                "Vaundy",
+                "Fourth Artist",
+                "Fifth Artist",
+            ],
+        );
+        assert_eq!(
+            itunes_album_terms(&many),
+            vec!["Collab LP Ado", "Collab LP BTS", "Collab LP Vaundy"]
+        );
+        assert_eq!(
+            deezer_album_queries(&many),
+            vec![
+                "artist:\"Ado\" album:\"Collab LP\"",
+                "Collab LP Ado",
+                "artist:\"BTS\" album:\"Collab LP\"",
+                "Collab LP BTS",
+                "artist:\"Vaundy\" album:\"Collab LP\"",
+                "Collab LP Vaundy",
+                "Collab LP",
+            ]
+        );
+        assert_eq!(
+            mb_release_group_queries(&many),
+            vec![
+                "releasegroup:\"Collab LP\" AND artist:\"Ado\"",
+                "releasegroup:\"Collab LP\" AND artist:\"BTS\"",
+                "releasegroup:\"Collab LP\" AND artist:\"Vaundy\"",
             ]
         );
     }

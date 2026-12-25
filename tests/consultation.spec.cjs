@@ -2530,7 +2530,7 @@ test.describe("consultation", () => {
     ).toBeVisible();
     await expect(reloadedMs.locator(".milestones-grid")).toBeVisible();
 
-    // Verify Baseline mobile (<= 600px) with zero horizontal overflow
+    // Verify mobile baseline (<= 600px) with zero horizontal overflow
     await page.setViewportSize({ width: 375, height: 812 });
     await expect(reloadedCal).toBeVisible();
     await expect(reloadedMs).toBeVisible();
