@@ -146,7 +146,7 @@ function Shell({
 
   const alive = useRef(true);
   const lastCalendar = useRef<string | null>(null);
-  const lastArtwork = useRef("");
+  const activeJobs = useRef(false);
 
   async function refresh() {
     await Promise.all([
@@ -168,16 +168,10 @@ function Shell({
           setJobs(data);
           setJobsLoading(false);
           setJobsError("");
-          syncServerArtworkJobs(data);
-          const artwork = JSON.stringify(
-            data
-              .filter((job) => job.kind === "artwork")
-              .map((job) => [job.id, job.processed, job.state]),
+          activeJobs.current = data.some((job) =>
+            ["queued", "running", "waiting"].includes(job.state),
           );
-          if (artwork !== lastArtwork.current) {
-            lastArtwork.current = artwork;
-            window.dispatchEvent(new Event("artwork-cache-changed"));
-          }
+          syncServerArtworkJobs(data);
           const calendar = JSON.stringify(
             data
               .filter((j) => j.kind === "calendar")
@@ -240,23 +234,30 @@ function Shell({
         });
     }
     let polling = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = setTimeout(async () => {
+        if (!document.hidden) await poll();
+        schedule();
+      }, activeJobs.current ? 3000 : 30000);
+    };
     const poll = async () => {
       if (polling) return;
       polling = true;
       await refresh();
       polling = false;
     };
-    void poll();
-    const timer = setInterval(() => {
-      if (!document.hidden) void poll();
-    }, 3000);
+    void poll().then(schedule);
     const wake = () => {
-      if (!document.hidden) void poll();
+      if (document.hidden) return;
+      if (timer !== undefined) clearTimeout(timer);
+      void poll().then(schedule);
     };
     document.addEventListener("visibilitychange", wake);
     return () => {
       alive.current = false;
-      clearInterval(timer);
+      if (timer !== undefined) clearTimeout(timer);
       document.removeEventListener("visibilitychange", wake);
     };
   }, []);
