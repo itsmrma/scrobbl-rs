@@ -5,7 +5,10 @@ use crate::{
     db::{self, DurationKind, Event, IngestReport},
     error::{AppError, Result},
 };
-use rusqlite::{Connection, OptionalExtension, Params, Row, params, types::FromSql};
+use rusqlite::{
+    Connection, OptionalExtension, Params, Row, params, params_from_iter,
+    types::{FromSql, Value},
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn archive_id() -> String {
@@ -127,19 +130,41 @@ fn upsert_track(conn: &Connection, event: &Event) -> Result<(String, bool)> {
         u8::from(track.structured),
         crate::auth::digest(&serde_json::to_string(track).map_err(|_| AppError::Internal)?)
     );
-    let prior: Option<String> =
-        optional(conn, "SELECT metadata_rank FROM tracks WHERE id=?", [&id])?;
-    if prior.as_ref().is_some_and(|prior| prior >= &rank) {
+    let prior: Option<(String, String)> = rows(
+        conn,
+        "SELECT metadata_rank,title FROM tracks WHERE id=?",
+        [&id],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+    )?
+    .pop();
+    if prior
+        .as_ref()
+        .is_some_and(|(prior_rank, _)| prior_rank >= &rank)
+    {
         return Ok((id, false));
     }
+    let mut metadata_changed = prior
+        .as_ref()
+        .is_some_and(|(_, title)| title != &track.title);
     let mut album_id = None;
     if let (Some(key), Some(name)) = (&track.album_id, &track.album) {
         let album = entity(conn, "album", key, &format!("track:{id}"))?;
+        let prior_album: Option<(String, String)> = rows(
+            conn,
+            "SELECT metadata_rank,name FROM albums WHERE id=?",
+            [&album],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )?
+        .pop();
         execute(
             conn,
             "INSERT INTO albums(id,name,cover_url,metadata_rank) VALUES(?,?,NULL,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,metadata_rank=excluded.metadata_rank WHERE excluded.metadata_rank>albums.metadata_rank",
             params![album, name, rank],
         )?;
+        if let Some((prior_rank, prior_name)) = prior_album {
+            metadata_changed |=
+                prior_rank.as_str() < rank.as_str() && prior_name.as_str() != name.as_str();
+        }
         album_id = Some(album);
     }
     let url = track
@@ -162,11 +187,22 @@ fn upsert_track(conn: &Connection, event: &Event) -> Result<(String, bool)> {
     execute(conn, "DELETE FROM track_artists WHERE track_id=?", [&id])?;
     for (ordinal, artist) in track.artists.iter().enumerate() {
         let artist_id = entity(conn, "artist", &artist.id, &format!("track:{id}"))?;
+        let prior_artist: Option<(String, String)> = rows(
+            conn,
+            "SELECT metadata_rank,name FROM artists WHERE id=?",
+            [&artist_id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )?
+        .pop();
         execute(
             conn,
             "INSERT INTO artists(id,name,metadata_rank) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,metadata_rank=excluded.metadata_rank WHERE excluded.metadata_rank>artists.metadata_rank",
             params![artist_id, artist.name, rank],
         )?;
+        if let Some((prior_rank, prior_name)) = prior_artist {
+            metadata_changed |=
+                prior_rank.as_str() < rank.as_str() && prior_name.as_str() != artist.name.as_str();
+        }
         execute(
             conn,
             "INSERT OR IGNORE INTO track_artists VALUES(?,?,?)",
@@ -178,7 +214,7 @@ fn upsert_track(conn: &Connection, event: &Event) -> Result<(String, bool)> {
         crate::name_groups::attach(conn, "albums", &album)?;
     }
 
-    Ok((id, true))
+    Ok((id, metadata_changed))
 }
 pub(crate) fn publish(conn: &Connection, affected: &BTreeSet<String>) -> Result<()> {
     publish_with_removals(conn, affected, &BTreeSet::new())
@@ -200,16 +236,23 @@ pub(crate) fn publish_with_removals(
     )?;
     let revision =
         revision.ok_or_else(|| AppError::Conflict("Archive is in maintenance.".into()))?;
-    for id in affected {
+    let all: Vec<&String> = affected.iter().collect();
+    for chunk in all.chunks(500) {
+        let placeholders = chunk.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+        let values = std::iter::once(Value::Integer(revision))
+            .chain(chunk.iter().map(|id| Value::Text(id.to_string())))
+            .collect::<Vec<_>>();
         execute(
             conn,
-            "UPDATE listens SET revision=? WHERE id=?",
-            params![revision, id],
+            &format!("UPDATE listens SET revision=? WHERE id IN ({placeholders})"),
+            params_from_iter(values.iter()),
         )?;
         execute(
             conn,
-            "INSERT INTO changes(revision,listen_id,operation) SELECT ?,id,CASE WHEN trashed_at_ms IS NULL THEN 'upsert' ELSE 'remove' END FROM listens WHERE id=?",
-            params![revision, id],
+            &format!(
+                "INSERT INTO changes(revision,listen_id,operation) SELECT ?,id,CASE WHEN trashed_at_ms IS NULL THEN 'upsert' ELSE 'remove' END FROM listens WHERE id IN ({placeholders})"
+            ),
+            params_from_iter(values.iter()),
         )?;
     }
     for id in removed {
@@ -334,6 +377,19 @@ pub(crate) fn ingest(
     events: &[Event],
     acquired_at_ms: i64,
 ) -> Result<IngestReport> {
+    let fingerprints: Vec<String> = events
+        .iter()
+        .map(|event| db::payload_fingerprint(&event.raw))
+        .collect();
+    ingest_with_fingerprints(conn, events, acquired_at_ms, &fingerprints)
+}
+
+fn ingest_with_fingerprints(
+    conn: &Connection,
+    events: &[Event],
+    acquired_at_ms: i64,
+    fingerprints: &[String],
+) -> Result<IngestReport> {
     let reservation: Option<i64> = optional(
         conn,
         "UPDATE archive_state SET revision=revision WHERE singleton=1 AND maintenance=0 RETURNING revision",
@@ -352,6 +408,7 @@ pub(crate) fn ingest(
     }
     let mut affected = BTreeSet::new();
     let current_calendar = calendar(conn, None)?;
+    let current_tz = current_calendar.parse_tz()?;
     let mut has_api: bool = one(
         conn,
         "SELECT EXISTS(SELECT 1 FROM observations WHERE source='spotify_api')",
@@ -362,8 +419,8 @@ pub(crate) fn ingest(
         "SELECT EXISTS(SELECT 1 FROM observations WHERE source='spotify_import')",
         [],
     )?;
-    for event in events {
-        let fingerprint = db::payload_fingerprint(&event.raw);
+    for (index, event) in events.iter().enumerate() {
+        let fingerprint = &fingerprints[index];
         let context = crate::listening_patterns::context(event.source, &event.raw);
         let mut existing=rows(conn,"SELECT o.id,o.listen_id,EXISTS(SELECT 1 FROM observation_variants v WHERE v.observation_id=o.id AND fingerprint=?) AS same FROM observations o WHERE source=? AND source_key=?",params![fingerprint,event.source,event.source_key],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,bool>(2)?)))?.pop();
         if existing.is_none()
@@ -396,7 +453,7 @@ pub(crate) fn ingest(
                 "Duration category and value disagree.".into(),
             ));
         }
-        let payload_id = payload(conn, &event.raw)?;
+        let payload_id = payload(conn, fingerprint)?;
         let mut new_listen = false;
         let (observation_id, listen_id) = if let Some((observation, listen, _)) = existing {
             report.variants += 1;
@@ -516,7 +573,7 @@ pub(crate) fn ingest(
                 let id = archive_id();
                 new_listen = true;
                 let calendar = &current_calendar;
-                let (date, week) = calendar.dates(event.played_at_ms)?;
+                let (date, week) = calendar.dates_with_tz(current_tz, event.played_at_ms)?;
                 execute(
                     conn,
                     "INSERT INTO listens(id,track_id,played_at_ms,first_acquired_at_ms,calendar_id,local_date,week_date,listened_ms,duration_kind,counted,needs_review,anchor_source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -647,13 +704,17 @@ pub(crate) fn import_rows(
     source_rows: &[crate::jobs::SourceRow],
 ) -> Result<IngestReport> {
     use crate::jobs::SourceRow;
-    let mut report = ingest(conn, events, crate::auth::now_ms())?;
+    let fingerprints: Vec<String> = events
+        .iter()
+        .map(|event| db::payload_fingerprint(&event.raw))
+        .collect();
+    let mut report = ingest_with_fingerprints(conn, events, crate::auth::now_ms(), &fingerprints)?;
     review_spotify_imports(conn, events)?;
-    let mut accepted = events.iter();
+    let mut accepted = events.iter().zip(&fingerprints);
     for (index, row) in source_rows.iter().enumerate() {
         let (payload_id, variant, outcome, reason) = match row {
             SourceRow::Event(_) => {
-                let event = accepted.next().ok_or(AppError::Internal)?;
+                let (event, fingerprint) = accepted.next().ok_or(AppError::Internal)?;
                 // A reimported offline row may live under its legacy key; see
                 // `imports::legacy_offline_key`.
                 let legacy = crate::imports::legacy_offline_key(event);
@@ -664,7 +725,7 @@ pub(crate) fn import_rows(
                         event.source_key,
                         legacy,
                         event.source_key,
-                        db::payload_fingerprint(&event.raw),
+                        fingerprint,
                         event.source_key
                     ], |r| Ok((r.get(0)?, r.get(1)?)))?;
                 (
@@ -680,11 +741,21 @@ pub(crate) fn import_rows(
             }
             SourceRow::Invalid { raw, reason } => {
                 report.invalid += 1;
-                (payload(conn, raw)?, None, "invalid", Some(reason.clone()))
+                (
+                    payload(conn, &db::payload_fingerprint(raw))?,
+                    None,
+                    "invalid",
+                    Some(reason.clone()),
+                )
             }
             SourceRow::Skipped { raw, reason } => {
                 report.skipped += 1;
-                (payload(conn, raw)?, None, "skipped", Some(reason.clone()))
+                (
+                    payload(conn, &db::payload_fingerprint(raw))?,
+                    None,
+                    "skipped",
+                    Some(reason.clone()),
+                )
             }
         };
         execute(
@@ -705,10 +776,10 @@ pub(crate) fn import_rows(
     Ok(report)
 }
 
-fn payload(conn: &Connection, raw: &serde_json::Value) -> Result<i64> {
+fn payload(conn: &Connection, fingerprint: &str) -> Result<i64> {
     one(
         conn,
         "INSERT INTO original_payloads(raw_json,fingerprint) VALUES('null',?) RETURNING id",
-        [db::payload_fingerprint(raw)],
+        [fingerprint],
     )
 }
