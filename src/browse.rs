@@ -61,18 +61,30 @@ pub async fn choices(
     auth::session(&state, &headers).await?;
     let q = filters.q.as_deref().unwrap_or("").trim();
     let pattern = crate::db::search_pattern(q)?;
-    let join = match kind.as_str() {
-        "artists" => {
-            "artists e JOIN track_artists ta ON ta.artist_id=e.id JOIN tracks t ON t.id=ta.track_id"
-        }
-        "albums" => "albums e JOIN tracks t ON t.album_id=e.id",
-        _ => return Err(AppError::BadRequest("Choose artists or albums.".into())),
+    let mut query = if kind == "albums" {
+        let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!(
+            "{}, selected AS (SELECT e.id,e.name FROM albums e JOIN name_group_members mg ON mg.kind='albums' AND mg.group_id=e.id JOIN main.tracks t ON t.album_id=mg.entity_id WHERE EXISTS(SELECT 1 FROM listens l WHERE l.track_id=t.id AND l.trashed_at_ms IS NULL) AND e.name LIKE ",
+            crate::library::METADATA
+        ));
+        query
+            .push_bind(pattern)
+            .push(" ESCAPE '\\' GROUP BY e.id ORDER BY e.name COLLATE NOCASE,e.id LIMIT 50)");
+        query.push(" SELECT s.id,s.name,CASE WHEN COUNT(DISTINCT t.id)=1 THEN MIN(COALESCE((SELECT json_extract(value_json,'$') FROM local_corrections WHERE entity_kind='track' AND entity_id=t.id AND field='name'),t.title)) ELSE CAST(COUNT(DISTINCT t.id) AS TEXT)||' tracks' END AS subtitle FROM selected s JOIN name_group_members mg ON mg.kind='albums' AND mg.group_id=s.id JOIN main.tracks t ON t.album_id=mg.entity_id WHERE EXISTS(SELECT 1 FROM listens l WHERE l.track_id=t.id AND l.trashed_at_ms IS NULL) GROUP BY s.id ORDER BY s.name COLLATE NOCASE,s.id");
+        query
+    } else {
+        let join = match kind.as_str() {
+            "artists" => {
+                "artists e JOIN track_artists ta ON ta.artist_id=e.id JOIN tracks t ON t.id=ta.track_id"
+            }
+            _ => return Err(AppError::BadRequest("Choose artists or albums.".into())),
+        };
+        let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!(
+            "{}SELECT e.id,e.name,CASE WHEN COUNT(DISTINCT t.id)=1 THEN MIN(t.title) ELSE CAST(COUNT(DISTINCT t.id) AS TEXT)||' tracks' END AS subtitle FROM ",
+            crate::library::METADATA
+        ));
+        query.push(join).push(" WHERE EXISTS(SELECT 1 FROM listens l WHERE l.track_id=t.id AND l.trashed_at_ms IS NULL) AND e.name LIKE ").push_bind(pattern).push(" ESCAPE '\\' GROUP BY e.id ORDER BY e.name COLLATE NOCASE,e.id LIMIT 50");
+        query
     };
-    let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!(
-        "{}SELECT e.id,e.name,CASE WHEN COUNT(DISTINCT t.id)=1 THEN MIN(t.title) ELSE CAST(COUNT(DISTINCT t.id) AS TEXT)||' tracks' END AS subtitle FROM ",
-        crate::library::METADATA
-    ));
-    query.push(join).push(" WHERE EXISTS(SELECT 1 FROM listens l WHERE l.track_id=t.id AND l.trashed_at_ms IS NULL) AND e.name LIKE ").push_bind(pattern).push(" ESCAPE '\\' GROUP BY e.id ORDER BY e.name COLLATE NOCASE,e.id LIMIT 50");
     let mut view = state.storage.read_view().await?;
     Ok(Json(
         query
@@ -118,10 +130,9 @@ pub(crate) async fn search_in(
             "CAST(COUNT(DISTINCT t.album_id) AS TEXT)||CASE WHEN COUNT(DISTINCT t.album_id)=1 THEN ' album · ' ELSE ' albums · ' END||CAST(COUNT(DISTINCT t.id) AS TEXT)||CASE WHEN COUNT(DISTINCT t.id)=1 THEN ' track' ELSE ' tracks' END",
         ),
         "albums" => (
-            "albums e JOIN tracks t ON t.album_id=e.id",
+            "albums e JOIN name_group_members mg ON mg.kind='albums' AND mg.group_id=e.id JOIN main.tracks t ON t.album_id=mg.entity_id",
             "e.name",
-            // Album artists only: primary credits, not guests on one song.
-            "COALESCE((SELECT group_concat(name, ', ') FROM (SELECT a.name FROM artists a JOIN track_artists ta ON ta.artist_id=a.id JOIN tracks at ON at.id=ta.track_id WHERE at.album_id=e.id GROUP BY a.id HAVING MIN(ta.ordinal)=0 ORDER BY COUNT(*) DESC, a.name COLLATE NOCASE)), '')",
+            "''",
         ),
         "tracks" => (
             "tracks e JOIN tracks t ON t.id=e.id LEFT JOIN albums al ON al.id=e.album_id",
@@ -146,11 +157,30 @@ pub(crate) async fn search_in(
         "albums" => "e.cover_url",
         _ => "'/api/v1/artwork/albums/'||e.album_id",
     };
-    let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!(
-        "{}, search_rows AS (SELECT e.id,{name} AS name,{subtitle} AS subtitle,{cover} AS cover_url,{key} AS search_key,COUNT(DISTINCT CASE WHEN l.counted=1 THEN l.id END) AS plays FROM {join} JOIN listens l ON l.track_id=t.id AND l.trashed_at_ms IS NULL WHERE {name} LIKE ",
-        crate::library::METADATA
-    ));
-    query.push_bind(pattern).push(" ESCAPE '\\' GROUP BY e.id), ordered AS (SELECT *,SUM(plays) OVER(PARTITION BY search_key) AS total_plays,ROW_NUMBER() OVER(PARTITION BY search_key ORDER BY plays DESC,name COLLATE NOCASE,id) AS edition_rank FROM search_rows) SELECT json_object('id',o.id,'name',o.name,'subtitle',o.subtitle,'cover_url',o.cover_url,'plays',o.total_plays,'editions',json((SELECT json_group_array(json_object('id',id,'subtitle',subtitle,'cover_url',cover_url,'plays',plays)) FROM (SELECT * FROM search_rows WHERE search_key=o.search_key ORDER BY plays DESC,name COLLATE NOCASE,id)))) FROM ordered o WHERE edition_rank=1 ORDER BY total_plays DESC,name COLLATE NOCASE,id LIMIT 50");
+    let mut query = if kind == "albums" {
+        let album_subtitle = |group: &str| {
+            format!(
+                "COALESCE((SELECT group_concat(name, ', ') FROM (SELECT a.name FROM artists a JOIN track_artists ta ON ta.artist_id=a.id JOIN main.tracks at ON at.id=ta.track_id JOIN name_group_members am ON am.kind='albums' AND am.group_id={group} AND am.entity_id=at.album_id GROUP BY a.id HAVING MIN(ta.ordinal)=0 ORDER BY COUNT(*) DESC, a.name COLLATE NOCASE)), '')"
+            )
+        };
+        let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!(
+            "{}, search_rows AS (SELECT e.id,{name} AS name,{subtitle} AS subtitle,{cover} AS cover_url,{key} AS search_key,COUNT(DISTINCT CASE WHEN l.counted=1 THEN l.id END) AS plays FROM {join} JOIN listens l ON l.track_id=t.id AND l.trashed_at_ms IS NULL WHERE {name} LIKE ",
+            crate::library::METADATA
+        ));
+        query.push_bind(pattern).push(" ESCAPE '\\' GROUP BY e.id), ordered AS (SELECT *,SUM(plays) OVER(PARTITION BY search_key) AS total_plays,ROW_NUMBER() OVER(PARTITION BY search_key ORDER BY plays DESC,name COLLATE NOCASE,id) AS edition_rank FROM search_rows), selected AS (SELECT * FROM ordered WHERE edition_rank=1 ORDER BY total_plays DESC,name COLLATE NOCASE,id LIMIT 50) SELECT json_object('id',o.id,'name',o.name,'subtitle',");
+        query.push(album_subtitle("o.id"));
+        query.push(",'cover_url',o.cover_url,'plays',o.total_plays,'editions',json((SELECT json_group_array(json_object('id',r.id,'subtitle',");
+        query.push(album_subtitle("r.id"));
+        query.push(",'cover_url',r.cover_url,'plays',r.plays)) FROM (SELECT * FROM search_rows WHERE search_key=o.search_key ORDER BY plays DESC,name COLLATE NOCASE,id) r))) FROM selected o ORDER BY o.total_plays DESC,o.name COLLATE NOCASE,o.id");
+        query
+    } else {
+        let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!(
+            "{}, search_rows AS (SELECT e.id,{name} AS name,{subtitle} AS subtitle,{cover} AS cover_url,{key} AS search_key,COUNT(DISTINCT CASE WHEN l.counted=1 THEN l.id END) AS plays FROM {join} JOIN listens l ON l.track_id=t.id AND l.trashed_at_ms IS NULL WHERE {name} LIKE ",
+            crate::library::METADATA
+        ));
+        query.push_bind(pattern).push(" ESCAPE '\\' GROUP BY e.id), ordered AS (SELECT *,SUM(plays) OVER(PARTITION BY search_key) AS total_plays,ROW_NUMBER() OVER(PARTITION BY search_key ORDER BY plays DESC,name COLLATE NOCASE,id) AS edition_rank FROM search_rows) SELECT json_object('id',o.id,'name',o.name,'subtitle',o.subtitle,'cover_url',o.cover_url,'plays',o.total_plays,'editions',json((SELECT json_group_array(json_object('id',id,'subtitle',subtitle,'cover_url',cover_url,'plays',plays)) FROM (SELECT * FROM search_rows WHERE search_key=o.search_key ORDER BY plays DESC,name COLLATE NOCASE,id)))) FROM ordered o WHERE edition_rank=1 ORDER BY total_plays DESC,name COLLATE NOCASE,id LIMIT 50");
+        query
+    };
     let rows: Vec<String> = query.build_query_scalar().fetch_all(conn).await?;
     rows.into_iter()
         .map(|row| serde_json::from_str(&row).map_err(|_| AppError::Internal))
