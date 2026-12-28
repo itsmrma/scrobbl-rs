@@ -530,26 +530,26 @@ pub async fn listening_history(
     let need_post_filter = filters.hour.is_some() || !ctx_filter.is_empty();
     let need_context = include_context || !ctx_filter.is_empty();
 
-    let mut query = selection_at(&mut view.transaction, &filters, true, now).await?;
-    if need_context {
-        query.push(
-            "SELECT s.*, (SELECT timezone FROM calendars WHERE id=s.calendar_id) AS timezone, \
-             (SELECT json_group_array(json_object('id',id,'name',name)) FROM \
-               (SELECT ar.id, ar.name FROM track_artists ta JOIN artists ar ON ar.id=ta.artist_id \
-                WHERE ta.track_id=s.track_id ORDER BY ta.ordinal)) AS artists, \
-             (SELECT json_group_array(source) FROM observations o WHERE o.listen_id=s.id) AS sources, \
-             (SELECT COALESCE(json_group_array(json(v.context_json)), '[]') FROM observations o \
-               JOIN observation_variants v ON v.observation_id=o.id \
-               WHERE o.listen_id=s.id AND o.source='spotify_import') AS contexts \
-             FROM selected s ",
-        );
-    } else {
-        query.push(crate::web::LISTEN_COLUMNS);
-    }
-    query.push(format!(
-        "ORDER BY s.played_at_ms {direction}, s.id {direction}"
-    ));
     if !need_post_filter {
+        let mut query = selection_at(&mut view.transaction, &filters, true, now).await?;
+        if need_context {
+            query.push(
+                "SELECT s.*, (SELECT timezone FROM calendars WHERE id=s.calendar_id) AS timezone, \
+                 (SELECT json_group_array(json_object('id',id,'name',name)) FROM \
+                   (SELECT ar.id, ar.name FROM track_artists ta JOIN artists ar ON ar.id=ta.artist_id \
+                    WHERE ta.track_id=s.track_id ORDER BY ta.ordinal)) AS artists, \
+                 (SELECT json_group_array(source) FROM observations o WHERE o.listen_id=s.id) AS sources, \
+                 (SELECT COALESCE(json_group_array(json(v.context_json)), '[]') FROM observations o \
+                   JOIN observation_variants v ON v.observation_id=o.id \
+                   WHERE o.listen_id=s.id AND o.source='spotify_import') AS contexts \
+                 FROM selected s ",
+            );
+        } else {
+            query.push(crate::web::LISTEN_COLUMNS);
+        }
+        query.push(format!(
+            "ORDER BY s.played_at_ms {direction}, s.id {direction}"
+        ));
         let mut count_q = selection_at(&mut view.transaction, &filters, true, now).await?;
         count_q.push("SELECT COUNT(*) FROM selected");
         let total: i64 = count_q
@@ -586,13 +586,30 @@ pub async fn listening_history(
         }));
     }
 
-    // DST-aware hour and/or playback context filtering.
-    let rows = query.build().fetch_all(&mut *view.transaction).await?;
+    // DST-aware hour and/or playback context filtering. Scan minimal columns
+    // (id, timestamp, timezone, and playback contexts only when filtering on
+    // them) to count every match and collect just the requested page's IDs,
+    // then hydrate full metadata for those rows alone.
+    let mut scan = selection_at(&mut view.transaction, &filters, false, now).await?;
+    scan.push(
+        "SELECT s.id, s.played_at_ms, (SELECT timezone FROM calendars WHERE id=s.calendar_id) AS timezone",
+    );
+    if !ctx_filter.is_empty() {
+        scan.push(
+            ", (SELECT COALESCE(json_group_array(json(v.context_json)), '[]') FROM observations o \
+             JOIN observation_variants v ON v.observation_id=o.id \
+             WHERE o.listen_id=s.id AND o.source='spotify_import') AS contexts",
+        );
+    }
+    scan.push(format!(
+        " FROM selected s ORDER BY s.played_at_ms {direction}, s.id {direction}"
+    ));
+    let rows = scan.build().fetch_all(&mut *view.transaction).await?;
     let mut zones = BTreeMap::<String, Tz>::new();
     let offset = usize::try_from((page - 1).saturating_mul(page_size)).unwrap_or(usize::MAX);
     let take = usize::try_from(page_size).unwrap_or(50);
     let mut total = 0usize;
-    let mut items = Vec::with_capacity(take);
+    let mut ids: Vec<String> = Vec::with_capacity(take);
     for row in rows {
         if let Some(want_hour) = filters.hour {
             let zone: String = row.get("timezone");
@@ -613,23 +630,70 @@ pub async fn listening_history(
                 continue;
             }
         }
-        let contexts_raw: Option<String> = row.try_get("contexts").ok();
-        let agreed = contexts_raw
-            .as_deref()
-            .and_then(|s| serde_json::from_str::<Vec<Value>>(s).ok())
-            .map(|c| AgreedContext::from_contexts(&c))
-            .unwrap_or_default();
-        if !ctx_filter.is_empty() && !agreed.matches(&ctx_filter) {
-            continue;
-        }
-        if total >= offset && items.len() < take {
-            let mut item = crate::web::listen_json(row);
-            if include_context {
-                item["playback"] = agreed.to_json();
+        if !ctx_filter.is_empty() {
+            let contexts_raw: Option<String> = row.try_get("contexts").ok();
+            let agreed = contexts_raw
+                .as_deref()
+                .and_then(|s| serde_json::from_str::<Vec<Value>>(s).ok())
+                .map(|c| AgreedContext::from_contexts(&c))
+                .unwrap_or_default();
+            if !agreed.matches(&ctx_filter) {
+                continue;
             }
-            items.push(item);
+        }
+        if total >= offset && ids.len() < take {
+            ids.push(row.get("id"));
         }
         total += 1;
+    }
+
+    let mut items: Vec<Value> = Vec::with_capacity(ids.len());
+    if !ids.is_empty() {
+        let mut hydrate = selection_at(&mut view.transaction, &filters, true, now).await?;
+        if include_context {
+            hydrate.push(
+                "SELECT s.*, (SELECT timezone FROM calendars WHERE id=s.calendar_id) AS timezone, \
+                 (SELECT json_group_array(json_object('id',id,'name',name)) FROM \
+                   (SELECT ar.id, ar.name FROM track_artists ta JOIN artists ar ON ar.id=ta.artist_id \
+                    WHERE ta.track_id=s.track_id ORDER BY ta.ordinal)) AS artists, \
+                 (SELECT json_group_array(source) FROM observations o WHERE o.listen_id=s.id) AS sources, \
+                 (SELECT COALESCE(json_group_array(json(v.context_json)), '[]') FROM observations o \
+                   JOIN observation_variants v ON v.observation_id=o.id \
+                   WHERE o.listen_id=s.id AND o.source='spotify_import') AS contexts \
+                 FROM selected s WHERE s.id IN (",
+            );
+        } else {
+            hydrate.push(crate::web::LISTEN_COLUMNS);
+            hydrate.push(" WHERE s.id IN (");
+        }
+        let mut separated = hydrate.separated(",");
+        for id in &ids {
+            separated.push_bind(id.clone());
+        }
+        separated.push_unseparated(")");
+        hydrate.push(format!(
+            " ORDER BY s.played_at_ms {direction}, s.id {direction}"
+        ));
+        let mut by_id: BTreeMap<String, Value> = BTreeMap::new();
+        for row in hydrate.build().fetch_all(&mut *view.transaction).await? {
+            let id: String = row.get("id");
+            let contexts_raw: Option<String> = row.try_get("contexts").ok();
+            let mut item = crate::web::listen_json(row);
+            if include_context {
+                let agreed = contexts_raw
+                    .as_deref()
+                    .and_then(|s| serde_json::from_str::<Vec<Value>>(s).ok())
+                    .map(|c| AgreedContext::from_contexts(&c))
+                    .unwrap_or_default();
+                item["playback"] = agreed.to_json();
+            }
+            by_id.insert(id, item);
+        }
+        for id in &ids {
+            if let Some(item) = by_id.get(id) {
+                items.push(item.clone());
+            }
+        }
     }
     Ok(json!({
         "items": items,
@@ -668,43 +732,48 @@ pub async fn discoveries(
         "p.plays DESC, p.first_listen_ms ASC, name COLLATE NOCASE, p.id"
     };
     let body = match kind {
+        // in_period is defined first so the all-time MIN only covers entities
+        // present in the selected period.
         "artists" => format!(
-            ", ever AS (\
-                SELECT ta.artist_id AS id, MIN(l.played_at_ms) AS first_ever_ms \
-                FROM listens l JOIN track_artists ta ON ta.track_id=l.track_id \
-                WHERE l.trashed_at_ms IS NULL AND l.counted=1 GROUP BY ta.artist_id\
-             ), in_period AS (\
+            ", in_period AS (\
                 SELECT ta.artist_id AS id, COUNT(*) AS plays, MIN(s.played_at_ms) AS first_listen_ms, \
                        COALESCE(SUM(s.listened_ms), 0) AS listened_ms \
                 FROM selected s JOIN track_artists ta ON ta.track_id=s.track_id GROUP BY ta.artist_id\
+             ), ever AS (\
+                SELECT ta.artist_id AS id, MIN(l.played_at_ms) AS first_ever_ms \
+                FROM listens l JOIN track_artists ta ON ta.track_id=l.track_id \
+                WHERE l.trashed_at_ms IS NULL AND l.counted=1 \
+                  AND ta.artist_id IN (SELECT id FROM in_period) GROUP BY ta.artist_id\
              ) SELECT p.id, ar.name AS name, NULL AS subtitle, p.plays, p.listened_ms, p.first_listen_ms \
                FROM in_period p JOIN ever e ON e.id=p.id JOIN artists ar ON ar.id=p.id \
                WHERE p.first_listen_ms = e.first_ever_ms \
                ORDER BY {order_sql} LIMIT "
         ),
         "albums" => format!(
-            ", ever AS (\
-                SELECT t.album_id AS id, MIN(l.played_at_ms) AS first_ever_ms \
-                FROM listens l JOIN tracks t ON t.id=l.track_id \
-                WHERE l.trashed_at_ms IS NULL AND l.counted=1 AND t.album_id IS NOT NULL GROUP BY t.album_id\
-             ), in_period AS (\
+            ", in_period AS (\
                 SELECT t.album_id AS id, COUNT(*) AS plays, MIN(s.played_at_ms) AS first_listen_ms, \
                        COALESCE(SUM(s.listened_ms), 0) AS listened_ms \
                 FROM selected s JOIN tracks t ON t.id=s.track_id \
                 WHERE t.album_id IS NOT NULL GROUP BY t.album_id\
+             ), ever AS (\
+                SELECT t.album_id AS id, MIN(l.played_at_ms) AS first_ever_ms \
+                FROM listens l JOIN tracks t ON t.id=l.track_id \
+                WHERE l.trashed_at_ms IS NULL AND l.counted=1 AND t.album_id IS NOT NULL \
+                  AND t.album_id IN (SELECT id FROM in_period) GROUP BY t.album_id\
              ) SELECT p.id, a.name AS name, NULL AS subtitle, p.plays, p.listened_ms, p.first_listen_ms \
                FROM in_period p JOIN ever e ON e.id=p.id JOIN albums a ON a.id=p.id \
                WHERE p.first_listen_ms = e.first_ever_ms \
                ORDER BY {order_sql} LIMIT "
         ),
         _ => format!(
-            ", ever AS (\
-                SELECT l.track_id AS id, MIN(l.played_at_ms) AS first_ever_ms \
-                FROM listens l WHERE l.trashed_at_ms IS NULL AND l.counted=1 GROUP BY l.track_id\
-             ), in_period AS (\
+            ", in_period AS (\
                 SELECT s.track_id AS id, COUNT(*) AS plays, MIN(s.played_at_ms) AS first_listen_ms, \
                        COALESCE(SUM(s.listened_ms), 0) AS listened_ms \
                 FROM selected s GROUP BY s.track_id\
+             ), ever AS (\
+                SELECT l.track_id AS id, MIN(l.played_at_ms) AS first_ever_ms \
+                FROM listens l WHERE l.trashed_at_ms IS NULL AND l.counted=1 \
+                  AND l.track_id IN (SELECT id FROM in_period) GROUP BY l.track_id\
              ) SELECT p.id, t.title AS name, a.name AS subtitle, p.plays, p.listened_ms, p.first_listen_ms \
                FROM in_period p JOIN ever e ON e.id=p.id JOIN tracks t ON t.id=p.id LEFT JOIN albums a ON a.id=t.album_id \
                WHERE p.first_listen_ms = e.first_ever_ms \
@@ -1016,15 +1085,29 @@ pub async fn playback_context_stats(
     }
     let mut view = state.storage.read_view().await?;
     let now = auth::now_ms();
-    let mut query = selection_at(&mut view.transaction, &filters, true, now).await?;
-    query.push(
-        "SELECT s.id, s.track_id, s.title, s.album_id, s.album, s.listened_ms, s.duration_kind, \
-         (SELECT COALESCE(json_group_array(ar.name), '[]') FROM track_artists ta JOIN artists ar ON ar.id=ta.artist_id WHERE ta.track_id=s.track_id) AS artist_names, \
-         (SELECT COALESCE(json_group_array(json(v.context_json)), '[]') FROM observations o \
-           JOIN observation_variants v ON v.observation_id=o.id \
-           WHERE o.listen_id=s.id AND o.source='spotify_import') AS contexts \
-         FROM selected s WHERE s.counted=1",
+    let needs_artist_names = matches!(group_by, "artist" | "track");
+    let needs_metadata = needs_artist_names || group_by == "album" || group_by == "track";
+    let mut query = selection_at(&mut view.transaction, &filters, needs_metadata, now).await?;
+    let mut select = String::from("SELECT s.listened_ms");
+    if needs_artist_names {
+        select.push_str(
+            ", (SELECT COALESCE(json_group_array(ar.name), '[]') FROM track_artists ta \
+              JOIN artists ar ON ar.id=ta.artist_id WHERE ta.track_id=s.track_id) AS artist_names",
+        );
+    }
+    if group_by == "album" {
+        select.push_str(", s.album");
+    }
+    if group_by == "track" {
+        select.push_str(", s.title");
+    }
+    select.push_str(
+        ", (SELECT COALESCE(json_group_array(json(v.context_json)), '[]') FROM observations o \
+          JOIN observation_variants v ON v.observation_id=o.id \
+          WHERE o.listen_id=s.id AND o.source='spotify_import') AS contexts \
+          FROM selected s WHERE s.counted=1",
     );
+    query.push(select);
     let rows = query.build().fetch_all(&mut *view.transaction).await?;
     let mut matched_listens = 0u64;
     let mut with_context = 0u64;
