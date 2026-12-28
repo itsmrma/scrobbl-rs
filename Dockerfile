@@ -32,7 +32,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     mkdir -p .cargo && cargo vendor --locked vendor > .cargo/config.toml
 RUN python3 scripts/package-distribution.py --revision "$VCS_REF" --output /distribution
 
-FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS runtime
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt/* /var/log/* \
     && groupadd --gid 10001 scrobbl && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin scrobbl \
