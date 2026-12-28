@@ -1354,9 +1354,6 @@ async fn prepare_restore_job(
         .bind(db::new_id())
         .execute(&mut conn)
         .await?;
-    sqlx::query("DELETE FROM changes")
-        .execute(&mut conn)
-        .await?;
     sqlx::query("INSERT INTO settings(key,value) VALUES('recovery_paused','true') ON CONFLICT(key) DO UPDATE SET value='true'").execute(&mut conn).await?;
     sqlx::query(crate::spotify::RESET_STATUS_SQL)
         .execute(&mut conn)
