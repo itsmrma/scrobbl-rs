@@ -37,10 +37,30 @@ pub mod web;
 
 use config::Config;
 use sqlx::SqlitePool;
-use std::{collections::VecDeque, sync::Arc, time::Instant};
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::Arc,
+    time::Instant,
+};
 use tokio::sync::Mutex;
 
 const CONSULTATION_CACHE_CAP: usize = 128;
+
+/// Pre-serialized consultation responses with O(1) lookup and LRU eviction.
+#[derive(Default)]
+pub(crate) struct ConsultationCache {
+    entries: HashMap<String, Arc<[u8]>>,
+    order: VecDeque<String>,
+}
+
+impl ConsultationCache {
+    fn touch(&mut self, key: &str) {
+        if let Some(pos) = self.order.iter().position(|stored| stored == key) {
+            self.order.remove(pos);
+        }
+        self.order.push_back(key.to_owned());
+    }
+}
 
 #[derive(Clone)]
 pub struct AppState {
@@ -57,7 +77,7 @@ pub struct AppState {
     pub(crate) artwork_fetches: Arc<tokio::sync::Semaphore>,
     pub login_attempts: Arc<Mutex<VecDeque<Instant>>>,
     pub password_attempts: Arc<Mutex<VecDeque<Instant>>>,
-    pub(crate) dashboard_cache: Arc<Mutex<VecDeque<(String, serde_json::Value)>>>,
+    pub(crate) dashboard_cache: Arc<Mutex<ConsultationCache>>,
 }
 impl AppState {
     pub fn new(storage: storage::Storage, config: Config) -> Self {
@@ -108,11 +128,9 @@ impl AppState {
         key: &str,
     ) -> Option<T> {
         let mut cache = self.dashboard_cache.lock().await;
-        let pos = cache.iter().position(|(stored, _)| stored == key)?;
-        let entry = cache.remove(pos)?;
-        let parsed = serde_json::from_value(entry.1.clone()).ok();
-        cache.push_back(entry);
-        parsed
+        let bytes = cache.entries.get(key).cloned()?;
+        cache.touch(key);
+        serde_json::from_slice(&bytes).ok()
     }
 
     pub(crate) async fn cached_consultation_put<T: serde::Serialize>(
@@ -120,24 +138,30 @@ impl AppState {
         key: String,
         value: &T,
     ) {
-        let Ok(json) = serde_json::to_value(value) else {
+        let Ok(bytes) = serde_json::to_vec(value) else {
             return;
         };
         let mut cache = self.dashboard_cache.lock().await;
-        if let Some(pos) = cache.iter().position(|(stored, _)| stored == &key) {
-            cache.remove(pos);
-        } else if cache.len() >= CONSULTATION_CACHE_CAP {
-            cache.pop_front();
+        if cache
+            .entries
+            .insert(key.clone(), Arc::from(bytes))
+            .is_none()
+            && cache.order.len() >= CONSULTATION_CACHE_CAP
+            && let Some(evicted) = cache.order.pop_front()
+        {
+            cache.entries.remove(&evicted);
         }
-        cache.push_back((key, json));
+        cache.touch(&key);
     }
 
     pub(crate) async fn clear_consultation_cache(&self) {
-        self.dashboard_cache.lock().await.clear();
+        let mut cache = self.dashboard_cache.lock().await;
+        cache.entries.clear();
+        cache.order.clear();
     }
 
     #[doc(hidden)]
     pub async fn consultation_cache_len(&self) -> usize {
-        self.dashboard_cache.lock().await.len()
+        self.dashboard_cache.lock().await.entries.len()
     }
 }
