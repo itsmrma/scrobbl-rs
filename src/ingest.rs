@@ -219,8 +219,8 @@ fn upsert_track(conn: &Connection, event: &Event) -> Result<(String, bool)> {
 pub(crate) fn publish(conn: &Connection, affected: &BTreeSet<String>) -> Result<()> {
     publish_with_removals(conn, affected, &BTreeSet::new())
 }
-/// Publish an ingest change and, when listens were deleted outright, the
-/// matching `remove` entries so read clients drop them too.
+/// Publish an ingest change and advance the archive revision. The change log
+/// is retired, so outright deletions no longer emit change entries.
 pub(crate) fn publish_with_removals(
     conn: &Connection,
     affected: &BTreeSet<String>,
@@ -247,30 +247,11 @@ pub(crate) fn publish_with_removals(
             &format!("UPDATE listens SET revision=? WHERE id IN ({placeholders})"),
             params_from_iter(values.iter()),
         )?;
-        execute(
-            conn,
-            &format!(
-                "INSERT INTO changes(revision,listen_id,operation) SELECT ?,id,CASE WHEN trashed_at_ms IS NULL THEN 'upsert' ELSE 'remove' END FROM listens WHERE id IN ({placeholders})"
-            ),
-            params_from_iter(values.iter()),
-        )?;
-    }
-    for id in removed {
-        execute(
-            conn,
-            "INSERT INTO changes(revision,listen_id,operation) VALUES(?,?,'remove')",
-            params![revision, id],
-        )?;
     }
     let through = revision.saturating_sub(10000);
     execute(
         conn,
         "UPDATE archive_state SET retained_from=MAX(retained_from,?) WHERE singleton=1",
-        params![through],
-    )?;
-    execute(
-        conn,
-        "DELETE FROM changes WHERE revision<=?",
         params![through],
     )?;
     Ok(())

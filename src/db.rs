@@ -121,19 +121,6 @@ pub(crate) async fn publish(conn: &mut SqliteConnection, ids: &BTreeSet<String>)
         }
         separated.push_unseparated(")");
         update.build().execute(&mut *conn).await?;
-
-        let mut insert = QueryBuilder::<Sqlite>::new(
-            "INSERT INTO changes(revision,listen_id,operation) SELECT ",
-        );
-        insert
-            .push_bind(revision)
-            .push(",id,CASE WHEN trashed_at_ms IS NULL THEN 'upsert' ELSE 'remove' END FROM listens WHERE id IN (");
-        let mut separated = insert.separated(",");
-        for id in chunk {
-            separated.push_bind(*id);
-        }
-        separated.push_unseparated(")");
-        insert.build().execute(&mut *conn).await?;
     }
     prune_revision_log(conn, revision).await?;
     Ok(())
@@ -144,10 +131,6 @@ pub(crate) async fn prune_revision_log(conn: &mut SqliteConnection, revision: i6
     sqlx::query("UPDATE archive_state SET retained_from=MAX(retained_from,?) WHERE singleton=1")
         .bind(through)
         .execute(&mut *conn)
-        .await?;
-    sqlx::query("DELETE FROM changes WHERE revision<=?")
-        .bind(through)
-        .execute(conn)
         .await?;
     Ok(())
 }

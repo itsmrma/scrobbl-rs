@@ -464,7 +464,6 @@ impl Storage {
             result.rows_affected() == 1,
             "Generation can change only in maintenance"
         );
-        sqlx::query("DELETE FROM changes").execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(())
     }
