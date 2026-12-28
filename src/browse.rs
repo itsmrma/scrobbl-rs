@@ -50,6 +50,25 @@ fn kind_table(kind: &str) -> Result<&'static str> {
         )),
     }
 }
+/// Per-entity play counts for the rank badge. Mirrors the ranking page's
+/// attribution (name-group CTEs, plays > 0) but carries only ids and plays,
+/// without display metadata or duration sums.
+fn entity_plays_sql(kind: &str) -> Result<&'static str> {
+    match kind {
+        "artists" => Ok(
+            "SELECT ar.id AS id, SUM(b.plays) AS plays FROM by_track b JOIN track_artists ta ON ta.track_id = b.track_id JOIN artists ar ON ar.id = ta.artist_id WHERE b.plays > 0 GROUP BY ar.id",
+        ),
+        "albums" => Ok(
+            "SELECT a.id AS id, SUM(b.plays) AS plays FROM by_track b JOIN tracks t ON t.id = b.track_id JOIN albums a ON a.id = t.album_id WHERE b.plays > 0 GROUP BY a.id",
+        ),
+        "tracks" => {
+            Ok("SELECT b.track_id AS id, b.plays AS plays FROM by_track b WHERE b.plays > 0")
+        }
+        _ => Err(AppError::BadRequest(
+            "Choose artists, albums or tracks.".into(),
+        )),
+    }
+}
 /// History choices include identities with only below-threshold listens.
 /// A typeahead is bounded independently of the paginated result lists.
 pub async fn choices(
@@ -329,15 +348,18 @@ pub(crate) async fn music_in(
     // The badge mirrors the matching ranking page: same period, ordered by
     // plays, with shared positions for equal play counts. It is part of the
     // page header, so it does not depend on the totals widget being shown.
-    let table = kind_table(&kind)?;
+    // RANK() over plays equals one plus the number of entities with strictly
+    // greater play counts, so counting avoids sorting the whole ranking table.
+    let entity_plays = entity_plays_sql(&kind)?;
     let mut ranking = filters.clone();
     ranking.artist = None;
     ranking.album = None;
     ranking.track = None;
     ranking.q = None;
     let mut query = consultation::selection_at(conn, &ranking, false, auth::now_ms()).await?;
-    query.push(include_str!("ranking-aggregates.sql"));
-    query.push(format!("SELECT position FROM (SELECT id, RANK() OVER(ORDER BY plays DESC) AS position FROM {table}) WHERE id="));
+    query.push(", by_track AS MATERIALIZED (SELECT track_id, SUM(counted) AS plays FROM selected GROUP BY track_id)");
+    query.push(format!(", entity_ranks AS MATERIALIZED ({entity_plays})"));
+    query.push("SELECT 1 + (SELECT COUNT(*) FROM entity_ranks o WHERE o.plays > t.plays) FROM entity_ranks t WHERE t.id=");
     query.push_bind(id.as_str());
     let rank: Option<i64> = query
         .build_query_scalar::<Option<i64>>()
@@ -514,16 +536,35 @@ pub async fn listening_calendar(
     now: i64,
 ) -> Result<ListeningCalendar> {
     let all_time_filters = all_time_filters(filters);
-    let mut all_time_query =
-        consultation::selection_at(conn, &all_time_filters, false, now).await?;
-    all_time_query.push(
-        "SELECT DISTINCT CAST(substr(local_date, 1, 4) AS INTEGER) AS y FROM selected WHERE counted = 1 ORDER BY y DESC",
+    // Year discovery jumps between the first and last active year, probing
+    // each year with an EXISTS check instead of materializing DISTINCT years
+    // over every listen.
+    let mut bounds_query = consultation::selection_at(conn, &all_time_filters, false, now).await?;
+    bounds_query.push(
+        "SELECT MIN(CAST(substr(local_date, 1, 4) AS INTEGER)) AS min_y, MAX(CAST(substr(local_date, 1, 4) AS INTEGER)) AS max_y FROM selected WHERE counted = 1",
     );
-    let all_time_rows = all_time_query.build().fetch_all(&mut *conn).await?;
+    let bounds = bounds_query.build().fetch_one(&mut *conn).await?;
+    let min_year: Option<i32> = bounds.try_get("min_y")?;
+    let max_year: Option<i32> = bounds.try_get("max_y")?;
     let mut years: Vec<i32> = Vec::new();
-    for r in all_time_rows {
-        let y: i32 = r.try_get("y")?;
-        years.push(y);
+    if let (Some(first), Some(last)) = (min_year, max_year) {
+        let mut year = last;
+        while year >= first {
+            let mut probe = consultation::selection_at(conn, &all_time_filters, false, now).await?;
+            probe.push("SELECT EXISTS(SELECT 1 FROM selected WHERE counted = 1 AND local_date>=");
+            probe.push_bind(format!("{year:04}-01-01"));
+            probe.push(" AND local_date<");
+            probe.push_bind(format!("{:04}-01-01", year + 1));
+            probe.push(") AS present");
+            let present: i64 = probe
+                .build_query_scalar::<i64>()
+                .fetch_one(&mut *conn)
+                .await?;
+            if present == 1 {
+                years.push(year);
+            }
+            year -= 1;
+        }
     }
 
     let calendar = crate::calendar::current(conn).await?;
@@ -716,19 +757,30 @@ pub async fn listening_milestones(
     });
 
     let mut thresholds = Vec::new();
-    if total_listens >= 10 {
+    // Each threshold is the Nth counted listen in the same played_at_ms, id
+    // order the milestones list uses, fetched with a bounded OFFSET scan
+    // instead of numbering every listen through a window function.
+    const MILESTONE_COUNTS: [i64; 12] = [
+        10, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000,
+    ];
+    for count in MILESTONE_COUNTS {
+        if count > total_listens {
+            break;
+        }
         let mut thresh_query =
             consultation::selection_at(conn, &all_time_filters, false, now).await?;
         thresh_query.push(
-            "SELECT row_num, played_at_ms FROM (                 SELECT ROW_NUMBER() OVER (ORDER BY played_at_ms ASC, id ASC) AS row_num, played_at_ms                 FROM selected                 WHERE counted = 1             ) WHERE row_num IN (10, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000)             ORDER BY row_num ASC",
+            "SELECT played_at_ms FROM selected WHERE counted = 1 ORDER BY played_at_ms ASC, id ASC LIMIT 1 OFFSET ",
         );
-        let rows = thresh_query.build().fetch_all(&mut *conn).await?;
-        for r in rows {
-            thresholds.push(MilestoneThreshold {
-                count: r.get("row_num"),
-                reached_at_ms: r.get("played_at_ms"),
-            });
-        }
+        thresh_query.push_bind(count - 1);
+        let reached_at_ms: i64 = thresh_query
+            .build_query_scalar::<i64>()
+            .fetch_one(&mut *conn)
+            .await?;
+        thresholds.push(MilestoneThreshold {
+            count,
+            reached_at_ms,
+        });
     }
 
     let mut dates_query = consultation::selection_at(conn, &all_time_filters, false, now).await?;
