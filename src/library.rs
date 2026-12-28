@@ -404,10 +404,10 @@ pub struct PreviewQuery {
 }
 
 /// Deterministic strong ETag for a stored artwork image.
-fn artwork_etag(source: &str, checked_at_ms: i64, bytes: &[u8]) -> String {
+fn artwork_etag(source: &str, checked_at_ms: i64, size_bytes: i64) -> String {
     format!(
         "\"{}\"",
-        auth::digest(&format!("{source}:{checked_at_ms}:{}", bytes.len()))
+        auth::digest(&format!("{source}:{checked_at_ms}:{size_bytes}"))
     )
 }
 
@@ -464,20 +464,21 @@ pub async fn artwork(
         )
             .into_response()
     };
+    // Metadata first: the strong ETag only depends on the source, the check
+    // time and the byte length, so a revalidating client gets its 304 without
+    // reading the BLOB.
     let cached = sqlx::query(
-        "SELECT source,checked_at_ms,bytes FROM artwork WHERE kind=? AND entity_id=? AND bytes IS NOT NULL ORDER BY CASE source WHEN 'custom' THEN 0 ELSE 1 END LIMIT 1",
+        "SELECT source,checked_at_ms,LENGTH(bytes) AS size_bytes FROM artwork WHERE kind=? AND entity_id=? AND bytes IS NOT NULL ORDER BY CASE source WHEN 'custom' THEN 0 ELSE 1 END LIMIT 1",
     )
     .bind(&kind)
     .bind(&id)
     .fetch_optional(&state.read_db)
     .await?;
     if let Some(row) = cached {
-        let bytes: Option<Vec<u8>> = row.get("bytes");
-        let bytes = bytes.ok_or(AppError::NotFound)?;
         let etag = artwork_etag(
             row.get::<String, _>("source").as_str(),
             row.get::<i64, _>("checked_at_ms"),
-            &bytes,
+            row.get::<i64, _>("size_bytes"),
         );
         if headers
             .get(header::IF_NONE_MATCH)
@@ -495,6 +496,15 @@ pub async fn artwork(
             )
                 .into_response());
         }
+        let bytes: Option<Vec<u8>> = sqlx::query(
+            "SELECT bytes FROM artwork WHERE kind=? AND entity_id=? AND bytes IS NOT NULL ORDER BY CASE source WHEN 'custom' THEN 0 ELSE 1 END LIMIT 1",
+        )
+        .bind(&kind)
+        .bind(&id)
+        .fetch_optional(&state.read_db)
+        .await?
+        .and_then(|row| row.get("bytes"));
+        let bytes = bytes.ok_or(AppError::NotFound)?;
         // A restored database is untrusted input too: derive the response type
         // from the image bytes, never from an editable MIME string in SQLite.
         return Ok((
@@ -534,7 +544,7 @@ pub async fn artwork(
             let etag = artwork_etag(
                 row.get::<String, _>("source").as_str(),
                 row.get::<i64, _>("checked_at_ms"),
-                &bytes,
+                bytes.len() as i64,
             );
             if headers
                 .get(header::IF_NONE_MATCH)

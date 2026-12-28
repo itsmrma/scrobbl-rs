@@ -262,22 +262,8 @@ pub async fn avatar(State(state): State<AppState>, headers: HeaderMap) -> Result
         .await?
         .ok_or(AppError::NotFound)?,
     };
-    if !value.len().is_multiple_of(2) {
-        return Err(AppError::Internal);
-    }
-    let bytes = value
-        .as_bytes()
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|&[hi, lo]| {
-            hex_nibble(hi)
-                .zip(hex_nibble(lo))
-                .map(|(h, l)| (h << 4) | l)
-                .ok_or(AppError::Internal)
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let mime = crate::library::image_type(&bytes)?;
+    // The ETag covers the stored hex string, so a revalidating client gets
+    // its 304 without decoding the image bytes or sniffing the MIME type.
     let etag = format!("\"{}\"", auth::digest(&value));
     if headers
         .get(header::IF_NONE_MATCH)
@@ -295,6 +281,22 @@ pub async fn avatar(State(state): State<AppState>, headers: HeaderMap) -> Result
         )
             .into_response());
     }
+    if !value.len().is_multiple_of(2) {
+        return Err(AppError::Internal);
+    }
+    let bytes = value
+        .as_bytes()
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&[hi, lo]| {
+            hex_nibble(hi)
+                .zip(hex_nibble(lo))
+                .map(|(h, l)| (h << 4) | l)
+                .ok_or(AppError::Internal)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let mime = crate::library::image_type(&bytes)?;
     Ok((
         [
             (header::CONTENT_TYPE, mime),

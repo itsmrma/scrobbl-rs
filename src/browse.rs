@@ -536,36 +536,19 @@ pub async fn listening_calendar(
     now: i64,
 ) -> Result<ListeningCalendar> {
     let all_time_filters = all_time_filters(filters);
-    // Year discovery jumps between the first and last active year, probing
-    // each year with an EXISTS check instead of materializing DISTINCT years
-    // over every listen.
-    let mut bounds_query = consultation::selection_at(conn, &all_time_filters, false, now).await?;
-    bounds_query.push(
-        "SELECT MIN(CAST(substr(local_date, 1, 4) AS INTEGER)) AS min_y, MAX(CAST(substr(local_date, 1, 4) AS INTEGER)) AS max_y FROM selected WHERE counted = 1",
+    // Year discovery is a single pass over the selection: DISTINCT years ride
+    // the listens_calendar_covering partial index instead of probing each year.
+    let mut years_query = consultation::selection_at(conn, &all_time_filters, false, now).await?;
+    years_query.push(
+        "SELECT DISTINCT CAST(substr(local_date, 1, 4) AS INTEGER) AS y FROM selected WHERE counted = 1 ORDER BY y DESC",
     );
-    let bounds = bounds_query.build().fetch_one(&mut *conn).await?;
-    let min_year: Option<i32> = bounds.try_get("min_y")?;
-    let max_year: Option<i32> = bounds.try_get("max_y")?;
-    let mut years: Vec<i32> = Vec::new();
-    if let (Some(first), Some(last)) = (min_year, max_year) {
-        let mut year = last;
-        while year >= first {
-            let mut probe = consultation::selection_at(conn, &all_time_filters, false, now).await?;
-            probe.push("SELECT EXISTS(SELECT 1 FROM selected WHERE counted = 1 AND local_date>=");
-            probe.push_bind(format!("{year:04}-01-01"));
-            probe.push(" AND local_date<");
-            probe.push_bind(format!("{:04}-01-01", year + 1));
-            probe.push(") AS present");
-            let present: i64 = probe
-                .build_query_scalar::<i64>()
-                .fetch_one(&mut *conn)
-                .await?;
-            if present == 1 {
-                years.push(year);
-            }
-            year -= 1;
-        }
-    }
+    let mut years: Vec<i32> = years_query
+        .build()
+        .fetch_all(&mut *conn)
+        .await?
+        .iter()
+        .map(|r| r.get("y"))
+        .collect();
 
     let calendar = crate::calendar::current(conn).await?;
     let today = calendar_day(&calendar, now)?;
@@ -756,32 +739,24 @@ pub async fn listening_milestones(
         track_title: r.get("title"),
     });
 
-    let mut thresholds = Vec::new();
     // Each threshold is the Nth counted listen in the same played_at_ms, id
-    // order the milestones list uses, fetched with a bounded OFFSET scan
-    // instead of numbering every listen through a window function.
-    const MILESTONE_COUNTS: [i64; 12] = [
-        10, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000,
-    ];
-    for count in MILESTONE_COUNTS {
-        if count > total_listens {
-            break;
-        }
-        let mut thresh_query =
-            consultation::selection_at(conn, &all_time_filters, false, now).await?;
-        thresh_query.push(
-            "SELECT played_at_ms FROM selected WHERE counted = 1 ORDER BY played_at_ms ASC, id ASC LIMIT 1 OFFSET ",
-        );
-        thresh_query.push_bind(count - 1);
-        let reached_at_ms: i64 = thresh_query
-            .build_query_scalar::<i64>()
-            .fetch_one(&mut *conn)
-            .await?;
-        thresholds.push(MilestoneThreshold {
-            count,
-            reached_at_ms,
-        });
-    }
+    // order the milestones list uses. One window-function pass numbers every
+    // counted listen once and keeps only the threshold rows; counts beyond
+    // the archive simply produce no row.
+    let mut thresh_query = consultation::selection_at(conn, &all_time_filters, false, now).await?;
+    thresh_query.push(
+        "SELECT row_num, played_at_ms FROM (SELECT played_at_ms, ROW_NUMBER() OVER (ORDER BY played_at_ms ASC, id ASC) AS row_num FROM selected WHERE counted = 1) WHERE row_num IN (10, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000) ORDER BY row_num ASC",
+    );
+    let thresholds: Vec<MilestoneThreshold> = thresh_query
+        .build()
+        .fetch_all(&mut *conn)
+        .await?
+        .iter()
+        .map(|r| MilestoneThreshold {
+            count: r.get("row_num"),
+            reached_at_ms: r.get("played_at_ms"),
+        })
+        .collect();
 
     let mut dates_query = consultation::selection_at(conn, &all_time_filters, false, now).await?;
     dates_query
