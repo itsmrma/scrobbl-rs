@@ -21,30 +21,39 @@ pub const PERIODS: &[&str] = &[
 ];
 pub async fn read(conn: &mut SqliteConnection) -> Result<Preferences> {
     let calendar = calendar::current(conn).await?;
-    async fn value(conn: &mut SqliteConnection, key: &str, default: &str) -> Result<String> {
-        Ok(
-            sqlx::query_scalar::<_, String>("SELECT value FROM settings WHERE key=?")
-                .bind(key)
-                .fetch_optional(conn)
-                .await?
-                .unwrap_or_else(|| default.into()),
-        )
-    }
-    let initial_period = value(conn, "initial_period", "all").await?;
-    let selected_period = value(conn, "selected_period", &initial_period).await?;
-    let selected_from = value(conn, "selected_period_from", "").await?;
-    let selected_to = value(conn, "selected_period_to", "").await?;
+    let rows = sqlx::query_as::<_, (String, String)>(
+        "SELECT key, value FROM settings WHERE key IN (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+    )
+    .bind("instance_name")
+    .bind("initial_period")
+    .bind("selected_period")
+    .bind("selected_period_from")
+    .bind("selected_period_to")
+    .bind("hour_format")
+    .bind("preferences_version")
+    .fetch_all(conn)
+    .await?;
+    let settings: std::collections::HashMap<&str, &str> = rows
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect();
+    let setting = |key: &str, default: &str| -> String {
+        settings.get(key).copied().unwrap_or(default).to_owned()
+    };
+    let initial_period = setting("initial_period", "all");
+    let selected_period = setting("selected_period", &initial_period);
+    let selected_from = setting("selected_period_from", "");
+    let selected_to = setting("selected_period_to", "");
     Ok(Preferences {
-        name: value(conn, "instance_name", "scrobbl.rs").await?,
+        name: setting("instance_name", "scrobbl.rs"),
         initial_period,
         selected_period,
         selected_from: (!selected_from.is_empty()).then_some(selected_from),
         selected_to: (!selected_to.is_empty()).then_some(selected_to),
-        hour_format: value(conn, "hour_format", "24").await?,
+        hour_format: setting("hour_format", "24"),
         timezone: calendar.timezone,
         week_start: calendar.week_start,
-        version: value(conn, "preferences_version", "0")
-            .await?
+        version: setting("preferences_version", "0")
             .parse()
             .map_err(|_| AppError::Internal)?,
     })

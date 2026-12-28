@@ -798,16 +798,20 @@ pub async fn sync(state: &AppState) -> Result<Value> {
     if recently_synchronized(state).await? {
         return Ok(json!({"skipped": "recently_synchronized"}));
     }
-    sync_guarded(state).await
+    sync_scheduled(state).await
 }
 
 #[cfg(test)]
 async fn sync_force(state: &AppState) -> Result<Value> {
     let _collection = state.spotify.collection_gate.lock().await;
-    sync_guarded(state).await
+    sync_scheduled(state).await
 }
 
-async fn sync_guarded(state: &AppState) -> Result<Value> {
+async fn sync_scheduled(state: &AppState) -> Result<Value> {
+    sync_guarded(state, true).await
+}
+
+async fn sync_guarded(state: &AppState, scheduled: bool) -> Result<Value> {
     if state.storage.directory.join("recovery.pending").exists()
         || crate::recovery::paused(&state.storage).await
     {
@@ -827,16 +831,26 @@ async fn sync_guarded(state: &AppState) -> Result<Value> {
     }
     let intervals = intervals(state).await?;
     let pending:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM jobs WHERE kind='spotify_collection' AND state IN ('queued','waiting'))").fetch_one(&state.db).await?;
-    if !pending {
-        state
-            .storage
-            .enqueue(
-                "spotify_collection",
-                None,
-                Some("Spotify background collection"),
-                &json!({}),
-            )
-            .await?;
+    let created = !pending;
+    if created {
+        if scheduled {
+            let id = db::new_id();
+            let inserted=sqlx::query("INSERT INTO jobs(id,kind,file_id,filename,parameters_json,state,created_at_ms,updated_at_ms) SELECT ?,?,?,?,?,'queued',?,? FROM archive_state WHERE singleton=1 AND maintenance=0")
+                .bind(&id).bind("spotify_collection").bind(None::<&str>).bind("Spotify background collection").bind("{}").bind(auth::now_ms()).bind(auth::now_ms()).execute(&state.db).await?;
+            if inserted.rows_affected() != 1 {
+                return Err(AppError::Conflict("Archive is in maintenance.".into()));
+            }
+        } else {
+            state
+                .storage
+                .enqueue(
+                    "spotify_collection",
+                    None,
+                    Some("Spotify background collection"),
+                    &json!({}),
+                )
+                .await?;
+        }
     }
     let job = state
         .storage
@@ -844,10 +858,15 @@ async fn sync_guarded(state: &AppState) -> Result<Value> {
         .await?
         .ok_or_else(|| AppError::Conflict("Collection is waiting for its next attempt.".into()))?;
     diagnostic(state, "last_attempt_ms", &auth::now_ms().to_string()).await?;
-    let result = sync_locked(state, &job).await;
-    if result.is_ok() {
-        state.storage.wake_workers();
-        state.storage.notify_archive_changed();
+    let result = sync_locked(state, &job, scheduled, created).await;
+    if let Ok(ref report) = result {
+        let changed = report["added"].as_u64().unwrap_or(0) > 0
+            || report["reconciled"].as_u64().unwrap_or(0) > 0
+            || report["variants"].as_u64().unwrap_or(0) > 0;
+        if changed || !scheduled {
+            state.storage.wake_workers();
+            state.storage.notify_archive_changed();
+        }
     }
     // Coalescing uses the end of the run, so a long collection still protects
     // a waiting manual click or worker wake, even when the run failed.
@@ -884,7 +903,12 @@ async fn sync_guarded(state: &AppState) -> Result<Value> {
     }
     result
 }
-async fn sync_locked(state: &AppState, job: &crate::jobs::Job) -> Result<Value> {
+async fn sync_locked(
+    state: &AppState,
+    job: &crate::jobs::Job,
+    scheduled: bool,
+    created: bool,
+) -> Result<Value> {
     if let Some(retry) = db::setting(&state.db, "retry_at_ms")
         .await?
         .and_then(|v| v.parse::<i64>().ok())
@@ -1015,15 +1039,49 @@ async fn sync_locked(state: &AppState, job: &crate::jobs::Job) -> Result<Value> 
     }
     events.sort_by_key(|e| e.played_at_ms);
     let mut tx = state.db.begin().await?;
-    let mut rows: Vec<_> = events
-        .into_iter()
-        .map(crate::jobs::SourceRow::from)
-        .collect();
+    let mut rows: Vec<_> = Vec::with_capacity(events.len() + excluded.len());
+    let mut duplicates = 0_u64;
+    if scheduled {
+        for event in events {
+            let fingerprint = db::payload_fingerprint(&event.raw);
+            let exists: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM observations o WHERE o.source=? AND o.source_key=? AND EXISTS(SELECT 1 FROM observation_variants v WHERE v.observation_id=o.id AND v.fingerprint=?))",
+            )
+            .bind(event.source)
+            .bind(&event.source_key)
+            .bind(&fingerprint)
+            .fetch_one(&mut *tx)
+            .await?;
+            if exists {
+                duplicates += 1;
+            } else {
+                rows.push(crate::jobs::SourceRow::from(event));
+            }
+        }
+    } else {
+        rows.extend(events.into_iter().map(crate::jobs::SourceRow::from));
+    }
     rows.extend(excluded);
-    let report = state
-        .storage
-        .commit_member_batch_in(&mut tx, job, "recently-played", 1, &rows, true)
-        .await?;
+    let pruned = scheduled && created && rows.is_empty();
+    let report = if pruned {
+        crate::db::IngestReport {
+            duplicates,
+            ..Default::default()
+        }
+    } else {
+        let mut report = state
+            .storage
+            .commit_member_batch_in(&mut tx, job, "recently-played", 1, &rows, true)
+            .await?;
+        report.duplicates += duplicates;
+        report
+    };
+    if pruned {
+        sqlx::query("DELETE FROM jobs WHERE id=?")
+            .bind(&job.id)
+            .execute(&mut *tx)
+            .await?;
+    }
     if let Some(cursor) = newest {
         db::set_setting(&mut tx, "recent_cursor_ms", &cursor.to_string()).await?;
     }
@@ -1068,7 +1126,7 @@ pub(crate) async fn sync_manual(state: &AppState) -> Result<Value> {
         if recently_synchronized(state).await? {
             return Err(AppError::Conflict(COALESCED_SYNC_MESSAGE.into()));
         }
-        sync_guarded(state).await
+        sync_guarded(state, false).await
     };
     if let Err(ref e) = result {
         diagnostic(state, "spotify_error", &e.to_string()).await?;
@@ -1345,6 +1403,7 @@ mod tests {
         response::IntoResponse,
         routing::any,
     };
+    use futures_util::FutureExt;
     use std::collections::VecDeque;
 
     struct Reply {
@@ -1764,6 +1823,142 @@ mod tests {
         assert_eq!(sync_force(&restarted).await.unwrap()["duplicates"], 1);
         assert_eq!(mock.calls.lock().await.len(), 3);
         handle.abort();
+    }
+    #[tokio::test]
+    async fn unchanged_scheduled_poll_updates_status_without_collection_noise() {
+        let at = 1_749_000_000_000;
+        let (_dir, state, mock, handle) = fixture(
+            vec![
+                reply("/v1/me/player/recently-played", json!({"items":[item(at)]})),
+                reply("/v1/me/player/recently-played", json!({"items":[item(at)]})),
+            ],
+            false,
+        )
+        .await;
+        assert_eq!(sync(&state).await.unwrap()["added"], 1);
+        let jobs_before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM jobs")
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+        let members_before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM job_members")
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+        let occurrences_before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM source_occurrences")
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+        let jobs_waiter = state.storage.jobs_notify.notified();
+        tokio::pin!(jobs_waiter);
+        jobs_waiter.as_mut().enable();
+        let archive_waiter = state.storage.archive_notify.notified();
+        tokio::pin!(archive_waiter);
+        archive_waiter.as_mut().enable();
+        auth::advance_clock(SYNC_COALESCE_MS + 1_000);
+        let report = sync(&state).await.unwrap();
+        assert_eq!(report["duplicates"], 1);
+        assert_eq!(report["added"], 0);
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM jobs")
+                .fetch_one(&state.db)
+                .await
+                .unwrap(),
+            jobs_before
+        );
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM job_members")
+                .fetch_one(&state.db)
+                .await
+                .unwrap(),
+            members_before
+        );
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM source_occurrences")
+                .fetch_one(&state.db)
+                .await
+                .unwrap(),
+            occurrences_before
+        );
+        assert!(jobs_waiter.now_or_never().is_none());
+        assert!(archive_waiter.now_or_never().is_none());
+        for key in [
+            "last_attempt_ms",
+            "last_sync_ms",
+            "last_collection_finished_ms",
+            "last_sync_added",
+        ] {
+            assert!(
+                db::setting(&state.db, key).await.unwrap().is_some(),
+                "{key}"
+            );
+        }
+        assert_eq!(mock.calls.lock().await.len(), 2);
+        handle.abort();
+        state.storage.close().await;
+    }
+    #[tokio::test]
+    async fn changed_scheduled_poll_wakes_workers_and_archive_notifiers() {
+        let at = 1_749_000_000_000;
+        let (_dir, state, mock, handle) = fixture(
+            vec![
+                reply("/v1/me/player/recently-played", json!({"items":[item(at)]})),
+                reply(
+                    "/v1/me/player/recently-played",
+                    json!({"items":[item(at + 180_000)]}),
+                ),
+            ],
+            false,
+        )
+        .await;
+        sync(&state).await.unwrap();
+        let jobs_waiter = state.storage.jobs_notify.notified();
+        tokio::pin!(jobs_waiter);
+        jobs_waiter.as_mut().enable();
+        let archive_waiter = state.storage.archive_notify.notified();
+        tokio::pin!(archive_waiter);
+        archive_waiter.as_mut().enable();
+        auth::advance_clock(SYNC_COALESCE_MS + 1_000);
+        assert_eq!(sync(&state).await.unwrap()["added"], 1);
+        assert!(jobs_waiter.now_or_never().is_some());
+        assert!(archive_waiter.now_or_never().is_some());
+        assert_eq!(mock.calls.lock().await.len(), 2);
+        handle.abort();
+        state.storage.close().await;
+    }
+    #[tokio::test]
+    async fn mixed_poll_records_only_the_new_occurrence() {
+        let at = 1_749_000_000_000;
+        let (_dir, state, mock, handle) = fixture(
+            vec![
+                reply("/v1/me/player/recently-played", json!({"items":[item(at)]})),
+                reply(
+                    "/v1/me/player/recently-played",
+                    json!({"items":[item(at + 180_000),item(at)]}),
+                ),
+            ],
+            false,
+        )
+        .await;
+        sync(&state).await.unwrap();
+        auth::advance_clock(SYNC_COALESCE_MS + 1_000);
+        let report = sync(&state).await.unwrap();
+        assert_eq!(report["added"], 1);
+        assert_eq!(report["duplicates"], 1);
+        let job: crate::jobs::Job =
+            sqlx::query_as("SELECT * FROM jobs WHERE kind='spotify_collection'")
+                .fetch_one(&state.db)
+                .await
+                .unwrap();
+        let occurrences: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM source_occurrences WHERE job_id=?")
+                .bind(job.id)
+                .fetch_one(&state.db)
+                .await
+                .unwrap();
+        assert_eq!(occurrences, 1);
+        assert_eq!(mock.calls.lock().await.len(), 2);
+        handle.abort();
+        state.storage.close().await;
     }
     #[tokio::test]
     async fn refreshes_once_after_a_401() {

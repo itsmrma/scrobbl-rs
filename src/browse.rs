@@ -1,6 +1,6 @@
 //! Owner consultation: bounded projections of one coherent archive revision.
 //! No source originals, duration estimation or timestamp interpretation lives here.
-use crate::calendar::bucket_bounds;
+use crate::calendar::{Period, bucket_bounds};
 use crate::{
     AppState, auth,
     calendar::Calendar,
@@ -50,6 +50,25 @@ fn kind_table(kind: &str) -> Result<&'static str> {
         )),
     }
 }
+/// Per-entity play counts for the rank badge. Mirrors the ranking page's
+/// attribution (name-group CTEs, plays > 0) but carries only ids and plays,
+/// without display metadata or duration sums.
+fn entity_plays_sql(kind: &str) -> Result<&'static str> {
+    match kind {
+        "artists" => Ok(
+            "SELECT ar.id AS id, SUM(b.plays) AS plays FROM by_track b JOIN track_artists ta ON ta.track_id = b.track_id JOIN artists ar ON ar.id = ta.artist_id WHERE b.plays > 0 GROUP BY ar.id",
+        ),
+        "albums" => Ok(
+            "SELECT a.id AS id, SUM(b.plays) AS plays FROM by_track b JOIN tracks t ON t.id = b.track_id JOIN albums a ON a.id = t.album_id WHERE b.plays > 0 GROUP BY a.id",
+        ),
+        "tracks" => {
+            Ok("SELECT b.track_id AS id, b.plays AS plays FROM by_track b WHERE b.plays > 0")
+        }
+        _ => Err(AppError::BadRequest(
+            "Choose artists, albums or tracks.".into(),
+        )),
+    }
+}
 /// History choices include identities with only below-threshold listens.
 /// A typeahead is bounded independently of the paginated result lists.
 pub async fn choices(
@@ -61,18 +80,30 @@ pub async fn choices(
     auth::session(&state, &headers).await?;
     let q = filters.q.as_deref().unwrap_or("").trim();
     let pattern = crate::db::search_pattern(q)?;
-    let join = match kind.as_str() {
-        "artists" => {
-            "artists e JOIN track_artists ta ON ta.artist_id=e.id JOIN tracks t ON t.id=ta.track_id"
-        }
-        "albums" => "albums e JOIN tracks t ON t.album_id=e.id",
-        _ => return Err(AppError::BadRequest("Choose artists or albums.".into())),
+    let mut query = if kind == "albums" {
+        let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!(
+            "{}, selected AS (SELECT e.id,e.name FROM albums e JOIN name_group_members mg ON mg.kind='albums' AND mg.group_id=e.id JOIN main.tracks t ON t.album_id=mg.entity_id WHERE EXISTS(SELECT 1 FROM listens l WHERE l.track_id=t.id AND l.trashed_at_ms IS NULL) AND e.name LIKE ",
+            crate::library::METADATA
+        ));
+        query
+            .push_bind(pattern)
+            .push(" ESCAPE '\\' GROUP BY e.id ORDER BY e.name COLLATE NOCASE,e.id LIMIT 50)");
+        query.push(" SELECT s.id,s.name,CASE WHEN COUNT(DISTINCT t.id)=1 THEN MIN(COALESCE((SELECT json_extract(value_json,'$') FROM local_corrections WHERE entity_kind='track' AND entity_id=t.id AND field='name'),t.title)) ELSE CAST(COUNT(DISTINCT t.id) AS TEXT)||' tracks' END AS subtitle FROM selected s JOIN name_group_members mg ON mg.kind='albums' AND mg.group_id=s.id JOIN main.tracks t ON t.album_id=mg.entity_id WHERE EXISTS(SELECT 1 FROM listens l WHERE l.track_id=t.id AND l.trashed_at_ms IS NULL) GROUP BY s.id ORDER BY s.name COLLATE NOCASE,s.id");
+        query
+    } else {
+        let join = match kind.as_str() {
+            "artists" => {
+                "artists e JOIN track_artists ta ON ta.artist_id=e.id JOIN tracks t ON t.id=ta.track_id"
+            }
+            _ => return Err(AppError::BadRequest("Choose artists or albums.".into())),
+        };
+        let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!(
+            "{}SELECT e.id,e.name,CASE WHEN COUNT(DISTINCT t.id)=1 THEN MIN(t.title) ELSE CAST(COUNT(DISTINCT t.id) AS TEXT)||' tracks' END AS subtitle FROM ",
+            crate::library::METADATA
+        ));
+        query.push(join).push(" WHERE EXISTS(SELECT 1 FROM listens l WHERE l.track_id=t.id AND l.trashed_at_ms IS NULL) AND e.name LIKE ").push_bind(pattern).push(" ESCAPE '\\' GROUP BY e.id ORDER BY e.name COLLATE NOCASE,e.id LIMIT 50");
+        query
     };
-    let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!(
-        "{}SELECT e.id,e.name,CASE WHEN COUNT(DISTINCT t.id)=1 THEN MIN(t.title) ELSE CAST(COUNT(DISTINCT t.id) AS TEXT)||' tracks' END AS subtitle FROM ",
-        crate::library::METADATA
-    ));
-    query.push(join).push(" WHERE EXISTS(SELECT 1 FROM listens l WHERE l.track_id=t.id AND l.trashed_at_ms IS NULL) AND e.name LIKE ").push_bind(pattern).push(" ESCAPE '\\' GROUP BY e.id ORDER BY e.name COLLATE NOCASE,e.id LIMIT 50");
     let mut view = state.storage.read_view().await?;
     Ok(Json(
         query
@@ -118,10 +149,9 @@ pub(crate) async fn search_in(
             "CAST(COUNT(DISTINCT t.album_id) AS TEXT)||CASE WHEN COUNT(DISTINCT t.album_id)=1 THEN ' album · ' ELSE ' albums · ' END||CAST(COUNT(DISTINCT t.id) AS TEXT)||CASE WHEN COUNT(DISTINCT t.id)=1 THEN ' track' ELSE ' tracks' END",
         ),
         "albums" => (
-            "albums e JOIN tracks t ON t.album_id=e.id",
+            "albums e JOIN name_group_members mg ON mg.kind='albums' AND mg.group_id=e.id JOIN main.tracks t ON t.album_id=mg.entity_id",
             "e.name",
-            // Album artists only: primary credits, not guests on one song.
-            "COALESCE((SELECT group_concat(name, ', ') FROM (SELECT a.name FROM artists a JOIN track_artists ta ON ta.artist_id=a.id JOIN tracks at ON at.id=ta.track_id WHERE at.album_id=e.id GROUP BY a.id HAVING MIN(ta.ordinal)=0 ORDER BY COUNT(*) DESC, a.name COLLATE NOCASE)), '')",
+            "''",
         ),
         "tracks" => (
             "tracks e JOIN tracks t ON t.id=e.id LEFT JOIN albums al ON al.id=e.album_id",
@@ -146,11 +176,30 @@ pub(crate) async fn search_in(
         "albums" => "e.cover_url",
         _ => "'/api/v1/artwork/albums/'||e.album_id",
     };
-    let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!(
-        "{}, search_rows AS (SELECT e.id,{name} AS name,{subtitle} AS subtitle,{cover} AS cover_url,{key} AS search_key,COUNT(DISTINCT CASE WHEN l.counted=1 THEN l.id END) AS plays FROM {join} JOIN listens l ON l.track_id=t.id AND l.trashed_at_ms IS NULL WHERE {name} LIKE ",
-        crate::library::METADATA
-    ));
-    query.push_bind(pattern).push(" ESCAPE '\\' GROUP BY e.id), ordered AS (SELECT *,SUM(plays) OVER(PARTITION BY search_key) AS total_plays,ROW_NUMBER() OVER(PARTITION BY search_key ORDER BY plays DESC,name COLLATE NOCASE,id) AS edition_rank FROM search_rows) SELECT json_object('id',o.id,'name',o.name,'subtitle',o.subtitle,'cover_url',o.cover_url,'plays',o.total_plays,'editions',json((SELECT json_group_array(json_object('id',id,'subtitle',subtitle,'cover_url',cover_url,'plays',plays)) FROM (SELECT * FROM search_rows WHERE search_key=o.search_key ORDER BY plays DESC,name COLLATE NOCASE,id)))) FROM ordered o WHERE edition_rank=1 ORDER BY total_plays DESC,name COLLATE NOCASE,id LIMIT 50");
+    let mut query = if kind == "albums" {
+        let album_subtitle = |group: &str| {
+            format!(
+                "COALESCE((SELECT group_concat(name, ', ') FROM (SELECT a.name FROM artists a JOIN track_artists ta ON ta.artist_id=a.id JOIN main.tracks at ON at.id=ta.track_id JOIN name_group_members am ON am.kind='albums' AND am.group_id={group} AND am.entity_id=at.album_id GROUP BY a.id HAVING MIN(ta.ordinal)=0 ORDER BY COUNT(*) DESC, a.name COLLATE NOCASE)), '')"
+            )
+        };
+        let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!(
+            "{}, search_rows AS (SELECT e.id,{name} AS name,{subtitle} AS subtitle,{cover} AS cover_url,{key} AS search_key,COUNT(DISTINCT CASE WHEN l.counted=1 THEN l.id END) AS plays FROM {join} JOIN listens l ON l.track_id=t.id AND l.trashed_at_ms IS NULL WHERE {name} LIKE ",
+            crate::library::METADATA
+        ));
+        query.push_bind(pattern).push(" ESCAPE '\\' GROUP BY e.id), ordered AS (SELECT *,SUM(plays) OVER(PARTITION BY search_key) AS total_plays,ROW_NUMBER() OVER(PARTITION BY search_key ORDER BY plays DESC,name COLLATE NOCASE,id) AS edition_rank FROM search_rows), selected AS (SELECT * FROM ordered WHERE edition_rank=1 ORDER BY total_plays DESC,name COLLATE NOCASE,id LIMIT 50) SELECT json_object('id',o.id,'name',o.name,'subtitle',");
+        query.push(album_subtitle("o.id"));
+        query.push(",'cover_url',o.cover_url,'plays',o.total_plays,'editions',json((SELECT json_group_array(json_object('id',r.id,'subtitle',");
+        query.push(album_subtitle("r.id"));
+        query.push(",'cover_url',r.cover_url,'plays',r.plays)) FROM (SELECT * FROM search_rows WHERE search_key=o.search_key ORDER BY plays DESC,name COLLATE NOCASE,id) r))) FROM selected o ORDER BY o.total_plays DESC,o.name COLLATE NOCASE,o.id");
+        query
+    } else {
+        let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!(
+            "{}, search_rows AS (SELECT e.id,{name} AS name,{subtitle} AS subtitle,{cover} AS cover_url,{key} AS search_key,COUNT(DISTINCT CASE WHEN l.counted=1 THEN l.id END) AS plays FROM {join} JOIN listens l ON l.track_id=t.id AND l.trashed_at_ms IS NULL WHERE {name} LIKE ",
+            crate::library::METADATA
+        ));
+        query.push_bind(pattern).push(" ESCAPE '\\' GROUP BY e.id), ordered AS (SELECT *,SUM(plays) OVER(PARTITION BY search_key) AS total_plays,ROW_NUMBER() OVER(PARTITION BY search_key ORDER BY plays DESC,name COLLATE NOCASE,id) AS edition_rank FROM search_rows) SELECT json_object('id',o.id,'name',o.name,'subtitle',o.subtitle,'cover_url',o.cover_url,'plays',o.total_plays,'editions',json((SELECT json_group_array(json_object('id',id,'subtitle',subtitle,'cover_url',cover_url,'plays',plays)) FROM (SELECT * FROM search_rows WHERE search_key=o.search_key ORDER BY plays DESC,name COLLATE NOCASE,id)))) FROM ordered o WHERE edition_rank=1 ORDER BY total_plays DESC,name COLLATE NOCASE,id LIMIT 50");
+        query
+    };
     let rows: Vec<String> = query.build_query_scalar().fetch_all(conn).await?;
     rows.into_iter()
         .map(|row| serde_json::from_str(&row).map_err(|_| AppError::Internal))
@@ -299,15 +348,18 @@ pub(crate) async fn music_in(
     // The badge mirrors the matching ranking page: same period, ordered by
     // plays, with shared positions for equal play counts. It is part of the
     // page header, so it does not depend on the totals widget being shown.
-    let table = kind_table(&kind)?;
+    // RANK() over plays equals one plus the number of entities with strictly
+    // greater play counts, so counting avoids sorting the whole ranking table.
+    let entity_plays = entity_plays_sql(&kind)?;
     let mut ranking = filters.clone();
     ranking.artist = None;
     ranking.album = None;
     ranking.track = None;
     ranking.q = None;
     let mut query = consultation::selection_at(conn, &ranking, false, auth::now_ms()).await?;
-    query.push(include_str!("ranking-aggregates.sql"));
-    query.push(format!("SELECT position FROM (SELECT id, RANK() OVER(ORDER BY plays DESC) AS position FROM {table}) WHERE id="));
+    query.push(", by_track AS MATERIALIZED (SELECT track_id, SUM(counted) AS plays FROM selected GROUP BY track_id)");
+    query.push(format!(", entity_ranks AS MATERIALIZED ({entity_plays})"));
+    query.push("SELECT 1 + (SELECT COUNT(*) FROM entity_ranks o WHERE o.plays > t.plays) FROM entity_ranks t WHERE t.id=");
     query.push_bind(id.as_str());
     let rank: Option<i64> = query
         .build_query_scalar::<Option<i64>>()
@@ -484,17 +536,19 @@ pub async fn listening_calendar(
     now: i64,
 ) -> Result<ListeningCalendar> {
     let all_time_filters = all_time_filters(filters);
-    let mut all_time_query =
-        consultation::selection_at(conn, &all_time_filters, false, now).await?;
-    all_time_query.push(
+    // Year discovery is a single pass over the selection: DISTINCT years ride
+    // the listens_calendar_covering partial index instead of probing each year.
+    let mut years_query = consultation::selection_at(conn, &all_time_filters, false, now).await?;
+    years_query.push(
         "SELECT DISTINCT CAST(substr(local_date, 1, 4) AS INTEGER) AS y FROM selected WHERE counted = 1 ORDER BY y DESC",
     );
-    let all_time_rows = all_time_query.build().fetch_all(&mut *conn).await?;
-    let mut years: Vec<i32> = Vec::new();
-    for r in all_time_rows {
-        let y: i32 = r.try_get("y")?;
-        years.push(y);
-    }
+    let mut years: Vec<i32> = years_query
+        .build()
+        .fetch_all(&mut *conn)
+        .await?
+        .iter()
+        .map(|r| r.get("y"))
+        .collect();
 
     let calendar = crate::calendar::current(conn).await?;
     let today = calendar_day(&calendar, now)?;
@@ -685,21 +739,24 @@ pub async fn listening_milestones(
         track_title: r.get("title"),
     });
 
-    let mut thresholds = Vec::new();
-    if total_listens >= 10 {
-        let mut thresh_query =
-            consultation::selection_at(conn, &all_time_filters, false, now).await?;
-        thresh_query.push(
-            "SELECT row_num, played_at_ms FROM (                 SELECT ROW_NUMBER() OVER (ORDER BY played_at_ms ASC, id ASC) AS row_num, played_at_ms                 FROM selected                 WHERE counted = 1             ) WHERE row_num IN (10, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000)             ORDER BY row_num ASC",
-        );
-        let rows = thresh_query.build().fetch_all(&mut *conn).await?;
-        for r in rows {
-            thresholds.push(MilestoneThreshold {
-                count: r.get("row_num"),
-                reached_at_ms: r.get("played_at_ms"),
-            });
-        }
-    }
+    // Each threshold is the Nth counted listen in the same played_at_ms, id
+    // order the milestones list uses. One window-function pass numbers every
+    // counted listen once and keeps only the threshold rows; counts beyond
+    // the archive simply produce no row.
+    let mut thresh_query = consultation::selection_at(conn, &all_time_filters, false, now).await?;
+    thresh_query.push(
+        "SELECT row_num, played_at_ms FROM (SELECT played_at_ms, ROW_NUMBER() OVER (ORDER BY played_at_ms ASC, id ASC) AS row_num FROM selected WHERE counted = 1) WHERE row_num IN (10, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000) ORDER BY row_num ASC",
+    );
+    let thresholds: Vec<MilestoneThreshold> = thresh_query
+        .build()
+        .fetch_all(&mut *conn)
+        .await?
+        .iter()
+        .map(|r| MilestoneThreshold {
+            count: r.get("row_num"),
+            reached_at_ms: r.get("played_at_ms"),
+        })
+        .collect();
 
     let mut dates_query = consultation::selection_at(conn, &all_time_filters, false, now).await?;
     dates_query
@@ -787,6 +844,27 @@ pub async fn discovery_ratio_calc(
     filters: &Filters,
     now: i64,
 ) -> Result<DiscoveryRatio> {
+    // Over all time nothing is excluded, so every counted track's first play is
+    // inside the window and no track can count as a repeat. Narrowing filters
+    // (status, month, weekday, bucket, source) can still hide earlier plays.
+    let unscoped = filters.status.as_deref().is_none_or(|s| s == "all")
+        && filters.month.is_none()
+        && filters.weekday.is_none()
+        && filters.bucket.is_none()
+        && filters.source.is_none();
+    if unscoped && matches!(consultation::parse_period(filters)?, Period::All) {
+        let discoveries: i64 = sqlx::query_scalar(
+            "SELECT COUNT(DISTINCT track_id) FROM listens WHERE trashed_at_ms IS NULL AND counted = 1",
+        )
+        .fetch_one(&mut *conn)
+        .await?;
+        return Ok(DiscoveryRatio {
+            discoveries,
+            repeats: 0,
+            total: discoveries,
+            discovery_percent: if discoveries > 0 { 100.0 } else { 0.0 },
+        });
+    }
     let mut query = consultation::selection_at(conn, filters, false, now).await?;
     query.push(
         "SELECT \
@@ -1024,13 +1102,55 @@ pub async fn on_this_day(
     Ok(Json(result))
 }
 
+/// Placeholders for a bound `IN` list, so generated date lists stay parameterised.
+pub(crate) fn in_placeholders(len: usize) -> String {
+    vec!["?"; len].join(", ")
+}
+/// Exact `local_date` values for a month/day, from the earliest listen through
+/// `through_year`, skipping dates that cannot exist (February 29 in common years).
+/// Listing the dates keeps the lookup inside `listens_calendar_date`, which
+/// `substr(local_date, 6)` cannot use.
+pub(crate) async fn on_this_day_dates(
+    conn: &mut SqliteConnection,
+    month: u32,
+    day: u32,
+    through_year: i32,
+) -> Result<Vec<String>> {
+    let earliest: Option<String> =
+        sqlx::query_scalar("SELECT local_date FROM listens ORDER BY local_date ASC LIMIT 1")
+            .fetch_optional(&mut *conn)
+            .await?;
+    let mut dates = Vec::new();
+    let Some(first_year) = earliest
+        .as_deref()
+        .and_then(|date| date.get(..4))
+        .and_then(|year| year.parse::<i32>().ok())
+    else {
+        return Ok(dates);
+    };
+    for year in first_year..=through_year {
+        if let Some(date) = NaiveDate::from_ymd_opt(year, month, day) {
+            dates.push(date.to_string());
+        }
+    }
+    Ok(dates)
+}
 pub async fn on_this_day_at(conn: &mut SqliteConnection, now: i64) -> Result<OnThisDay> {
     let calendar = crate::calendar::current(conn).await?;
     let today = calendar_day(&calendar, now)?;
-    let current_year = today.year();
     let month_day = format!("{:02}-{:02}", today.month(), today.day());
+    let dates = on_this_day_dates(conn, today.month(), today.day(), today.year() - 1).await?;
+    if dates.is_empty() {
+        return Ok(OnThisDay {
+            month_day,
+            today: today.to_string(),
+            timezone: calendar.timezone,
+            years: Vec::new(),
+        });
+    }
+    let placeholders = in_placeholders(dates.len());
 
-    let year_rows = sqlx::query(
+    let mut year_query = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT CAST(substr(local_date, 1, 4) AS INTEGER) AS year,
                 local_date AS date,
                 COUNT(*) AS listens,
@@ -1040,15 +1160,14 @@ pub async fn on_this_day_at(conn: &mut SqliteConnection, now: i64) -> Result<OnT
          FROM listens
          WHERE trashed_at_ms IS NULL
            AND counted = 1
-           AND substr(local_date, 6) = ?
-           AND CAST(substr(local_date, 1, 4) AS INTEGER) < ?
+           AND local_date IN ({placeholders})
          GROUP BY year, local_date
-         ORDER BY year DESC",
-    )
-    .bind(&month_day)
-    .bind(current_year)
-    .fetch_all(&mut *conn)
-    .await?;
+         ORDER BY year DESC"
+    )));
+    for date in &dates {
+        year_query = year_query.bind(date);
+    }
+    let year_rows = year_query.fetch_all(&mut *conn).await?;
 
     let mut years = Vec::with_capacity(year_rows.len());
     let mut index_by_year = BTreeMap::<i32, usize>::new();
@@ -1077,8 +1196,7 @@ pub async fn on_this_day_at(conn: &mut SqliteConnection, now: i64) -> Result<OnT
                 FROM listens l
                 WHERE l.trashed_at_ms IS NULL
                   AND l.counted = 1
-                  AND substr(l.local_date, 6) = ?
-                  AND CAST(substr(l.local_date, 1, 4) AS INTEGER) < ?
+                  AND l.local_date IN ({placeholders})
                 GROUP BY year, l.track_id
             ), ranked AS (
                 SELECT dl.year,
@@ -1101,11 +1219,11 @@ pub async fn on_this_day_at(conn: &mut SqliteConnection, now: i64) -> Result<OnT
             ORDER BY year DESC, rn ASC",
             crate::library::METADATA
         );
-        let track_rows = sqlx::query(sqlx::AssertSqlSafe(tracks_sql))
-            .bind(&month_day)
-            .bind(current_year)
-            .fetch_all(&mut *conn)
-            .await?;
+        let mut track_query = sqlx::query(sqlx::AssertSqlSafe(tracks_sql));
+        for date in &dates {
+            track_query = track_query.bind(date);
+        }
+        let track_rows = track_query.fetch_all(&mut *conn).await?;
         for r in track_rows {
             let year: i32 = r.try_get("year")?;
             if let Some(&idx) = index_by_year.get(&year) {
@@ -1129,8 +1247,7 @@ pub async fn on_this_day_at(conn: &mut SqliteConnection, now: i64) -> Result<OnT
                 JOIN track_artists ta ON ta.track_id = l.track_id
                 WHERE l.trashed_at_ms IS NULL
                   AND l.counted = 1
-                  AND substr(l.local_date, 6) = ?
-                  AND CAST(substr(l.local_date, 1, 4) AS INTEGER) < ?
+                  AND l.local_date IN ({placeholders})
                 GROUP BY year, ta.artist_id
             ), ranked AS (
                 SELECT dal.year,
@@ -1151,11 +1268,11 @@ pub async fn on_this_day_at(conn: &mut SqliteConnection, now: i64) -> Result<OnT
             ORDER BY year DESC, rn ASC",
             crate::library::METADATA
         );
-        let artist_rows = sqlx::query(sqlx::AssertSqlSafe(artists_sql))
-            .bind(&month_day)
-            .bind(current_year)
-            .fetch_all(&mut *conn)
-            .await?;
+        let mut artist_query = sqlx::query(sqlx::AssertSqlSafe(artists_sql));
+        for date in &dates {
+            artist_query = artist_query.bind(date);
+        }
+        let artist_rows = artist_query.fetch_all(&mut *conn).await?;
         for r in artist_rows {
             let year: i32 = r.try_get("year")?;
             if let Some(&idx) = index_by_year.get(&year) {
@@ -1199,8 +1316,46 @@ pub async fn top_rated(
 }
 
 pub async fn top_rated_in(conn: &mut SqliteConnection) -> Result<TopRated> {
-    let artists_sql = format!(
-        "{}
+    let rated: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM local_corrections WHERE field = 'rating' AND json_extract(value_json, '$') IS NOT NULL",
+    )
+    .fetch_one(&mut *conn)
+    .await?;
+    if rated == 0 {
+        return Ok(TopRated {
+            artists: Vec::new(),
+            albums: Vec::new(),
+            tracks: Vec::new(),
+        });
+    }
+
+    // Each query starts from the rated corrections and resolves catalog metadata
+    // only for those entity IDs, instead of materialising the full archive CTEs.
+    let artists_sql = "
+        WITH rated AS (
+            SELECT entity_id AS id, CAST(json_extract(value_json, '$') AS REAL) AS rating
+            FROM local_corrections
+            WHERE entity_kind = 'artist'
+              AND field = 'rating'
+              AND json_extract(value_json, '$') IS NOT NULL
+        ), artists AS (
+            SELECT r.id, r.rating,
+                   COALESCE((SELECT json_extract(value_json, '$') FROM local_corrections WHERE entity_kind = 'artist' AND entity_id = r.id AND field = 'name'), a.name) AS name
+            FROM rated r
+            JOIN name_groups g ON g.id = r.id AND g.kind = 'artists'
+            JOIN main.artists a ON a.id = g.representative_id
+            WHERE EXISTS(SELECT 1 FROM name_group_members m WHERE m.group_id = g.id)
+        ), track_artists AS (
+            SELECT m.group_id AS artist_id, ta.track_id
+            FROM main.track_artists ta
+            JOIN name_group_members m ON m.kind = 'artists' AND m.entity_id = ta.artist_id
+            WHERE m.group_id IN (SELECT id FROM rated)
+        ), tracks AS (
+            SELECT t.id,
+                   COALESCE((SELECT json_extract(value_json, '$') FROM local_corrections WHERE entity_kind = 'track' AND entity_id = t.id AND field = 'name'), t.title) AS title
+            FROM main.tracks t
+            WHERE t.id IN (SELECT track_id FROM track_artists)
+        )
         SELECT ar.id,
                ar.name,
                CASE
@@ -1209,7 +1364,7 @@ pub async fn top_rated_in(conn: &mut SqliteConnection) -> Result<TopRated> {
                    ELSE CAST(COUNT(DISTINCT t.id) AS TEXT) || ' tracks'
                END AS subtitle,
                '/api/v1/artwork/artists/' || ar.id AS cover_url,
-               CAST(json_extract(lc.value_json, '$') AS REAL) AS rating,
+               ar.rating AS rating,
                COALESCE((
                    SELECT COUNT(*)
                    FROM listens l
@@ -1218,24 +1373,49 @@ pub async fn top_rated_in(conn: &mut SqliteConnection) -> Result<TopRated> {
                      AND l.trashed_at_ms IS NULL
                      AND l.counted = 1
                ), 0) AS plays
-        FROM local_corrections lc
-        JOIN artists ar ON ar.id = lc.entity_id
+        FROM artists ar
         LEFT JOIN track_artists ta ON ta.artist_id = ar.id
         LEFT JOIN tracks t ON t.id = ta.track_id
-        WHERE lc.entity_kind = 'artist'
-          AND lc.field = 'rating'
-          AND json_extract(lc.value_json, '$') IS NOT NULL
-        GROUP BY ar.id
+        GROUP BY ar.id, ar.name, ar.rating
         ORDER BY rating DESC, plays DESC, ar.name COLLATE NOCASE ASC, ar.id ASC
-        LIMIT 25",
-        crate::library::METADATA
-    );
-    let artists: Vec<TopRatedItem> = sqlx::query_as(sqlx::AssertSqlSafe(artists_sql))
-        .fetch_all(&mut *conn)
-        .await?;
+        LIMIT 25";
+    let artists: Vec<TopRatedItem> = sqlx::query_as(artists_sql).fetch_all(&mut *conn).await?;
 
-    let albums_sql = format!(
-        "{}
+    let albums_sql = "
+        WITH rated AS (
+            SELECT entity_id AS id, CAST(json_extract(value_json, '$') AS REAL) AS rating
+            FROM local_corrections
+            WHERE entity_kind = 'album'
+              AND field = 'rating'
+              AND json_extract(value_json, '$') IS NOT NULL
+        ), albums AS (
+            SELECT r.id, r.rating,
+                   COALESCE((SELECT json_extract(value_json, '$') FROM local_corrections WHERE entity_kind = 'album' AND entity_id = r.id AND field = 'name'), a.name) AS name,
+                   '/api/v1/artwork/albums/' || r.id AS cover_url
+            FROM rated r
+            JOIN name_groups g ON g.id = r.id AND g.kind = 'albums'
+            JOIN main.albums a ON a.id = g.representative_id
+            WHERE EXISTS(SELECT 1 FROM name_group_members m WHERE m.group_id = g.id)
+        ), tracks AS (
+            SELECT t.id, COALESCE(m.group_id, t.album_id) AS album_id
+            FROM main.tracks t
+            LEFT JOIN name_group_members m ON m.kind = 'albums' AND m.entity_id = t.album_id
+            WHERE COALESCE(m.group_id, t.album_id) IN (SELECT id FROM rated)
+        ), track_artists AS (
+            SELECT ta.track_id, m.group_id AS artist_id, MIN(ta.ordinal) AS ordinal
+            FROM main.track_artists ta
+            JOIN name_group_members m ON m.kind = 'artists' AND m.entity_id = ta.artist_id
+            WHERE ta.track_id IN (SELECT id FROM tracks)
+            GROUP BY ta.track_id, m.group_id
+        ), artists AS (
+            SELECT g.id,
+                   COALESCE((SELECT json_extract(value_json, '$') FROM local_corrections WHERE entity_kind = 'artist' AND entity_id = g.id AND field = 'name'), a.name) AS name
+            FROM name_groups g
+            JOIN main.artists a ON a.id = g.representative_id
+            WHERE g.kind = 'artists'
+              AND EXISTS(SELECT 1 FROM name_group_members m WHERE m.group_id = g.id)
+              AND g.id IN (SELECT artist_id FROM track_artists)
+        )
         SELECT al.id,
                al.name,
                (
@@ -1252,7 +1432,7 @@ pub async fn top_rated_in(conn: &mut SqliteConnection) -> Result<TopRated> {
                    )
                ) AS subtitle,
                al.cover_url,
-               CAST(json_extract(lc.value_json, '$') AS REAL) AS rating,
+               al.rating AS rating,
                COALESCE((
                    SELECT COUNT(*)
                    FROM listens l
@@ -1261,21 +1441,49 @@ pub async fn top_rated_in(conn: &mut SqliteConnection) -> Result<TopRated> {
                      AND l.trashed_at_ms IS NULL
                      AND l.counted = 1
                ), 0) AS plays
-        FROM local_corrections lc
-        JOIN albums al ON al.id = lc.entity_id
-        WHERE lc.entity_kind = 'album'
-          AND lc.field = 'rating'
-          AND json_extract(lc.value_json, '$') IS NOT NULL
+        FROM albums al
         ORDER BY rating DESC, plays DESC, al.name COLLATE NOCASE ASC, al.id ASC
-        LIMIT 25",
-        crate::library::METADATA
-    );
-    let albums: Vec<TopRatedItem> = sqlx::query_as(sqlx::AssertSqlSafe(albums_sql))
-        .fetch_all(&mut *conn)
-        .await?;
+        LIMIT 25";
+    let albums: Vec<TopRatedItem> = sqlx::query_as(albums_sql).fetch_all(&mut *conn).await?;
 
-    let tracks_sql = format!(
-        "{}
+    let tracks_sql = "
+        WITH rated AS (
+            SELECT entity_id AS id, CAST(json_extract(value_json, '$') AS REAL) AS rating
+            FROM local_corrections
+            WHERE entity_kind = 'track'
+              AND field = 'rating'
+              AND json_extract(value_json, '$') IS NOT NULL
+        ), tracks AS (
+            SELECT r.id, r.rating,
+                   COALESCE((SELECT json_extract(value_json, '$') FROM local_corrections WHERE entity_kind = 'track' AND entity_id = r.id AND field = 'name'), t.title) AS title,
+                   COALESCE(m.group_id, t.album_id) AS album_id
+            FROM rated r
+            JOIN main.tracks t ON t.id = r.id
+            LEFT JOIN name_group_members m ON m.kind = 'albums' AND m.entity_id = t.album_id
+        ), track_artists AS (
+            SELECT ta.track_id, m.group_id AS artist_id, MIN(ta.ordinal) AS ordinal
+            FROM main.track_artists ta
+            JOIN name_group_members m ON m.kind = 'artists' AND m.entity_id = ta.artist_id
+            WHERE ta.track_id IN (SELECT id FROM rated)
+            GROUP BY ta.track_id, m.group_id
+        ), artists AS (
+            SELECT g.id,
+                   COALESCE((SELECT json_extract(value_json, '$') FROM local_corrections WHERE entity_kind = 'artist' AND entity_id = g.id AND field = 'name'), a.name) AS name
+            FROM name_groups g
+            JOIN main.artists a ON a.id = g.representative_id
+            WHERE g.kind = 'artists'
+              AND EXISTS(SELECT 1 FROM name_group_members m WHERE m.group_id = g.id)
+              AND g.id IN (SELECT artist_id FROM track_artists)
+        ), albums AS (
+            SELECT g.id,
+                   COALESCE((SELECT json_extract(value_json, '$') FROM local_corrections WHERE entity_kind = 'album' AND entity_id = g.id AND field = 'name'), a.name) AS name,
+                   '/api/v1/artwork/albums/' || g.id AS cover_url
+            FROM name_groups g
+            JOIN main.albums a ON a.id = g.representative_id
+            WHERE g.kind = 'albums'
+              AND EXISTS(SELECT 1 FROM name_group_members m WHERE m.group_id = g.id)
+              AND g.id IN (SELECT album_id FROM tracks)
+        )
         SELECT t.id,
                t.title AS name,
                NULLIF(
@@ -1292,7 +1500,7 @@ pub async fn top_rated_in(conn: &mut SqliteConnection) -> Result<TopRated> {
                    ''
                ) AS subtitle,
                al.cover_url,
-               CAST(json_extract(lc.value_json, '$') AS REAL) AS rating,
+               t.rating AS rating,
                COALESCE((
                    SELECT COUNT(*)
                    FROM listens l
@@ -1300,19 +1508,11 @@ pub async fn top_rated_in(conn: &mut SqliteConnection) -> Result<TopRated> {
                      AND l.trashed_at_ms IS NULL
                      AND l.counted = 1
                ), 0) AS plays
-        FROM local_corrections lc
-        JOIN tracks t ON t.id = lc.entity_id
+        FROM tracks t
         LEFT JOIN albums al ON al.id = t.album_id
-        WHERE lc.entity_kind = 'track'
-          AND lc.field = 'rating'
-          AND json_extract(lc.value_json, '$') IS NOT NULL
         ORDER BY rating DESC, plays DESC, t.title COLLATE NOCASE ASC, t.id ASC
-        LIMIT 25",
-        crate::library::METADATA
-    );
-    let tracks: Vec<TopRatedItem> = sqlx::query_as(sqlx::AssertSqlSafe(tracks_sql))
-        .fetch_all(&mut *conn)
-        .await?;
+        LIMIT 25";
+    let tracks: Vec<TopRatedItem> = sqlx::query_as(tracks_sql).fetch_all(&mut *conn).await?;
 
     Ok(TopRated {
         artists,
