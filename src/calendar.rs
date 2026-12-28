@@ -399,17 +399,6 @@ impl Storage {
             .fetch_optional(&mut *tx).await?.ok_or_else(||AppError::Conflict("Archive is in maintenance.".into()))?;
         sqlx::query("UPDATE listens SET calendar_id=?,local_date=s.local_date,week_date=s.week_date,revision=? FROM calendar_staging s WHERE s.job_id=? AND s.listen_id=listens.id")
             .bind(id).bind(revision).bind(&lease.id).execute(&mut *tx).await?;
-        sqlx::query(
-            "INSERT INTO changes(revision,listen_id,operation)
-             SELECT ?,s.listen_id,CASE WHEN l.trashed_at_ms IS NULL THEN 'upsert' ELSE 'remove' END
-             FROM calendar_staging s
-             JOIN listens l ON l.id=s.listen_id
-             WHERE s.job_id=?",
-        )
-        .bind(revision)
-        .bind(&lease.id)
-        .execute(&mut *tx)
-        .await?;
         db::prune_revision_log(&mut tx, revision).await?;
         db::set_setting(&mut tx, "calendar_id", id).await?;
         sqlx::query("INSERT INTO settings(key,value) VALUES('preferences_version','1') ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1").execute(&mut *tx).await?;

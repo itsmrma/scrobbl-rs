@@ -911,6 +911,79 @@ async fn library_search_groups_editions_and_orders_by_counted_listens() {
 }
 
 #[tokio::test]
+async fn album_search_and_choices_share_grouped_identities_and_corrected_subtitles() {
+    let (_dir, state, token) = setup().await;
+    let mut rows = Vec::new();
+    for (index, album_id) in [(1, "album-a"), (2, "album-b")] {
+        let mut row = event(
+            index,
+            at("2025-01-01T12:00:00Z") + index as i64 * 300000,
+            Some(180000),
+            DurationKind::Actual,
+            &[("a", "Shared Artist")],
+        );
+        row.track.album_id = Some(format!("spotify:album:{album_id}"));
+        row.track.album = Some("Shared Album".into());
+        row.track.title = format!("Shared Track {index}");
+        rows.push(row);
+    }
+    let mut corrected = event(
+        3,
+        at("2025-01-01T12:00:00Z"),
+        Some(180000),
+        DurationKind::Actual,
+        &[("a", "Shared Artist")],
+    );
+    corrected.track.album_id = Some("spotify:album:corrected".into());
+    corrected.track.album = Some("Corrected Album".into());
+    corrected.track.title = "Original title".into();
+    rows.push(corrected);
+    save(&state.storage, &rows).await;
+
+    let found = json_get(
+        &state,
+        &token,
+        "/api/v1/consultation/search/albums?q=Shared",
+    )
+    .await;
+    assert_eq!(found.as_array().unwrap().len(), 1);
+    assert_eq!(found[0]["name"], "Shared Album");
+    assert_eq!(found[0]["plays"], 2);
+    assert_eq!(found[0]["subtitle"], "Shared Artist");
+    assert_eq!(found[0]["editions"].as_array().unwrap().len(), 1);
+    let choices = json_get(
+        &state,
+        &token,
+        "/api/v1/consultation/choices/albums?q=Shared",
+    )
+    .await;
+    assert_eq!(choices.as_array().unwrap().len(), 1);
+    assert_eq!(choices[0]["id"], found[0]["id"]);
+    assert_eq!(choices[0]["name"], found[0]["name"]);
+    assert_eq!(choices[0]["subtitle"], "2 tracks");
+
+    let track: String =
+        sqlx::query_scalar("SELECT id FROM main.tracks WHERE title='Original title'")
+            .fetch_one(&state.read_db)
+            .await
+            .unwrap();
+    sqlx::query("INSERT INTO local_corrections(entity_kind,entity_id,field,value_json) VALUES('track',?,'name','\"Corrected title\"')")
+        .bind(track)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    let corrected = json_get(
+        &state,
+        &token,
+        "/api/v1/consultation/choices/albums?q=Corrected",
+    )
+    .await;
+    assert_eq!(corrected.as_array().unwrap().len(), 1);
+    assert_eq!(corrected[0]["subtitle"], "Corrected title");
+    state.storage.close().await;
+}
+
+#[tokio::test]
 async fn library_search_is_bounded_and_validates_categories_and_queries() {
     let (_dir, state, token) = setup().await;
     let events: Vec<_> = (0..55)

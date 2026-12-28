@@ -293,7 +293,6 @@ async fn wipe(state: &AppState) -> Result<()> {
         "DELETE FROM job_identity_counts",
         "DELETE FROM source_files",
         "DELETE FROM listenbrainz_pages",
-        "DELETE FROM changes",
     ] {
         sqlx::query(sql).execute(&mut *tx).await?;
     }
