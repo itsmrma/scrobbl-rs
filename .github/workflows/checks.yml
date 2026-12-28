@@ -169,9 +169,9 @@ jobs:
       - name: Install Rust build tools
         run: |
           apt_opts="-o Acquire::ForceIPv4=true -o Acquire::http::Pipeline-Depth=0 -o Acquire::Retries=3 -o Acquire::http::Timeout=15"
-          apt-get $apt_opts update && apt-get $apt_opts install --no-install-recommends -y build-essential || {
+          apt-get $apt_opts update && apt-get $apt_opts install --no-install-recommends -y build-essential python3 || {
             sed -i 's/azure\.archive\.ubuntu\.com/archive\.ubuntu\.com/g' /etc/apt/sources.list /etc/apt/sources.list.d/* 2>/dev/null || true
-            apt-get $apt_opts update && apt-get $apt_opts install --no-install-recommends -y build-essential
+            apt-get $apt_opts update && apt-get $apt_opts install --no-install-recommends -y build-essential python3
           }
       - run: cargo build --locked --bin scrobbl-rs 2>&1 | tee ci-logs/server-build.log
       - run: HOME=/root npm run test:e2e -- --browser="$BROWSER" 2>&1 | tee ci-logs/browser.log
