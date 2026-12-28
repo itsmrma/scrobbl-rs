@@ -255,10 +255,12 @@ function Shell({
       void poll().then(schedule);
     };
     document.addEventListener("visibilitychange", wake);
+    window.addEventListener("activities-wake", wake);
     return () => {
       alive.current = false;
       if (timer !== undefined) clearTimeout(timer);
       document.removeEventListener("visibilitychange", wake);
+      window.removeEventListener("activities-wake", wake);
     };
   }, []);
 
