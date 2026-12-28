@@ -21,6 +21,7 @@ pub struct Storage {
     pub writer: SqlitePool,
     pub readers: SqlitePool,
     pub private: SqlitePool,
+    pub private_readers: SqlitePool,
     pub directory: PathBuf,
     lock: Arc<Mutex<Option<File>>>,
     pub(crate) snapshots: Arc<tokio::sync::Mutex<()>>,
@@ -234,6 +235,25 @@ pub async fn open(directory: &Path) -> anyhow::Result<Storage> {
             return Err(error);
         }
     };
+    // Session verification is a read-only private/auth.db lookup on every
+    // request. A small read-only pool keeps parallel browser requests from
+    // serializing behind the single private writer connection.
+    let private_readers = match reader_pool(
+        options_for_private(&private_path)
+            .read_only(true)
+            .pragma("query_only", "ON"),
+        4,
+    )
+    .await
+    {
+        Ok(pool) => pool,
+        Err(error) => {
+            writer.close().await;
+            private.close().await;
+            readers.close().await;
+            return Err(error);
+        }
+    };
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -250,6 +270,7 @@ pub async fn open(directory: &Path) -> anyhow::Result<Storage> {
         writer,
         readers,
         private,
+        private_readers,
         directory,
         lock: Arc::new(Mutex::new(Some(lock_file))),
         snapshots: Default::default(),
@@ -470,6 +491,7 @@ impl Storage {
     /// Call only after requests and workers have drained. Releasing clones cannot unlock early.
     pub async fn close(&self) {
         self.readers.close().await;
+        self.private_readers.close().await;
         self.writer.close().await;
         self.private.close().await;
         self.lock.lock().expect("instance lock poisoned").take();

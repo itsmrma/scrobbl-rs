@@ -431,7 +431,11 @@ pub async fn application(State(state): State<AppState>, headers: HeaderMap) -> R
     .fetch_one(&state.read_db)
     .await?;
     let listens_bytes = archive_bytes.saturating_sub(artwork_bytes);
-    let backups_bytes = directory_size(&state.storage.directory.join("backups"));
+    // Recursive filesystem traversal; keep it off the Tokio worker threads.
+    let backups_dir = state.storage.directory.join("backups");
+    let backups_bytes = tokio::task::spawn_blocking(move || directory_size(&backups_dir))
+        .await
+        .map_err(|_| AppError::Internal)?;
     let total_storage_bytes = u64::try_from(archive_bytes)
         .unwrap_or(0)
         .saturating_add(backups_bytes);
