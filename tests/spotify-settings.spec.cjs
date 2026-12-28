@@ -133,7 +133,7 @@ test("Spotify intervals save on the server, survive reload and are shared; API k
   ).toHaveValue("90");
   await otherPage.getByLabel("Now playing interval (seconds)").fill("35");
   await saveIntervals(otherPage);
-  await expect(now).toHaveValue("35", { timeout: 10000 });
+  await expect(now).toHaveValue("35", { timeout: 35000 });
   await other.close();
 
   await collection.fill("60");

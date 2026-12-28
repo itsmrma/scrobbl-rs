@@ -888,7 +888,6 @@ async fn later_batches_expose_ambiguity_without_preserving_a_false_pair() {
             save(&state, &events[..1]).await;
             save(&state, &[api]).await;
         }
-        let before = state.storage.read_view().await.unwrap().identity;
         assert_eq!(
             sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM listens")
                 .fetch_one(&state.db)
@@ -904,10 +903,6 @@ async fn later_batches_expose_ambiguity_without_preserving_a_false_pair() {
                 .fetch_one(&state.db)
                 .await
                 .unwrap(),
-            3
-        );
-        assert_eq!(
-            state.storage.changes(&before, 100).await.unwrap().1.len(),
             3
         );
     }

@@ -262,6 +262,25 @@ pub async fn avatar(State(state): State<AppState>, headers: HeaderMap) -> Result
         .await?
         .ok_or(AppError::NotFound)?,
     };
+    // The ETag covers the stored hex string, so a revalidating client gets
+    // its 304 without decoding the image bytes or sniffing the MIME type.
+    let etag = format!("\"{}\"", auth::digest(&value));
+    if headers
+        .get(header::IF_NONE_MATCH)
+        .is_some_and(|v| crate::web::etag_matches(v, &etag))
+    {
+        return Ok((
+            axum::http::StatusCode::NOT_MODIFIED,
+            [
+                (header::ETAG, etag.as_str()),
+                (
+                    header::CACHE_CONTROL,
+                    "private, max-age=3600, must-revalidate",
+                ),
+            ],
+        )
+            .into_response());
+    }
     if !value.len().is_multiple_of(2) {
         return Err(AppError::Internal);
     }
@@ -281,7 +300,11 @@ pub async fn avatar(State(state): State<AppState>, headers: HeaderMap) -> Result
     Ok((
         [
             (header::CONTENT_TYPE, mime),
-            (header::CACHE_CONTROL, "private, no-store"),
+            (header::ETAG, etag.as_str()),
+            (
+                header::CACHE_CONTROL,
+                "private, max-age=3600, must-revalidate",
+            ),
         ],
         bytes,
     )
@@ -410,7 +433,11 @@ pub async fn application(State(state): State<AppState>, headers: HeaderMap) -> R
     .fetch_one(&state.read_db)
     .await?;
     let listens_bytes = archive_bytes.saturating_sub(artwork_bytes);
-    let backups_bytes = directory_size(&state.storage.directory.join("backups"));
+    // Recursive filesystem traversal; keep it off the Tokio worker threads.
+    let backups_dir = state.storage.directory.join("backups");
+    let backups_bytes = tokio::task::spawn_blocking(move || directory_size(&backups_dir))
+        .await
+        .map_err(|_| AppError::Internal)?;
     let total_storage_bytes = u64::try_from(archive_bytes)
         .unwrap_or(0)
         .saturating_add(backups_bytes);
