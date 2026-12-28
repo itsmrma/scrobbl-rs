@@ -906,21 +906,36 @@ pub async fn on_this_day(state: &AppState, month: Option<u32>, day: Option<u32>)
             if NaiveDate::from_ymd_opt(2024, m, d).is_none() {
                 return Err(AppError::BadRequest("Invalid calendar month/day.".into()));
             }
-            let suffix = format!("-{m:02}-{d:02}");
             let prefs = preferences::read(&mut view.transaction).await?;
-            let years: Vec<(i32, String, i64, i64, i64, i64)> = sqlx::query_as(
-                "SELECT CAST(substr(local_date,1,4) AS INTEGER) AS y, local_date, \
-                        COUNT(*), \
-                        COALESCE(SUM(CASE WHEN duration_kind='actual' THEN listened_ms ELSE 0 END), 0), \
-                        COALESCE(SUM(CASE WHEN duration_kind='estimated' THEN listened_ms ELSE 0 END), 0), \
-                        COALESCE(SUM(CASE WHEN duration_kind='unknown' THEN 1 ELSE 0 END), 0) \
-                 FROM listens \
-                 WHERE trashed_at_ms IS NULL AND counted=1 AND substr(local_date,5,6)=? \
-                 GROUP BY local_date ORDER BY y DESC",
-            )
-            .bind(&suffix)
-            .fetch_all(&mut *view.transaction)
-            .await?;
+            let calendar = crate::calendar::current(&mut view.transaction).await?;
+            let (today, _) = calendar.dates(now)?;
+            let through_year = today
+                .get(..4)
+                .and_then(|year| year.parse::<i32>().ok())
+                .ok_or(AppError::Internal)?;
+            let dates =
+                browse::on_this_day_dates(&mut view.transaction, m, d, through_year).await?;
+            let years: Vec<(i32, String, i64, i64, i64, i64)> = if dates.is_empty() {
+                Vec::new()
+            } else {
+                let mut query = sqlx::query_as::<_, (i32, String, i64, i64, i64, i64)>(
+                    sqlx::AssertSqlSafe(format!(
+                        "SELECT CAST(substr(local_date,1,4) AS INTEGER) AS y, local_date, \
+                         COUNT(*), \
+                         COALESCE(SUM(CASE WHEN duration_kind='actual' THEN listened_ms ELSE 0 END), 0), \
+                         COALESCE(SUM(CASE WHEN duration_kind='estimated' THEN listened_ms ELSE 0 END), 0), \
+                         COALESCE(SUM(CASE WHEN duration_kind='unknown' THEN 1 ELSE 0 END), 0) \
+                         FROM listens \
+                         WHERE trashed_at_ms IS NULL AND counted=1 AND local_date IN ({}) \
+                         GROUP BY local_date ORDER BY y DESC",
+                        browse::in_placeholders(dates.len())
+                    )),
+                );
+                for date in &dates {
+                    query = query.bind(date);
+                }
+                query.fetch_all(&mut *view.transaction).await?
+            };
             let mut year_entries = Vec::with_capacity(years.len());
             for (year, date, listens, actual_ms, estimated_ms, unknown_durations) in years {
                 let f = Filters {
