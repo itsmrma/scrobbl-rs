@@ -149,32 +149,6 @@ const UNAVAILABLE_CTE: &str = r#", unavailable AS (
         g.kind AS kind,
         g.id AS id,
         CASE WHEN g.kind = 'artists' THEN ar.name ELSE al.name END AS name,
-        CASE
-            WHEN g.kind = 'artists' THEN (
-                SELECT
-                    CAST(COUNT(DISTINCT t.album_id) AS TEXT) ||
-                    CASE WHEN COUNT(DISTINCT t.album_id) = 1 THEN ' album · ' ELSE ' albums · ' END ||
-                    CAST(COUNT(DISTINCT t.id) AS TEXT) ||
-                    CASE WHEN COUNT(DISTINCT t.id) = 1 THEN ' track' ELSE ' tracks' END
-                FROM track_artists ta
-                JOIN tracks t ON t.id = ta.track_id
-                JOIN listens l ON l.track_id = t.id AND l.trashed_at_ms IS NULL
-                WHERE ta.artist_id = g.id
-            )
-            ELSE NULLIF((
-                SELECT group_concat(name, ', ')
-                FROM (
-                    SELECT a.name
-                    FROM artists a
-                    JOIN track_artists ta ON ta.artist_id = a.id
-                    JOIN tracks at ON at.id = ta.track_id
-                    WHERE at.album_id = g.id
-                    GROUP BY a.id
-                    HAVING MIN(ta.ordinal) = 0
-                    ORDER BY COUNT(*) DESC, a.name COLLATE NOCASE
-                )
-            ), '')
-        END AS subtitle,
         COALESCE(
             (SELECT m.expires_at_ms - ? FROM artwork_misses m WHERE m.kind = g.kind AND m.entity_id = g.id AND m.expires_at_ms > ?),
             (SELECT MAX(j.updated_at_ms) FROM job_members jm JOIN jobs j ON j.id = jm.job_id WHERE j.kind = 'artwork' AND jm.kind = g.kind AND jm.member = g.kind || ':' || g.id AND jm.skipped = 1)
@@ -276,8 +250,46 @@ pub async fn unavailable(
         .fetch_one(&state.read_db)
         .await?;
 
+    // Page first, hydrate second: the subtitle aggregates run only for the
+    // returned rows, and every job_members lookup keeps its explicit
+    // skipped = 1 predicate so the partial job_members index can serve it.
     let items_sql = format!(
-        "{}{UNAVAILABLE_CTE} SELECT kind, id, name, subtitle, last_checked_at_ms FROM unavailable WHERE (? IS NULL OR kind = ?) ORDER BY COALESCE(last_checked_at_ms, 0) DESC, name COLLATE NOCASE, kind, id LIMIT ? OFFSET ?",
+        "{}{UNAVAILABLE_CTE}, unavailable_page AS (
+            SELECT kind, id, name, last_checked_at_ms FROM unavailable
+            WHERE (? IS NULL OR kind = ?)
+            ORDER BY COALESCE(last_checked_at_ms, 0) DESC, name COLLATE NOCASE, kind, id
+            LIMIT ? OFFSET ?
+        )
+        SELECT p.kind, p.id, p.name,
+            CASE
+                WHEN p.kind = 'artists' THEN (
+                    SELECT
+                        CAST(COUNT(DISTINCT t.album_id) AS TEXT) ||
+                        CASE WHEN COUNT(DISTINCT t.album_id) = 1 THEN ' album · ' ELSE ' albums · ' END ||
+                        CAST(COUNT(DISTINCT t.id) AS TEXT) ||
+                        CASE WHEN COUNT(DISTINCT t.id) = 1 THEN ' track' ELSE ' tracks' END
+                    FROM track_artists ta
+                    JOIN tracks t ON t.id = ta.track_id
+                    JOIN listens l ON l.track_id = t.id AND l.trashed_at_ms IS NULL
+                    WHERE ta.artist_id = p.id
+                )
+                ELSE NULLIF((
+                    SELECT group_concat(name, ', ')
+                    FROM (
+                        SELECT a.name
+                        FROM artists a
+                        JOIN track_artists ta ON ta.artist_id = a.id
+                        JOIN tracks at ON at.id = ta.track_id
+                        WHERE at.album_id = p.id
+                        GROUP BY a.id
+                        HAVING MIN(ta.ordinal) = 0
+                        ORDER BY COUNT(*) DESC, a.name COLLATE NOCASE
+                    )
+                ), '')
+            END AS subtitle,
+            p.last_checked_at_ms
+        FROM unavailable_page p
+        ORDER BY COALESCE(p.last_checked_at_ms, 0) DESC, p.name COLLATE NOCASE, p.kind, p.id",
         crate::library::METADATA
     );
     let rows = sqlx::query(sqlx::AssertSqlSafe(items_sql))
@@ -457,7 +469,6 @@ async fn save(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    state.clear_consultation_cache().await;
     Ok(ArtworkFetch::Saved)
 }
 

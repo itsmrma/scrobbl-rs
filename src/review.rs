@@ -33,20 +33,21 @@ pub(crate) async fn trash_in(conn: &mut sqlx::SqliteConnection, page: &Page) -> 
         sqlx::query_scalar("SELECT COUNT(*) FROM listens WHERE trashed_at_ms IS NOT NULL")
             .fetch_one(&mut *conn)
             .await?;
+    // The page rides the listens_trash partial index first; track, album,
+    // artist and decision metadata is hydrated only for those rows.
     let mut query = sqlx::QueryBuilder::new(format!(
-        "{}, selected AS (SELECT l.*,t.title,t.album_id,t.spotify_url,a.name AS album,a.cover_url,
+        "{}, trash_page AS (SELECT id FROM listens WHERE trashed_at_ms IS NOT NULL ORDER BY trashed_at_ms DESC, id DESC LIMIT 50 OFFSET ",
+        crate::library::METADATA
+    ));
+    query
+        .push_bind(i64::from(page.page) * 50)
+        .push("), selected AS (SELECT l.*,t.title,t.album_id,t.spotify_url,a.name AS album,a.cover_url,
         (SELECT d.id FROM identity_decisions d JOIN json_each(d.evidence_json,'$.before') b
         WHERE d.kind='listen_review' AND json_extract(b.value,'$.id')=l.id
         AND COALESCE(json_extract(d.evidence_json,'$.at_ms'),d.created_at_ms)=l.trashed_at_ms
         AND NOT EXISTS(SELECT 1 FROM identity_decisions u WHERE u.kind='listen_review_undo' AND u.to_id=d.id)
         ORDER BY d.created_at_ms DESC,d.id DESC LIMIT 1) AS decision_id
-        FROM listens l JOIN tracks t ON t.id=l.track_id LEFT JOIN albums a ON a.id=t.album_id
-        WHERE l.trashed_at_ms IS NOT NULL ORDER BY l.trashed_at_ms DESC,l.id DESC LIMIT 50 OFFSET ",
-        crate::library::METADATA
-    ));
-    query
-        .push_bind(i64::from(page.page) * 50)
-        .push(") ")
+        FROM trash_page p JOIN listens l ON l.id=p.id JOIN tracks t ON t.id=l.track_id LEFT JOIN albums a ON a.id=t.album_id) ")
         .push(crate::web::LISTEN_COLUMNS)
         .push(" ORDER BY s.trashed_at_ms DESC,s.id DESC");
     let rows = query.build().fetch_all(&mut *conn).await?;

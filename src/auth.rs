@@ -103,7 +103,7 @@ pub async fn session(state: &AppState, headers: &HeaderMap) -> Result<Session> {
             sqlx::query("SELECT csrf FROM sessions WHERE digest = ? AND expires_at_ms > ?")
                 .bind(&digest)
                 .bind(now)
-                .fetch_optional(&state.private_db)
+                .fetch_optional(&state.private_read_db)
                 .await?
         {
             return Ok(Session {
@@ -164,12 +164,12 @@ pub async fn status(
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>> {
     let setup_required = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM owner")
-        .fetch_one(&state.private_db)
+        .fetch_one(&state.private_read_db)
         .await?
         == 0;
     let username: Option<String> =
         sqlx::query_scalar("SELECT value FROM settings WHERE key='owner_username'")
-            .fetch_optional(&state.private_db)
+            .fetch_optional(&state.private_read_db)
             .await?;
     match session(&state, &headers).await {
         Ok(s) => Ok(Json(
