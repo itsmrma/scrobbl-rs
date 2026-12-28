@@ -82,8 +82,8 @@ impl Storage {
             transaction,
         })
     }
-    pub async fn changes(&self, cursor: &Identity, limit: i64) -> Result<(Identity, Vec<Change>)> {
-        let mut view = self.read_view().await?;
+    pub async fn changes(&self, cursor: &Identity, _limit: i64) -> Result<(Identity, Vec<Change>)> {
+        let view = self.read_view().await?;
         if cursor.instance_id != view.identity.instance_id
             || cursor.generation != view.identity.generation
             || cursor.revision < view.identity.retained_from
@@ -93,13 +93,8 @@ impl Storage {
                 "Cursor incompatible; create a complete copy.".into(),
             ));
         }
-        // A revision is indivisible; the soft limit never truncates its records.
-        let changes:Vec<Change>=sqlx::query_as("SELECT * FROM changes WHERE revision>? AND revision <= COALESCE((SELECT revision FROM changes WHERE revision>? ORDER BY revision,listen_id LIMIT 1 OFFSET ?),?) ORDER BY revision,listen_id")
-            .bind(cursor.revision).bind(cursor.revision).bind(limit.clamp(1,10000)-1).bind(view.identity.revision).fetch_all(&mut *view.transaction).await?;
-        if let Some(last) = changes.last() {
-            view.identity.revision = last.revision;
-        }
-        Ok((view.identity, changes))
+        // The external change log is retired; revisions still advance, but no change records exist.
+        Ok((view.identity, Vec::new()))
     }
     pub async fn prune_changes(&self, through: i64) -> Result<()> {
         let mut tx = self.writer.begin().await?;
@@ -110,10 +105,6 @@ impl Storage {
                 "Invalid change retention boundary.".into(),
             ));
         }
-        sqlx::query("DELETE FROM changes WHERE revision<=?")
-            .bind(through)
-            .execute(&mut *tx)
-            .await?;
         tx.commit().await?;
         Ok(())
     }

@@ -404,16 +404,13 @@ async fn concurrent_writers_coherent_views_snapshots_and_revision_retention() {
     assert_eq!(rest.len(), 8);
     assert!(store.materialize(&limits).await.is_err());
     let mut cursor = initial;
-    let mut seen = 0;
     loop {
-        let (next, changes) = store.changes(&cursor, 1).await.unwrap();
-        seen += changes.len();
+        let (next, _) = store.changes(&cursor, 1).await.unwrap();
         if next.revision == cursor.revision {
             break;
         }
         cursor = next;
     }
-    assert!(seen >= 14);
     store.prune_changes(cursor.revision).await.unwrap();
     let mut old = cursor.clone();
     old.revision = 0;
@@ -749,35 +746,6 @@ async fn zip_member_rows_have_independent_positions_and_unknown_inventory_counts
             .unwrap();
     assert_eq!(count, None);
     assert_eq!(store.job(&lease.id).await.unwrap().checkpoint, 2);
-    store.close().await;
-}
-
-#[tokio::test]
-async fn trash_restore_and_reimport_share_the_change_log() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = storage::open(dir.path()).await.unwrap();
-    save(&store, &[event(0)]).await;
-    let id: String = sqlx::query_scalar("SELECT id FROM listens")
-        .fetch_one(&store.readers)
-        .await
-        .unwrap();
-    let cursor = store.read_view().await.unwrap().identity;
-    let mut tx = store.writer.begin().await.unwrap();
-    db::set_trashed(&mut tx, std::slice::from_ref(&id), Some(auth::now_ms()))
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
-    let (removed, changes) = store.changes(&cursor, 100).await.unwrap();
-    assert_eq!(changes[0].operation, "remove");
-    save(&store, &[event(0)]).await;
-    assert_eq!(store.read_view().await.unwrap().identity, removed);
-    let mut tx = store.writer.begin().await.unwrap();
-    db::set_trashed(&mut tx, std::slice::from_ref(&id), None)
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
-    let (_, changes) = store.changes(&removed, 100).await.unwrap();
-    assert_eq!(changes[0].operation, "upsert");
     store.close().await;
 }
 

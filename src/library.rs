@@ -403,6 +403,14 @@ pub struct PreviewQuery {
     pub url: String,
 }
 
+/// Deterministic strong ETag for a stored artwork image.
+fn artwork_etag(source: &str, checked_at_ms: i64, size_bytes: i64) -> String {
+    format!(
+        "\"{}\"",
+        auth::digest(&format!("{source}:{checked_at_ms}:{size_bytes}"))
+    )
+}
+
 pub async fn artwork_preview(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -456,22 +464,57 @@ pub async fn artwork(
         )
             .into_response()
     };
+    // Metadata first: the strong ETag only depends on the source, the check
+    // time and the byte length, so a revalidating client gets its 304 without
+    // reading the BLOB.
     let cached = sqlx::query(
-        "SELECT bytes FROM artwork WHERE kind=? AND entity_id=? AND bytes IS NOT NULL ORDER BY CASE source WHEN 'custom' THEN 0 ELSE 1 END LIMIT 1",
+        "SELECT source,checked_at_ms,LENGTH(bytes) AS size_bytes FROM artwork WHERE kind=? AND entity_id=? AND bytes IS NOT NULL ORDER BY CASE source WHEN 'custom' THEN 0 ELSE 1 END LIMIT 1",
     )
     .bind(&kind)
     .bind(&id)
     .fetch_optional(&state.read_db)
     .await?;
     if let Some(row) = cached {
-        let bytes: Option<Vec<u8>> = row.get("bytes");
+        let etag = artwork_etag(
+            row.get::<String, _>("source").as_str(),
+            row.get::<i64, _>("checked_at_ms"),
+            row.get::<i64, _>("size_bytes"),
+        );
+        if headers
+            .get(header::IF_NONE_MATCH)
+            .is_some_and(|value| crate::web::etag_matches(value, &etag))
+        {
+            return Ok((
+                axum::http::StatusCode::NOT_MODIFIED,
+                [
+                    (header::ETAG, etag.as_str()),
+                    (
+                        header::CACHE_CONTROL,
+                        "private, max-age=3600, must-revalidate",
+                    ),
+                ],
+            )
+                .into_response());
+        }
+        let bytes: Option<Vec<u8>> = sqlx::query(
+            "SELECT bytes FROM artwork WHERE kind=? AND entity_id=? AND bytes IS NOT NULL ORDER BY CASE source WHEN 'custom' THEN 0 ELSE 1 END LIMIT 1",
+        )
+        .bind(&kind)
+        .bind(&id)
+        .fetch_optional(&state.read_db)
+        .await?
+        .and_then(|row| row.get("bytes"));
         let bytes = bytes.ok_or(AppError::NotFound)?;
         // A restored database is untrusted input too: derive the response type
         // from the image bytes, never from an editable MIME string in SQLite.
         return Ok((
             [
                 (header::CONTENT_TYPE, image_type(&bytes)?),
-                (header::CACHE_CONTROL, "private, no-cache"),
+                (header::ETAG, etag.as_str()),
+                (
+                    header::CACHE_CONTROL,
+                    "private, max-age=3600, must-revalidate",
+                ),
             ],
             bytes,
         )
@@ -489,17 +532,44 @@ pub async fn artwork(
     match crate::artwork::resolve_for_browser(&state, &kind, &id).await {
         Ok(ArtworkFetch::Missing) | Err(AppError::Unauthorized) => Err(AppError::NotFound),
         Ok(ArtworkFetch::Saved | ArtworkFetch::Cached) => {
-            let bytes: Vec<u8> = sqlx::query_scalar(
-                "SELECT bytes FROM artwork WHERE kind=? AND entity_id=? AND bytes IS NOT NULL ORDER BY CASE source WHEN 'custom' THEN 0 ELSE 1 END LIMIT 1",
+            let row = sqlx::query(
+                "SELECT source,checked_at_ms,bytes FROM artwork WHERE kind=? AND entity_id=? AND bytes IS NOT NULL ORDER BY CASE source WHEN 'custom' THEN 0 ELSE 1 END LIMIT 1",
             )
             .bind(&kind)
             .bind(&id)
             .fetch_one(&state.read_db)
             .await?;
+            let bytes: Option<Vec<u8>> = row.get("bytes");
+            let bytes = bytes.ok_or(AppError::NotFound)?;
+            let etag = artwork_etag(
+                row.get::<String, _>("source").as_str(),
+                row.get::<i64, _>("checked_at_ms"),
+                bytes.len() as i64,
+            );
+            if headers
+                .get(header::IF_NONE_MATCH)
+                .is_some_and(|value| crate::web::etag_matches(value, &etag))
+            {
+                return Ok((
+                    axum::http::StatusCode::NOT_MODIFIED,
+                    [
+                        (header::ETAG, etag.as_str()),
+                        (
+                            header::CACHE_CONTROL,
+                            "private, max-age=3600, must-revalidate",
+                        ),
+                    ],
+                )
+                    .into_response());
+            }
             Ok((
                 [
                     (header::CONTENT_TYPE, image_type(&bytes)?),
-                    (header::CACHE_CONTROL, "private, no-cache"),
+                    (header::ETAG, etag.as_str()),
+                    (
+                        header::CACHE_CONTROL,
+                        "private, max-age=3600, must-revalidate",
+                    ),
                 ],
                 bytes,
             )

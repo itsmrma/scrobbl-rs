@@ -308,16 +308,71 @@ async fn licenses() -> &'static str {
 async fn index() -> Html<&'static str> {
     Html(include_str!("../static/dist/index.html"))
 }
-async fn js() -> impl IntoResponse {
+/// Strong ETag match: supports `*`, comma lists, and `W/` weak prefixes.
+pub(crate) fn etag_matches(if_none_match: &HeaderValue, etag: &str) -> bool {
+    if_none_match.to_str().ok().is_some_and(|value| {
+        value == "*"
+            || value.split(',').any(|part| {
+                let part = part.trim();
+                part == etag || part.strip_prefix("W/") == Some(etag)
+            })
+    })
+}
+
+pub(crate) fn content_etag(bytes: &[u8]) -> String {
+    format!("\"{}\"", crate::auth::digest(&auth::encode_hex(bytes)))
+}
+
+fn static_asset(
+    headers: &HeaderMap,
+    etag: &str,
+    content_type: &str,
+    bytes: &'static [u8],
+) -> Response {
+    if headers
+        .get(header::IF_NONE_MATCH)
+        .is_some_and(|value| etag_matches(value, etag))
+    {
+        return (
+            StatusCode::NOT_MODIFIED,
+            [
+                (header::ETAG, etag),
+                (
+                    header::CACHE_CONTROL,
+                    "public, max-age=3600, must-revalidate",
+                ),
+            ],
+        )
+            .into_response();
+    }
     (
-        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-        include_str!("../static/dist/app.js"),
+        [
+            (header::CONTENT_TYPE, content_type),
+            (header::ETAG, etag),
+            (
+                header::CACHE_CONTROL,
+                "public, max-age=3600, must-revalidate",
+            ),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+
+async fn js(headers: HeaderMap) -> Response {
+    static_asset(
+        &headers,
+        js_etag(),
+        "text/javascript; charset=utf-8",
+        include_bytes!("../static/dist/app.js"),
     )
 }
-async fn css() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
-        include_str!("../static/dist/style.css"),
+async fn css(headers: HeaderMap) -> Response {
+    static_asset(
+        &headers,
+        css_etag(),
+        "text/css; charset=utf-8",
+        include_bytes!("../static/dist/style.css"),
     )
 }
 async fn icon() -> impl IntoResponse {
@@ -377,10 +432,25 @@ async fn webmanifest() -> impl IntoResponse {
         include_str!("../static/site.webmanifest"),
     )
 }
-async fn icons_font() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "font/woff2")],
-        include_bytes!("../static/dist/material-icons.woff2").as_slice(),
+fn js_etag() -> &'static str {
+    static ETAG: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ETAG.get_or_init(|| content_etag(include_bytes!("../static/dist/app.js")))
+        .as_str()
+}
+fn css_etag() -> &'static str {
+    static ETAG: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ETAG.get_or_init(|| content_etag(include_bytes!("../static/dist/style.css")))
+        .as_str()
+}
+async fn icons_font(headers: HeaderMap) -> Response {
+    static ETAG: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let etag =
+        ETAG.get_or_init(|| content_etag(include_bytes!("../static/dist/material-icons.woff2")));
+    static_asset(
+        &headers,
+        etag,
+        "font/woff2",
+        include_bytes!("../static/dist/material-icons.woff2"),
     )
 }
 pub(crate) fn apply_security_headers_with_csp(

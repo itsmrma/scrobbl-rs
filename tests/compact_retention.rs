@@ -324,6 +324,41 @@ async fn shared_source_waits_for_pending_failed_partial_and_cancelled_jobs() {
 }
 
 #[tokio::test]
+async fn new_track_with_unchanged_artist_does_not_revision_historical_listen() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = storage::open(dir.path()).await.unwrap();
+    let mut events = parse_extended(source().as_bytes()).unwrap().0;
+    let mut tx = store.writer.begin().await.unwrap();
+    db::ingest(&mut tx, std::slice::from_ref(&events[0]))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let listen_id: String = sqlx::query_scalar("SELECT id FROM listens")
+        .fetch_one(&store.readers)
+        .await
+        .unwrap();
+    let before: i64 = sqlx::query_scalar("SELECT revision FROM listens WHERE id=?")
+        .bind(&listen_id)
+        .fetch_one(&store.readers)
+        .await
+        .unwrap();
+    let mut second = events.remove(0);
+    second.track.id = "spotify:track:0000000000000000000002".into();
+    second.source_key = "second".into();
+    second.played_at_ms += 1000;
+    let mut tx = store.writer.begin().await.unwrap();
+    db::ingest(&mut tx, &[second]).await.unwrap();
+    tx.commit().await.unwrap();
+    let after: i64 = sqlx::query_scalar("SELECT revision FROM listens WHERE id=?")
+        .bind(&listen_id)
+        .fetch_one(&store.readers)
+        .await
+        .unwrap();
+    assert_eq!(after, before);
+    store.close().await;
+}
+
+#[tokio::test]
 async fn legacy_upgrade_copies_keep_their_live_sources_pinned() {
     let dir = tempfile::tempdir().unwrap();
     let store = storage::open(dir.path()).await.unwrap();

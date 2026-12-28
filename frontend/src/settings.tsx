@@ -61,6 +61,9 @@ export function General({
       setBaseline(result.preferences);
       saved(result.preferences);
       setConfirm(false);
+      if (result.job_id) {
+        window.dispatchEvent(new Event("activities-wake"));
+      }
       toast(
         result.job_id
           ? "Preferences saved. The calendar change is queued; follow its progress in Activities."
