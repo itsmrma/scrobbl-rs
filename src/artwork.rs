@@ -469,7 +469,6 @@ async fn save(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    state.clear_consultation_cache().await;
     Ok(ArtworkFetch::Saved)
 }
 

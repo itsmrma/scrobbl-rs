@@ -278,10 +278,31 @@ pub async fn avatar(State(state): State<AppState>, headers: HeaderMap) -> Result
         })
         .collect::<Result<Vec<_>>>()?;
     let mime = crate::library::image_type(&bytes)?;
+    let etag = format!("\"{}\"", auth::digest(&value));
+    if headers
+        .get(header::IF_NONE_MATCH)
+        .is_some_and(|v| crate::web::etag_matches(v, &etag))
+    {
+        return Ok((
+            axum::http::StatusCode::NOT_MODIFIED,
+            [
+                (header::ETAG, etag.as_str()),
+                (
+                    header::CACHE_CONTROL,
+                    "private, max-age=3600, must-revalidate",
+                ),
+            ],
+        )
+            .into_response());
+    }
     Ok((
         [
             (header::CONTENT_TYPE, mime),
-            (header::CACHE_CONTROL, "private, no-store"),
+            (header::ETAG, etag.as_str()),
+            (
+                header::CACHE_CONTROL,
+                "private, max-age=3600, must-revalidate",
+            ),
         ],
         bytes,
     )
